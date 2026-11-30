@@ -89,7 +89,8 @@ export function hunkTable(atf, f, hunk, { layout = 'unified', below = () => [], 
   const table = el('table', { class: `fr-diff ${split ? 'fr-split' : 'fr-unified'}` });
   const focused = (l) => focus && (lineOn(l, focus.side) ?? -1) >= focus.from && lineOn(l, focus.side) <= focus.to;
   const cls = (l) => [l.t === '+' ? 'fr-add' : l.t === '-' ? 'fr-del' : 'fr-ctx', focused(l) ? 'fr-focus' : ''].join(' ');
-  const num = (n, l) => el('td', { class: `fr-num ${l ? marked(l) || '' : ''}` }, n == null ? '' : String(n));
+  // a line number: clicking it comments on that line (side and line in its dataset)
+  const num = (n, l, side) => el('td', { class: `fr-num ${l ? marked(l) || '' : ''}`, ...(n == null ? {} : { dataset: { side, line: n }, title: 'comment on this line' }) }, n == null ? '' : String(n));
   // (a line shown on both sides needs its own copy of the highlighted text)
   const code = (l, copy = false) => el('td', { class: `fr-code ${l ? cls(l) : 'fr-empty'}` }, l ? [el('span', { class: 'fr-sign' }, l.t === ' ' ? ' ' : l.t), l.node ? (copy ? l.node.cloneNode(true) : l.node) : l.s] : '');
   const after = (rows, ls) => {
@@ -97,7 +98,7 @@ export function hunkTable(atf, f, hunk, { layout = 'unified', below = () => [], 
   };
   if (!split) {
     for (const l of lines) {
-      table.append(el('tr', { dataset: { old: l.old ?? '', new: l.new ?? '' } }, num(l.old, l), num(l.new, l), code(l)));
+      table.append(el('tr', { dataset: { old: l.old ?? '', new: l.new ?? '' } }, num(l.old, l, 'old'), num(l.new, l, 'new'), code(l)));
       after(table, [l]);
     }
     return table;
@@ -106,7 +107,7 @@ export function hunkTable(atf, f, hunk, { layout = 'unified', below = () => [], 
   for (let i = 0; i < lines.length; ) {
     const l = lines[i];
     if (l.t === ' ') {
-      table.append(el('tr', { dataset: { old: l.old, new: l.new } }, num(l.old, l), code(l, true), num(l.new, l), code(l)));
+      table.append(el('tr', { dataset: { old: l.old, new: l.new } }, num(l.old, l, 'old'), code(l, true), num(l.new, l, 'new'), code(l)));
       after(table, [l]);
       i++;
       continue;
@@ -118,7 +119,7 @@ export function hunkTable(atf, f, hunk, { layout = 'unified', below = () => [], 
     for (let k = 0; k < Math.max(del.length, add.length); k++) {
       const d = del[k];
       const a = add[k];
-      table.append(el('tr', {}, num(d?.old, d), code(d), num(a?.new, a), code(a)));
+      table.append(el('tr', {}, num(d?.old, d, 'old'), code(d), num(a?.new, a, 'new'), code(a)));
     }
     after(table, [...del, ...add]);
   }

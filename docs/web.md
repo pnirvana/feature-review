@@ -74,7 +74,8 @@ Each step is usable on its own.
 4. **The rest.** fr's notes and coverage as layers to show or hide, search (⌘K), the tasks
    that changed a file.
 
-Built: step 1 (README.md, "In the browser: atf-web"; `web/`, `src/model.mjs`).
+Built: steps 1 and 2 (README.md, "In the browser: atf-web"; `web/`, `src/model.mjs`).
+Comments are added with the mouse (a line number); `fr` keeps its keyboard way.
 
 ## Asks of ATF
 

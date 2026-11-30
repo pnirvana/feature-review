@@ -41,6 +41,24 @@ const firstLine = (s, n = 90) => {
   return one.length > n ? `${one.slice(0, n - 1)}…` : one;
 };
 const list = (a, k) => (Array.isArray(a?.[k]) ? a[k] : []);
+// the kinds of file, in the order the Files list shows them
+const FILE_KINDS = [
+  { id: 'code', title: 'Code' },
+  { id: 'test', title: 'Tests' },
+  { id: 'resource', title: 'Resources' },
+  { id: 'other', title: 'Other' },
+];
+const CODE_EXT = /\.(java|kt|kts|groovy|scala|py|js|mjs|cjs|ts|tsx|jsx|go|rs|rb|cs|c|cc|cpp|h|hpp|swift|php|sh|bash|ps1|lua|clj|ex|exs|erl|hs|ml|sql)$/i;
+const RESOURCE_EXT = /\.(ya?ml|json|xml|properties|toml|ini|conf|cfg|env|tf|tfvars|hcl|proto|avsc|graphql|gql|csv|j2|tpl|gotmpl)$/i;
+/** code | test | resource | other, from the path alone. */
+function fileKind(file) {
+  const p = `/${file}`;
+  const name = p.split('/').pop();
+  if (/\/(src\/test|src\/it|src\/integrationTest|tests?|__tests__|spec|specs)\//i.test(p) || /(Test|Tests|IT|Spec|Specs)\.[A-Za-z]+$/.test(name) || /(^test_.*\.py|_test\.(go|py)|\.(test|spec)\.[cm]?[jt]sx?)$/.test(name)) return 'test';
+  if (/\/src\/main\/resources\//.test(p) || /\/(helm|charts|k8s|kubernetes|deploy|ansible|config|conf)\//i.test(p) || /^(Dockerfile|Jenkinsfile|Makefile)/.test(name) || RESOURCE_EXT.test(name)) return 'resource';
+  if (CODE_EXT.test(name)) return 'code';
+  return 'other';
+}
 const HUNK_ID = /(?<![\w/.:-])([A-Za-z0-9][\w.-]*):H(\d+)(?![\w-])/g;
 
 export default function mount(host, atf) {
@@ -54,7 +72,6 @@ export default function mount(host, atf) {
   let sel = 'overview';
   let whole = false;
   let layout = store.get('layout', 'unified');
-  const collapsed = new Set(store.get('collapsed', []));
   const lastSel = store.get('sel', {});
 
   // ---------- frame ----------
@@ -76,8 +93,9 @@ export default function mount(host, atf) {
     ['Inline', 'Removed and added lines one under the other (s)', () => layout !== 'split', () => toggleLayout()],
     ['Side by side', 'The base on the left, the change on the right (s)', () => layout === 'split', () => toggleLayout()],
   ]);
+  const btnNext = el('button', { class: 'btn', title: 'The next hunk not reviewed, in reading order (n)', onclick: () => nextUnreviewed() }, 'Next not reviewed');
   const btnReload = el('button', { class: 'btn', title: 'Read the change and the annotations again (r)', onclick: () => load(true) }, 'Reload');
-  const bar = el('div', { class: 'fr-bar' }, picker, title, status, el('span', { class: 'fr-grow' }), btnLayout, btnWhole, btnReload);
+  const bar = el('div', { class: 'fr-bar' }, picker, title, status, el('span', { class: 'fr-grow' }), btnNext, btnLayout, btnWhole, btnReload);
   const explorer = el('nav', { class: 'fr-explorer', tabindex: '0' });
   const detail = el('main', { class: 'fr-detail', tabindex: '0' });
   const help = el('div', { class: 'fr-help', hidden: true });
@@ -182,22 +200,46 @@ export default function mount(host, atf) {
     const out = [];
     const progress = (units) => ({ units, done: units.filter(marked).length });
     out.push({ id: 's:overview', title: 'Overview', items: [{ id: 'overview', label: a.intent ? 'Intent and how it works' : 'The change' }] });
+    // the design delta: the map before the slices
+    out.push({ id: 's:design', title: 'Design', items: list(a, 'design').map((d, i) => ({ id: `design:${i}`, label: d?.type ?? '?', attn: list(d, 'signals').length ? 'medium' : 'low', badges: [d?.change && badge(d.change), ...list(d, 'signals').slice(0, 1).map((s) => badge(s?.kind, 'fr-b-medium'))] })) });
     const groups = m.groups.map((g, gi) => {
       const ag = list(a, 'groups')[g.i] ?? {};
-      return { id: `group:${gi}`, label: `${gi + 1}. ${ag.title ?? g.gid}`, badges: [ag.risk && badge(ag.risk, RISK[ag.risk]), ag.requested === 'no' && badge('not requested', 'fr-b-medium')], ...progress(g.units) };
+      return { id: `group:${gi}`, label: `${gi + 1}. ${ag.title ?? g.gid}`, attn: ag.risk === 'high' ? 'high' : ag.risk === 'medium' || ag.requested === 'no' ? 'medium' : ag.risk === 'low' ? 'low' : null, rating: ag.risk && badge(ag.risk, RISK[ag.risk]), badges: [ag.requested === 'no' && badge('not requested', 'fr-b-medium')], ...progress(g.units) };
     });
-    if (m.ungrouped.length) groups.push({ id: 'ungrouped', label: m.groups.length ? 'Not grouped' : 'All changes', ...progress(m.ungrouped) });
-    out.push({ id: 's:groups', title: 'Groups', items: groups, count: true });
-    const findings = list(a, 'findings')
-      .map((f, i) => ({ f, i }))
-      .sort((x, y) => (SEVERITY[x.f?.severity] ?? 3) - (SEVERITY[y.f?.severity] ?? 3))
-      .map(({ f, i }) => ({ id: `finding:${i}`, label: firstLine(f?.note) || human(f?.kind), badges: [badge(f?.kind || 'finding', f?.severity === 'low' ? 'fr-b-info' : f?.severity === 'high' ? 'fr-b-high' : 'fr-b-medium')], ...progress(resOf(f?.ref)?.units ?? []) }));
-    out.push({ id: 's:findings', title: 'Findings', items: findings });
-    out.push({ id: 's:ghosts', title: 'Unchanged callers', items: list(a, 'ghosts').map((g, i) => ({ id: `ghost:${i}`, label: where(resOf(g?.ref), g?.ref).split('/').pop(), badges: [g?.status && badge(g.status, RISK[g.status])] })) });
-    out.push({ id: 's:tests', title: 'Tests', items: list(a, 'tests').map((t, i) => ({ id: `test:${i}`, label: t?.name ?? where(resOf(t?.ref), t?.ref), badges: list(t, 'flags').map((f) => badge(f?.kind, 'fr-b-medium')) })) });
-    out.push({ id: 's:design', title: 'Design', items: list(a, 'design').map((d, i) => ({ id: `design:${i}`, label: d?.type ?? '?', badges: [d?.change && badge(d.change), ...list(d, 'signals').slice(0, 1).map((s) => badge(s?.kind, 'fr-b-medium'))] })) });
-    out.push({ id: 's:names', title: 'Names', items: list(a, 'names').map((n, i) => ({ id: `name:${i}`, label: n?.name ?? '?', badges: [n?.flag && n.flag !== 'ok' && badge(n.flag, 'fr-b-medium')] })) });
-    out.push({ id: 's:contracts', title: 'Contracts', items: list(a, 'contracts').map((c, i) => ({ id: `contract:${i}`, label: c?.name ?? '?', badges: [c?.compatible && badge(c.compatible === 'yes' ? 'compatible' : c.compatible === 'no' ? 'incompatible' : 'compatible?', RISK[c.compatible])] })) });
+    if (m.ungrouped.length) groups.push({ id: 'ungrouped', label: m.groups.length ? 'Not explained' : 'All changes', attn: m.groups.length ? 'medium' : null, ...progress(m.ungrouped) });
+    out.push({ id: 's:groups', title: 'Changes', items: groups, count: true });
+    // what may be wrong, of every kind, in one list: the most attention first. The entries
+    // the agent looked at and found fine (a test with no flag, a name that fits, a
+    // compatible contract, a caller still fine) are under "Nothing flagged".
+    const RANK = { high: 0, medium: 1, low: 2 };
+    const KIND_ORDER = ['finding', 'contract', 'caller', 'test', 'name'];
+    const kindTag = (k, what) => badge(what ? `${k}: ${human(what)}` : k, 'fr-b-kind');
+    const flagged = [];
+    const fine = [];
+    list(a, 'findings').forEach((f, i) =>
+      flagged.push({ kind: 'finding', i, id: `finding:${i}`, label: firstLine(f?.note) || human(f?.kind), attn: f?.severity === 'low' ? 'low' : f?.severity === 'high' ? 'high' : 'medium', rating: f?.severity && badge(f.severity, RISK[f.severity]), badges: [kindTag('finding', f?.kind)], ...progress(resOf(f?.ref)?.units ?? []) }),
+    );
+    list(a, 'contracts').forEach((c, i) => {
+      const x = { kind: 'contract', i, id: `contract:${i}`, label: c?.name ?? '?', attn: { no: 'high', unclear: 'medium', yes: 'low' }[c?.compatible] ?? 'medium', rating: c?.compatible && badge(c.compatible === 'yes' ? 'compatible' : c.compatible === 'no' ? 'incompatible' : 'compatible?', RISK[c.compatible]), badges: [kindTag('contract')] };
+      (c?.compatible === 'yes' ? fine : flagged).push(x);
+    });
+    list(a, 'ghosts').forEach((g, i) => {
+      const x = { kind: 'caller', i, id: `ghost:${i}`, label: where(resOf(g?.ref), g?.ref).split('/').pop(), tip: where(resOf(g?.ref), g?.ref), attn: { broken: 'high', unclear: 'medium', ok: 'low' }[g?.status] ?? 'medium', rating: badge({ broken: 'breaks', unclear: 'unclear', ok: 'still fine' }[g?.status] ?? 'unclear', RISK[g?.status] ?? 'fr-b-medium'), badges: [kindTag('caller')] };
+      (g?.status === 'ok' ? fine : flagged).push(x);
+    });
+    list(a, 'tests').forEach((t, i) => {
+      const flags = list(t, 'flags');
+      const x = { kind: 'test', i, id: `test:${i}`, label: t?.name ?? where(resOf(t?.ref), t?.ref), attn: flags.length ? 'medium' : 'low', badges: flags.length ? flags.map((f) => kindTag('test', f?.kind)) : [kindTag('test')] };
+      (flags.length ? flagged : fine).push(x);
+    });
+    list(a, 'names').forEach((n, i) => {
+      const bad = n?.flag && n.flag !== 'ok';
+      const x = { kind: 'name', i, id: `name:${i}`, label: n?.name ?? '?', attn: bad ? 'medium' : 'low', badges: [kindTag('name', bad ? n.flag : null)] };
+      (bad ? flagged : fine).push(x);
+    });
+    const byAttention = (x, y) => (RANK[x.attn] ?? 3) - (RANK[y.attn] ?? 3) || KIND_ORDER.indexOf(x.kind) - KIND_ORDER.indexOf(y.kind) || x.i - y.i;
+    out.push({ id: 's:tocheck', title: 'To check', items: flagged.sort(byAttention) });
+    const nothingFlagged = fine.sort((x, y) => KIND_ORDER.indexOf(x.kind) - KIND_ORDER.indexOf(y.kind) || x.i - y.i);
     if (a.rollout && typeof a.rollout === 'object') out.push({ id: 's:rollout', title: 'Rollout', items: [{ id: 'rollout', label: Array.isArray(a.rollout.order) ? a.rollout.order.join(' → ') : 'Rollout' }] });
     const waiting = new Set(m.state.waiting);
     const qs = [
@@ -205,20 +247,30 @@ export default function mount(host, atf) {
       ...list(a, 'explanations').map((e, i) => ({ id: `explanation:${i}`, label: firstLine(e?.question) || 'answer', badges: [] })),
     ];
     out.push({ id: 's:questions', title: 'Questions', items: qs });
+    // by service, then by kind (code, tests, resources, other), by name within a kind
     const byRepo = new Map();
     for (const f of m.files) byRepo.set(f.repo, [...(byRepo.get(f.repo) ?? []), f]);
     const files = [];
+    const unitsOfFile = (f) => (f.hunks.length ? f.hunks.map((h) => h.key) : [f.key]);
+    const base = (f) => f.file.split('/').pop();
     for (const [repo, fs] of byRepo) {
-      if (!m.single) files.push({ head: repo });
-      for (const f of fs) {
-        const units = f.hunks.length ? f.hunks.map((h) => h.key) : [f.key];
-        files.push({ id: `file:${f.repo}/${f.file}`, label: f.file.split('/').pop(), tip: `${f.repo}/${f.file}`, sub: f.file.split('/').slice(-2, -1)[0] ?? '', badges: [f.status !== 'M' && badge(f.status === 'A' ? 'new' : f.status === 'D' ? 'deleted' : 'renamed')], ...progress(units) });
+      const all = fs.flatMap(unitsOfFile);
+      if (!m.single) files.push({ head: repo, level: 1, done: all.filter(marked).length, n: all.length });
+      for (const kind of FILE_KINDS) {
+        const these = fs.filter((f) => fileKind(f.file) === kind.id).sort((x, y) => base(x).localeCompare(base(y)) || x.file.localeCompare(y.file));
+        if (!these.length) continue;
+        files.push({ head: kind.title, level: 2 });
+        // a name twice in a kind: its folder tells them apart
+        const twice = new Set(these.map(base).filter((b, i, a) => a.indexOf(b) !== i));
+        for (const f of these)
+          files.push({ id: `file:${f.repo}/${f.file}`, file: f.status, label: base(f), tip: `${f.repo}/${f.file}${{ A: ' (new)', D: ' (deleted)', R: ` (renamed from ${f.old})` }[f.status] ?? ''}`, sub: twice.has(base(f)) ? f.file.split('/').slice(-2, -1)[0] ?? '' : '', ...progress(unitsOfFile(f)) });
       }
     }
     out.push({ id: 's:files', title: 'Files', items: files, count: true });
+    out.push({ id: 's:fine', title: 'Nothing flagged', items: nothingFlagged });
     const c = m.check;
     const issues = c.errors.length + c.stale.length + (c.annError ? 1 : 0);
-    if (issues || c.warnings.length) out.push({ id: 's:check', title: 'Check', items: [{ id: 'check', label: issues ? `${c.errors.length} errors${c.stale.length ? ', may be stale' : ''}` : `${c.warnings.length} warnings`, badges: [issues ? badge('fix', 'fr-b-high') : badge('warn', 'fr-b-medium')] }] });
+    if (issues || c.warnings.length) out.push({ id: 's:check', title: 'Check', items: [{ id: 'check', attn: issues ? 'high' : 'medium', label: issues ? `${c.errors.length} error${c.errors.length === 1 ? '' : 's'}${c.stale.length ? ', may be stale' : ''}` : `${c.warnings.length} warning${c.warnings.length === 1 ? '' : 's'}`, badges: [issues ? badge('fix', 'fr-b-high') : badge('warn', 'fr-b-medium')] }] });
     return out.filter((s) => s.items.length);
   }
 
@@ -231,58 +283,80 @@ export default function mount(host, atf) {
         const items = s.items.filter((x) => x.id);
         const withUnits = items.filter((x) => x.units?.length);
         const done = withUnits.filter((x) => x.done === x.units.length).length;
-        const open = !collapsed.has(s.id);
+        const open = (x) => !(x.units?.length && x.done === x.units.length);
+        const nHigh = items.filter((x) => x.attn === 'high' && open(x)).length;
+        const first = items[0]?.id;
         const head = el(
           'div',
-          { class: 'fr-sec-head', onclick: () => toggleSection(s.id) },
-          el('span', { class: 'fr-caret' }, open ? '▾' : '▸'),
+          { class: 'fr-sec-head', title: first ? (/^s:(questions|files)$/.test(s.id) ? `all of ${s.title.toLowerCase()} on one page` : `the first of ${s.title.toLowerCase()}`) : '', onclick: () => first && openSection(s.id, first) },
           el('span', { class: 'fr-sec-title' }, s.title),
+          nHigh ? el('span', { class: 'fr-attn-n fr-attn-n-high', title: `${nHigh} not reviewed yet that need a careful read` }, `${nHigh} high`) : null,
           el('span', { class: 'fr-sec-count meta' }, withUnits.length && (s.count || withUnits.length === items.length) ? `${done}/${withUnits.length} ✓` : String(items.length)),
         );
-        if (!open) return el('section', { class: 'fr-sec' }, head);
         return el(
           'section',
           { class: 'fr-sec' },
           head,
           s.items.map((x) => {
-            if (x.head) return el('div', { class: 'fr-sub-head meta' }, x.head);
+            if (x.head) return x.level === 1 ? el('div', { class: 'fr-repo-head' }, el('span', { class: 'fr-repo-name' }, x.head), el('span', { class: 'meta' }, `${x.done}/${x.n} ✓`)) : el('div', { class: 'fr-kind-head' }, x.head);
             visible.push(x.id);
-            const state = x.units?.length ? (x.done === x.units.length ? 'fr-done' : x.done ? 'fr-part' : 'fr-todo') : '';
+            const state = x.units?.length ? (x.done === x.units.length ? 'fr-st-done' : x.done ? 'fr-st-part' : 'fr-st-todo') : '';
             return el(
               'div',
-              { class: `fr-item ${x.id === sel ? 'fr-sel' : ''} ${state}`, dataset: { id: x.id }, title: x.tip ?? x.label, onclick: () => select(x.id) },
-              el('span', { class: 'fr-mark' }, state === 'fr-done' ? '✓' : state === 'fr-part' ? '◐' : state ? '○' : ''),
+              { class: `fr-item ${x.file ? `fr-item-file fr-file-${x.file}` : ''} ${x.id === sel ? 'fr-sel' : ''} ${state} ${x.attn ? `fr-attn-${x.attn}` : ''}`, dataset: { id: x.id }, title: x.tip ?? x.label, onclick: () => select(x.id) },
+              el('span', { class: 'fr-mark', ...(state ? { title: state === 'fr-st-done' ? 'reviewed: click for not reviewed' : 'click: all of it reviewed', onclick: (e) => (e.stopPropagation(), setMarked(x.units, state !== 'fr-st-done')) } : {}) }, state === 'fr-st-done' ? '✓' : state === 'fr-st-part' ? '◐' : state ? '○' : ''),
               el('span', { class: 'fr-label' }, x.label, x.sub ? el('span', { class: 'fr-item-sub meta' }, ` ${x.sub}`) : null),
-              el('span', { class: 'fr-badges' }, x.badges?.filter(Boolean) ?? []),
+              // a file: its status as one letter, as git says it (A new, D deleted, R renamed)
+              x.file ? el('span', { class: 'fr-file-status' }, x.file === 'M' ? '' : x.file) : null,
+              // the rating (risk, severity, status) on the left, the other labels on the right
+              x.rating || x.badges?.some(Boolean) ? el('span', { class: 'fr-badges' }, el('span', { class: 'fr-rating' }, x.rating || null), el('span', { class: 'fr-tags' }, (x.badges ?? []).filter(Boolean))) : null,
             );
           }),
         );
       }),
     );
-    explorer.querySelector('.fr-sel')?.scrollIntoView({ block: 'nearest' });
+    centerSelected();
   }
-  function toggleSection(id) {
-    if (collapsed.has(id)) collapsed.delete(id);
-    else collapsed.add(id);
-    store.set('collapsed', [...collapsed]);
-    drawExplorer();
+  /** The selected entry in the middle of the list (as near as the entries above it allow). */
+  function centerSelected() {
+    const x = explorer.querySelector('.fr-sel');
+    if (!x) return;
+    const r = x.getBoundingClientRect();
+    const box = explorer.getBoundingClientRect();
+    const want = explorer.scrollTop + (r.top - box.top) - (explorer.clientHeight - r.height) / 2;
+    explorer.scrollTop = Math.max(0, want);
+  }
+  /** Where the reader looks: the start of `node` at the middle of the review pane (or as near as the page above allows). */
+  function toMiddle(node) {
+    if (!node) return;
+    const top = node.getBoundingClientRect().top - detail.getBoundingClientRect().top + detail.scrollTop;
+    // (a little above the middle: a small scroll back does not hand the middle to the entry above)
+    detail.scrollTop = Math.max(0, top - detail.clientHeight / 2 + Math.min(80, detail.clientHeight / 8));
+  }
+  /** A section's title clicked: its first entry; the questions and the files from their top. */
+  function openSection(id, first) {
+    select(first);
+    if (/^s:(questions|files)$/.test(id)) detail.scrollTop = 0;
   }
   const itemExists = (id) => sections().some((s) => s.items.some((x) => x.id === id));
 
   function select(id, { focusUnit = null } = {}) {
     if (whole && !/^(group:|ungrouped|overview)/.test(id)) whole = false;
+    const before = shownPage();
     sel = id;
     if (cur) (lastSel[cur.root] = id), store.set('sel', lastSel);
-    // the section holding it opens
-    for (const s of sections()) if (s.items.some((x) => x.id === id)) collapsed.delete(s.id);
     drawExplorer();
-    if (whole) {
-      drawDetail(false);
-      detail.querySelector(`[data-anchor="${CSS.escape(id)}"]`)?.scrollIntoView({ block: 'start' });
+    const page = shownPage();
+    spyQuiet = performance.now() + 500; // the scroll below is ours, not the reader's
+    if (page.startsWith('page:')) {
+      // a page of several entries: drawn once, then scrolled to the one selected
+      if (page !== before) drawDetail(false);
+      toMiddle(detail.querySelector(`[data-anchor="${CSS.escape(id)}"]`));
     } else drawDetail();
     if (focusUnit) {
       const h = detail.querySelector(`[data-unit="${CSS.escape(focusUnit)}"]`);
-      if (h) h.scrollIntoView({ block: 'start' }), h.classList.add('fr-flash'), setTimeout(() => h.classList.remove('fr-flash'), 1200);
+      if (h) toMiddle(h), h.classList.add('fr-flash'), setTimeout(() => h.classList.remove('fr-flash'), 1200);
+      if (h?.matches('.fr-hunk')) (curUnit = focusUnit), showCursor();
     }
   }
 
@@ -361,14 +435,25 @@ export default function mount(host, atf) {
     return el(
       'div',
       { class: calloutClass(c) },
-      el('div', { class: 'fr-callout-head' }, badge(c.label), c.found_by ? el('span', { class: 'meta' }, ` found by ${c.found_by}`) : null, el('span', { class: 'fr-grow' }), open),
+      el('div', { class: 'fr-callout-head' }, badge(c.label), c.found_by ? el('span', { class: 'meta' }, ` found by ${c.found_by}`) : null, el('span', { class: 'fr-grow' }), open, fbButton(() => ({ about: c.about ?? `${c.source}:note`, line: { side: c.side, n: c.to } }))),
       c.question ? el('div', { class: 'fr-question' }, el('span', { class: 'fr-q' }, 'Q'), ' ', c.question) : null,
       c.md ? md(c.text) : el('div', { class: 'fr-text' }, c.text),
       c.ref ? refBlock(c.ref) : null,
     );
   }
   function commentView(c) {
-    return el('div', { class: 'fr-callout fr-from-comment' }, el('div', { class: 'fr-callout-head' }, badge('comment'), c.loc?.outdated ? el('span', { class: 'meta' }, ' outdated: its line is gone') : null), el('div', { class: 'fr-text' }, c.text));
+    const box = el('div', { class: 'fr-callout fr-from-comment', dataset: { comment: c.id } });
+    const body = el('div', { class: 'fr-text' }, c.text);
+    const edit = el('a', { class: 'fr-link fr-open', href: '#', onclick: (e) => (e.preventDefault(), body.replaceWith(editor(c.text, (t) => post('comment-edit', { id: c.id, text: t }), () => editor.close()))) }, 'edit');
+    let armed = false;
+    const del = el('a', { class: 'fr-link fr-open', href: '#', title: 'delete the comment (click twice)' }, 'delete');
+    del.addEventListener('click', (e) => {
+      e.preventDefault();
+      if (!armed) return (armed = true), (del.textContent = 'delete? click again'), setTimeout(() => ((armed = false), (del.textContent = 'delete')), 3000);
+      post('comment-delete', { id: c.id });
+    });
+    box.append(el('div', { class: 'fr-callout-head' }, badge('comment'), c.loc?.outdated ? el('span', { class: 'meta' }, ' outdated: its line is gone') : c.loc?.moved ? el('span', { class: 'meta' }, ' its line moved') : null, el('span', { class: 'fr-grow' }), edit, del), body);
+    return box;
   }
 
   /** A note shown under a hunk (a finding, an unchanged caller or a test's intent not at a line). */
@@ -376,21 +461,161 @@ export default function mount(host, atf) {
     const a = A();
     if (n.kind === 'finding') {
       const f = list(a, 'findings')[n.i] ?? {};
-      return el('div', { class: 'fr-note' }, el('div', { class: 'fr-callout-head' }, badge(f.kind || 'finding', 'fr-b-agent'), ' ', el('span', { class: 'fr-where' }, where(n.res, f.ref)), el('span', { class: 'fr-grow' }), openLink(`finding:${n.i}`)), md(f.note), codeOf(n.res));
+      return el('div', { class: 'fr-note' }, el('div', { class: 'fr-callout-head' }, badge(f.kind || 'finding', 'fr-b-agent'), ' ', el('span', { class: 'fr-where' }, where(n.res, f.ref)), el('span', { class: 'fr-grow' }), openLink(`finding:${n.i}`), fbButton(() => ({ about: `agent:finding${f.kind ? `:${f.kind}` : ''}` }))), md(f.note), codeOf(n.res));
     }
     if (n.kind === 'ghost') {
       const g = list(a, 'ghosts')[n.i] ?? {};
-      return el('div', { class: 'fr-note' }, el('div', { class: 'fr-callout-head' }, badge('unchanged'), ' ', g.status ? badge(g.status, RISK[g.status]) : null, ' ', el('span', { class: 'fr-where' }, where(n.res, g.ref)), el('span', { class: 'fr-grow' }), openLink(`ghost:${n.i}`)), md(g.why), codeOf(n.res));
+      return el('div', { class: 'fr-note' }, el('div', { class: 'fr-callout-head' }, badge({ broken: 'breaks a caller', unclear: 'caller to check', ok: 'caller still fine' }[g.status] ?? 'caller to check', RISK[g.status] ?? 'fr-b-medium'), ' ', el('span', { class: 'fr-where' }, where(n.res, g.ref)), el('span', { class: 'fr-grow' }), openLink(`ghost:${n.i}`), fbButton(() => ({ about: `agent:ghost${g.status ? `:${g.status}` : ''}` }))), md(g.why), codeOf(n.res));
     }
     const t = list(a, 'tests')[n.i] ?? {};
     return el(
       'div',
       { class: 'fr-note' },
-      el('div', { class: 'fr-callout-head' }, badge('test intent'), ' ', el('b', {}, t.name ?? where(n.res, t.ref)), el('span', { class: 'fr-grow' }), openLink(`test:${n.i}`)),
+      el('div', { class: 'fr-callout-head' }, badge('test intent'), ' ', el('b', {}, t.name ?? where(n.res, t.ref)), el('span', { class: 'fr-grow' }), openLink(`test:${n.i}`), fbButton(() => ({ about: 'agent:test' }))),
       t.behaviour ? md(t.behaviour) : null,
       t.asserts ? el('div', { class: 'fr-asserts' }, el('span', { class: 'meta' }, 'asserts '), md(t.asserts)) : null,
     );
   }
+  // ---------- reviewing: marks, comments, feedback ----------
+  /** Write through the server part (the same state file as fr); then read the review again. */
+  async function post(route, body, { reload = true } = {}) {
+    if (!cur) return false;
+    try {
+      const r = await atf.fetch(route, { root: cur.root, ...body });
+      if (r?.stamp) stamp = r.stamp;
+      if (reload) await load();
+      return r ?? true;
+    } catch (e) {
+      atf.toast(e.message, true);
+      return false;
+    }
+  }
+  function redrawKeep() {
+    const t = detail.scrollTop;
+    drawExplorer();
+    drawDetail(false);
+    detail.scrollTop = t;
+  }
+  /** Hunks reviewed or not: shown at once, then written. */
+  async function setMarked(units, on) {
+    if (!units?.length || !M()) return;
+    for (const u of units) on ? marks.add(u) : marks.delete(u);
+    M().state.marks = [...marks];
+    redrawKeep();
+    const r = await post('mark', { units, on }, { reload: false });
+    if (!r) await load(); // what the file says
+  }
+  function markButton(units, label, key) {
+    const on = units.length > 0 && units.every(marked);
+    return el('button', { class: `fr-markbtn ${on ? 'fr-on' : ''}`, title: `${on ? 'reviewed: click for not reviewed' : 'mark reviewed'} (${key})`, onclick: (e) => (e.stopPropagation(), setMarked(units, !on)) }, on ? `✓ ${label}` : `○ ${label}?`);
+  }
+
+  /** A text field for a comment: ⌘/ctrl+⏎ saves, esc cancels. */
+  function editor(text, onSave, label = 'Save') {
+    const ta = el('textarea', { class: 'fr-ta', rows: 3, placeholder: 'Your comment (Markdown is fine). ⌘⏎ saves, esc cancels.' });
+    ta.value = text ?? '';
+    const save = async () => {
+      if (!ta.value.trim()) return ta.focus();
+      saveBtn.disabled = true;
+      const ok = await onSave(ta.value);
+      if (!ok) saveBtn.disabled = false;
+    };
+    const saveBtn = el('button', { class: 'btn', onclick: save }, label);
+    const box = el('div', { class: 'fr-editor' }, ta, el('div', { class: 'fr-editor-bar' }, saveBtn, el('button', { class: 'btn', onclick: () => redrawKeep() }, 'Cancel')));
+    ta.addEventListener('keydown', (e) => {
+      e.stopPropagation();
+      if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) e.preventDefault(), save();
+      else if (e.key === 'Escape') e.preventDefault(), redrawKeep(), detail.focus();
+    });
+    setTimeout(() => ta.focus(), 0);
+    return box;
+  }
+  /** A comment on a line: its field opens under the line whose number was clicked. */
+  function commentOnLine(td) {
+    const hunk = td.closest('.fr-hunk');
+    const u = unitMap.get(hunk?.dataset.unit);
+    if (!u?.h) return;
+    const side = td.dataset.side;
+    const line = Number(td.dataset.line);
+    const l = u.h.lines.find(([, , o, n]) => (side === 'old' ? o : n) === line);
+    const at = { repo: u.f.repo, file: u.f.file, side, line, quote: l ? l[1] : null, hunk: u.h.key };
+    detail.querySelector('.fr-editor')?.closest('tr')?.remove();
+    const cols = td.closest('tr').children.length;
+    td.closest('tr').after(el('tr', { class: 'fr-below' }, el('td', { colspan: cols }, editor('', (t) => post('comment', { at, text: t }), 'Comment'))));
+  }
+
+  // the feedback key: helped, missing, wrong, on what is there (fr feedback reads it)
+  const pop = el('div', { class: 'fr-pop', hidden: true });
+  root.append(pop);
+  const closePop = () => (pop.hidden = true);
+  function fbButton(targetOf) {
+    return el('button', { class: 'fr-fb', title: 'feedback on this: helped, missing here, wrong (!)', onclick: (e) => (e.stopPropagation(), openFeedback(e.currentTarget, targetOf())) }, '!');
+  }
+  function feedbackTarget(node, extra = {}) {
+    const box = node.closest('.fr-callout, .fr-note') ?? node.closest('.fr-hunk') ?? node.closest('.fr-doc');
+    // what was there, as it reads: without the buttons and links beside it
+    const copy = box?.cloneNode(true);
+    copy?.querySelectorAll('button, .fr-open, .fr-editor').forEach((x) => x.remove());
+    // (laid out off screen: innerText of a detached copy runs its cells together)
+    let txt = '';
+    if (copy) {
+      const off = el('div', { style: 'position:absolute; left:-100000px; top:0; width:1200px', 'aria-hidden': 'true' }, copy);
+      root.append(off);
+      txt = copy.innerText;
+      off.remove();
+    }
+    const t = { text: txt.replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim().slice(0, 2000), ...extra };
+    const u = unitMap.get(node.closest('.fr-hunk')?.dataset.unit);
+    if (u) Object.assign(t, { repo: u.f.repo, file: u.f.file, ...(u.h ? { hunk: u.h.key } : {}) });
+    if (u?.h && t.line?.n != null) {
+      const l = u.h.lines.find(([, , o, n]) => (t.line.side === 'old' ? o : n) === t.line.n);
+      if (l) t.quote = l[1];
+    } else delete t.line;
+    const g = /^group:(\d+)$/.exec(sel);
+    if (g) t.group = M().groups[+g[1]]?.gid;
+    return t;
+  }
+  function openFeedback(btn, extra) {
+    const target = feedbackTarget(btn, extra);
+    const hints = { helped: 'what it saved you (optional)', missing: 'what should have been said here (optional)', wrong: 'what is wrong about it (optional)' };
+    const note = el('input', { class: 'fr-input', type: 'text' });
+    let verdict = null;
+    const send = async () => {
+      if (!verdict) return;
+      closePop();
+      if (await post('feedback', { verdict, note: note.value, target }, { reload: false })) atf.toast(`feedback recorded: ${verdict}`);
+    };
+    const choose = (v) => {
+      verdict = v;
+      for (const b of pop.querySelectorAll('.fr-verdict')) b.classList.toggle('fr-on', b.dataset.v === v);
+      note.placeholder = hints[v];
+      noteRow.hidden = false;
+      note.focus();
+    };
+    const noteRow = el('div', { class: 'fr-pop-note', hidden: true }, note, el('button', { class: 'btn', onclick: send }, 'Send'));
+    pop.replaceChildren(
+      el('div', { class: 'fr-pop-head meta' }, `feedback on ${target.about}`),
+      el('div', { class: 'fr-pop-verdicts' }, ['helped', 'missing', 'wrong'].map((v) => el('button', { class: 'btn fr-verdict', dataset: { v }, onclick: () => choose(v) }, el('kbd', {}, v[0]), ` ${v}`))),
+      noteRow,
+    );
+    const key = (e) => {
+      e.stopPropagation();
+      if (e.key === 'Escape') return e.preventDefault(), closePop(), detail.focus();
+      if (e.target === note) return e.key === 'Enter' && (e.preventDefault(), send());
+      const v = { h: 'helped', m: 'missing', w: 'wrong' }[e.key];
+      if (v) e.preventDefault(), choose(v);
+    };
+    pop.onkeydown = key;
+    pop.hidden = false;
+    const r = btn.getBoundingClientRect();
+    const box = root.getBoundingClientRect();
+    pop.style.top = `${Math.min(r.bottom - box.top + 4, box.height - 140)}px`;
+    pop.style.left = `${Math.max(8, Math.min(r.right - box.left - 300, box.width - 320))}px`;
+    pop.tabIndex = -1;
+    pop.focus();
+  }
+  document.addEventListener('mousedown', (e) => !pop.hidden && !pop.contains(e.target) && closePop());
+
   const openLink = (id) => el('a', { class: 'fr-link fr-open', href: '#', onclick: (e) => (e.preventDefault(), select(id)) }, 'open');
   const codeOf = (res) => (res?.ok && res.code?.length && !res.units?.length ? codeTable(atf, res.code, res.file) : null);
 
@@ -403,7 +628,6 @@ export default function mount(host, atf) {
     const head = el(
       'div',
       { class: 'fr-hunk-head' },
-      el('span', { class: 'fr-mark' }, marked(unit) ? '✓' : ''),
       el('span', { class: 'fr-path' }, m.single ? f.file : `${f.repo}/${f.file}`),
       el('span', { class: 'fr-hid meta' }, (h ? h.id : f.id) ?? ''),
       h?.header ? el('span', { class: 'fr-hheader meta' }, h.header) : null,
@@ -411,6 +635,8 @@ export default function mount(host, atf) {
       note ? el('span', { class: 'meta' }, note) : null,
       el('span', { class: 'fr-grow' }),
       ...(h?.signals ?? []).filter((s) => !s.at).map((s) => el('span', { title: s.text }, badge(s.label, s.level === 'fact' ? 'fr-b-fact' : 'fr-b-fr'))),
+      fbButton(() => ({ about: 'hunk' })),
+      markButton([unit], 'Reviewed', 'v'),
     );
     if (!h) {
       const what = f.binary ? 'a binary file' : f.status === 'R' ? `renamed from ${f.old}` : f.status === 'D' ? 'deleted' : 'no lines changed';
@@ -499,6 +725,9 @@ export default function mount(host, atf) {
         ag.requested === 'no' ? el('span', { class: 'fr-warn' }, 'not requested') : ag.requested === 'unclear' ? el('span', { class: 'fr-warn' }, 'requested?') : null,
         g.verified ? [badge('mechanical', 'fr-b-fact'), el('span', { class: 'meta' }, 'verified by fr')] : ag.mechanical ? el('span', { class: 'fr-warn' }, 'claimed mechanical, not verified') : null,
         el('span', { class: 'meta' }, progressText(g.units)),
+        el('span', { class: 'fr-grow' }),
+        fbButton(() => ({ about: 'agent:group' })),
+        markButton(g.units, 'Change reviewed', 'V'),
       ),
       ag.why ? md(ag.why) : null,
       ag.mechanical ? field('mechanical, the agent says', md(ag.mechanical)) : null,
@@ -526,7 +755,7 @@ export default function mount(host, atf) {
 
   function ungroupedView() {
     const m = M();
-    return el('div', { class: 'fr-doc', dataset: { anchor: 'ungrouped' } }, h2(m.groups.length ? 'Not grouped' : 'All changes'), m.groups.length ? el('p', { class: 'meta' }, `${m.ungrouped.length} hunks no group explains`) : null, el('div', { class: 'fr-meta' }, el('span', { class: 'meta' }, progressText(m.ungrouped))), m.ungrouped.map((u) => unitView(u)));
+    return el('div', { class: 'fr-doc', dataset: { anchor: 'ungrouped' } }, h2(m.groups.length ? 'Not explained' : 'All changes'), m.groups.length ? el('p', { class: 'meta' }, `${m.ungrouped.length} hunk${m.ungrouped.length === 1 ? "" : "s"} no change explains: the agent put them in none`) : null, el('div', { class: 'fr-meta' }, el('span', { class: 'meta' }, progressText(m.ungrouped)), el('span', { class: 'fr-grow' }), markButton(m.ungrouped, 'All reviewed', 'V')), m.ungrouped.map((u) => unitView(u)));
   }
 
   function findingView(i) {
@@ -548,7 +777,7 @@ export default function mount(host, atf) {
     return el(
       'div',
       { class: 'fr-doc' },
-      h2(badge('unchanged caller'), ' ', g.status ? badge(g.status, RISK[g.status]) : null, ' ', where(resOf(g.ref), g.ref)),
+      h2(badge({ broken: 'breaks a caller', unclear: 'caller to check', ok: 'caller still fine' }[g.status] ?? 'caller to check', RISK[g.status] ?? 'fr-b-medium'), ' ', where(resOf(g.ref), g.ref)),
       g.found_by ? el('div', { class: 'meta' }, `found by ${g.found_by}`) : null,
       md(g.why),
       el('h3', {}, 'The caller'),
@@ -563,7 +792,7 @@ export default function mount(host, atf) {
       'div',
       { class: 'fr-doc' },
       h2(badge('test'), ' ', t.name ?? where(resOf(t.ref), t.ref)),
-      t.group ? el('div', { class: 'meta' }, 'group ', el('a', { class: 'fr-link', href: '#', onclick: (e) => (e.preventDefault(), go('group', t.group)) }, t.group)) : null,
+      t.group ? el('div', { class: 'meta' }, 'change ', el('a', { class: 'fr-link', href: '#', onclick: (e) => (e.preventDefault(), go('group', t.group)) }, t.group)) : null,
       t.behaviour ? field('behaviour', md(t.behaviour)) : null,
       t.asserts ? field('asserts', md(t.asserts)) : null,
       list(t, 'flags').map((f) => el('div', { class: 'fr-note' }, el('div', { class: 'fr-callout-head' }, badge(f?.kind, 'fr-b-medium')), f?.note ? md(f.note) : null, list(f, 'refs').map((r) => refBlock(resOf(r), r)))),
@@ -651,7 +880,7 @@ export default function mount(host, atf) {
       'div',
       { class: 'fr-doc' },
       h2(f.file.split('/').pop(), el('span', { class: 'meta' }, `  ${f.repo}/${f.file.split('/').slice(0, -1).join('/')}`)),
-      el('div', { class: 'fr-meta' }, f.status !== 'M' ? badge(f.status === 'A' ? 'new' : f.status === 'D' ? 'deleted' : `renamed from ${f.old}`) : null, el('span', { class: 'fr-add-n' }, `+${f.add}`), el('span', { class: 'fr-del-n' }, `−${f.del}`), el('span', { class: 'meta' }, progressText(units)), ...f.signals.map((s) => el('span', { title: s.text }, badge(s.label, s.level === 'fact' ? 'fr-b-fact' : 'fr-b-fr')))),
+      el('div', { class: 'fr-meta' }, f.status !== 'M' ? badge(f.status === 'A' ? 'new' : f.status === 'D' ? 'deleted' : `renamed from ${f.old}`) : null, el('span', { class: 'fr-add-n' }, `+${f.add}`), el('span', { class: 'fr-del-n' }, `−${f.del}`), el('span', { class: 'meta' }, progressText(units)), ...f.signals.map((s) => el('span', { title: s.text }, badge(s.label, s.level === 'fact' ? 'fr-b-fact' : 'fr-b-fr'))), el('span', { class: 'fr-grow' }), el('button', { class: 'btn', onclick: (e) => e.currentTarget.closest('.fr-meta').after(editor('', (t) => post('comment', { at: { repo: f.repo, file: f.file, side: 'new', line: null }, text: t }), 'Comment')) }, 'Comment on the file'), markButton(units, 'File reviewed', 'V')),
       fileComments.map(commentView),
       units.map((u) => unitView(u)),
     );
@@ -669,6 +898,21 @@ export default function mount(host, atf) {
       c.stale.length ? [el('h3', {}, 'May be stale'), el('ul', {}, c.stale.map((s) => el('li', {}, s)))] : null,
       c.errors.length ? [el('h3', {}, `${c.errors.length} errors`), el('ul', {}, c.errors.map(row))] : null,
       c.warnings.length ? [el('h3', {}, `${c.warnings.length} warnings`), el('ul', {}, c.warnings.map(row))] : null,
+    );
+  }
+
+  // the questions and the files are one page each, whatever the switch says: an entry
+  // selected there is scrolled to
+  const PAGES = { questions: /^(asked|explanation):/, files: /^file:/ };
+  const pageOf = (id) => Object.keys(PAGES).find((k) => PAGES[k].test(id)) ?? null;
+  /** What the detail shows: 'whole', 'page:questions', 'page:files', or the entry's id. */
+  const shownPage = () => (whole ? 'page:whole' : pageOf(sel) ? `page:${pageOf(sel)}` : sel);
+  function pageView(page) {
+    const sec = sections().find((x) => x.id === `s:${page}`);
+    return el(
+      'div',
+      { class: 'fr-whole-doc' },
+      (sec?.items ?? []).map((x) => (x.head ? (x.level === 2 ? el('h3', { class: 'fr-page-kind' }, x.head) : el('h2', { class: 'fr-h2 fr-page-head' }, x.head)) : el('div', { dataset: { anchor: x.id } }, itemView(x.id)))),
     );
   }
 
@@ -717,12 +961,13 @@ export default function mount(host, atf) {
     const m = M();
     if (!m) return;
     try {
-      detail.replaceChildren(whole ? wholeView() : itemView(sel));
+      detail.replaceChildren(whole ? wholeView() : pageOf(sel) ? pageView(pageOf(sel)) : itemView(sel));
     } catch (e) {
       console.error(e);
       detail.replaceChildren(el('p', { class: 'meta err' }, `could not show this: ${e.message}`));
     }
     if (top) detail.scrollTop = 0;
+    showCursor();
   }
 
   function draw() {
@@ -768,7 +1013,7 @@ export default function mount(host, atf) {
     whole = !whole;
     btnWhole.sync();
     drawDetail();
-    if (whole) detail.querySelector(`[data-anchor="${CSS.escape(sel)}"]`)?.scrollIntoView({ block: 'start' });
+    if (whole) toMiddle(detail.querySelector(`[data-anchor="${CSS.escape(sel)}"]`));
   }
   function toggleLayout() {
     layout = layout === 'split' ? 'unified' : 'split';
@@ -784,16 +1029,83 @@ export default function mount(host, atf) {
     const next = visible[Math.max(0, Math.min(visible.length - 1, i < 0 ? 0 : i + d))];
     if (next !== sel) select(next);
   }
-  function hunkJump(d) {
-    const hs = [...detail.querySelectorAll('.fr-hunk')];
-    const top = detail.getBoundingClientRect().top;
-    const pos = hs.map((h) => h.getBoundingClientRect().top - top);
-    const target = d > 0 ? hs[pos.findIndex((p) => p > 8)] : hs[pos.map((p, i) => [p, i]).filter(([p]) => p < -8).pop()?.[1]];
-    target?.scrollIntoView({ block: 'start' });
+
+  // the hunk cursor in the detail: J K move it, v marks it, a click puts it there
+  let curUnit = null;
+  const hunksShown = () => [...detail.querySelectorAll('.fr-hunk[data-unit]')];
+  function showCursor() {
+    for (const h of detail.querySelectorAll('.fr-cur')) h.classList.remove('fr-cur');
+    if (curUnit) detail.querySelector(`.fr-hunk[data-unit="${CSS.escape(curUnit)}"]`)?.classList.add('fr-cur');
   }
+  function setCursor(h, scroll = true) {
+    if (!h) return;
+    curUnit = h.dataset.unit;
+    showCursor();
+    if (!scroll) return;
+    const top = h.getBoundingClientRect().top - detail.getBoundingClientRect().top;
+    if (top < 0 || top > detail.clientHeight * 0.6) h.scrollIntoView({ block: 'start' });
+  }
+  /** The hunk under the cursor, else the first one on screen. */
+  function cursorHunk() {
+    const hs = hunksShown();
+    const at = curUnit && hs.find((h) => h.dataset.unit === curUnit);
+    if (at) return at;
+    const top = detail.getBoundingClientRect().top;
+    return hs.find((h) => h.getBoundingClientRect().bottom - top > 40) ?? hs[0] ?? null;
+  }
+  function hunkJump(d) {
+    const hs = hunksShown();
+    const at = cursorHunk();
+    const i = at ? hs.indexOf(at) : -1;
+    setCursor(hs[Math.max(0, Math.min(hs.length - 1, i + d))]);
+  }
+  /** v: the hunk reviewed (again: not), then on to the next one not reviewed. */
+  async function markCursor() {
+    const h = cursorHunk();
+    if (!h) return;
+    const u = h.dataset.unit;
+    const on = !marked(u);
+    curUnit = u;
+    await setMarked([u], on);
+    if (on) nextUnreviewed();
+  }
+  /** V: everything the detail shows reviewed (again: not). */
+  function markShown() {
+    const units = [...new Set(hunksShown().map((h) => h.dataset.unit))];
+    if (units.length) setMarked(units, !units.every(marked));
+  }
+  /** n: the next hunk not reviewed, in reading order: in this view if it is here, else where it is. */
+  function nextUnreviewed() {
+    const m = M();
+    if (!m) return;
+    const shown = hunksShown();
+    const i = shown.findIndex((h) => h.dataset.unit === curUnit);
+    const here = shown.slice(i + 1).find((h) => !marked(h.dataset.unit));
+    if (here) return setCursor(here);
+    const order = m.order;
+    const from = Math.max(-1, order.findIndex((o) => o.unit === curUnit));
+    const next = [...order.slice(from + 1), ...order.slice(0, from + 1)].find((o) => !marked(o.unit));
+    if (!next) return atf.toast('every hunk is reviewed');
+    const gi = next.group != null ? m.groups.findIndex((g) => g.gid === next.group) : -1;
+    const u = unitMap.get(next.unit);
+    curUnit = next.unit;
+    select(gi >= 0 ? `group:${gi}` : m.groups.length || !u ? 'ungrouped' : `file:${u.f.repo}/${u.f.file}`, { focusUnit: next.unit });
+  }
+  detail.addEventListener('click', (e) => {
+    const num = e.target.closest('td.fr-num[data-line]');
+    if (num) return commentOnLine(num);
+    if (e.target.closest('a, button, textarea, input')) return;
+    const h = e.target.closest('.fr-hunk[data-unit]');
+    if (h) setCursor(h, false);
+  });
   const KEYS = [
     ['j k', 'next, previous item (in the list); scroll (in the detail)'],
-    ['J K', 'next, previous hunk in the detail'],
+    ['J K', 'next, previous hunk in the detail (the cursor)'],
+    ['v', 'the hunk reviewed, on to the next one not reviewed (again: not reviewed)'],
+    ['V', 'everything shown reviewed (again: not)'],
+    ['n', 'the next hunk not reviewed, in reading order'],
+    ['!', 'feedback on the hunk: helped, missing, wrong'],
+    ['click a line number', 'comment on that line'],
     ['⏎ / l', 'from the list into the detail'],
     ['h', 'back to the list'],
     ['w', 'the whole review ⇄ the selected item'],
@@ -814,6 +1126,9 @@ export default function mount(host, atf) {
         return true;
       case 'r':
         load(true);
+        return true;
+      case 'n':
+        nextUnreviewed();
         return true;
       case '?':
         help.hidden = !help.hidden;
@@ -845,6 +1160,12 @@ export default function mount(host, atf) {
       else if (e.key === 'k') detail.scrollBy(0, -48);
       else if (e.key === 'J') hunkJump(1);
       else if (e.key === 'K') hunkJump(-1);
+      else if (e.key === 'v') markCursor();
+      else if (e.key === 'V') markShown();
+      else if (e.key === '!') {
+        const b = cursorHunk()?.querySelector('.fr-hunk-head .fr-fb');
+        if (b) openFeedback(b, { about: 'hunk' });
+      }
       else if (e.key === 'h' || e.key === 'ArrowLeft') explorer.focus();
       else done = false;
     }
@@ -853,18 +1174,25 @@ export default function mount(host, atf) {
 
   // the whole review: the list follows what is on screen
   let spying = false;
+  let spyQuiet = 0;
   detail.addEventListener('scroll', () => {
-    if (!whole || spying) return;
+    if (!shownPage().startsWith('page:') || spying || performance.now() < spyQuiet) return;
     spying = true;
     requestAnimationFrame(() => {
       spying = false;
-      const top = detail.getBoundingClientRect().top + 60;
+      // what the reader looks at: the middle of the pane, except near the top and the end
+      // of the page, which cannot scroll there (the line then moves towards that edge, as
+      // the entry selected does: toMiddle)
+      const box = detail.getBoundingClientRect();
+      const half = detail.clientHeight / 2;
+      const left = detail.scrollHeight - detail.clientHeight - detail.scrollTop;
+      const look = box.top + Math.min(detail.scrollTop, half) + Math.max(0, half - left);
       let at = null;
-      for (const a of detail.querySelectorAll('[data-anchor]')) if (a.getBoundingClientRect().top <= top) at = a.dataset.anchor;
+      for (const a of detail.querySelectorAll('[data-anchor]')) if (a.getBoundingClientRect().top <= look + 1) at = a.dataset.anchor;
       if (at && at !== sel) {
         sel = at;
         for (const x of explorer.querySelectorAll('.fr-item')) x.classList.toggle('fr-sel', x.dataset.id === at);
-        explorer.querySelector('.fr-sel')?.scrollIntoView({ block: 'nearest' });
+        centerSelected();
       }
     });
   });

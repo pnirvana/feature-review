@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { makeSample, sampleAnnotations } from './fixture.mjs';
 import { reviewModel } from '../src/model.mjs';
-import { update, setMarks, addComment } from '../src/state.mjs';
+import { update, setMarks, addComment, readState } from '../src/state.mjs';
 import routes from '../web/server.mjs';
 
 let top;
@@ -72,4 +72,36 @@ test('the server part: only the folders of projects ATF knows', async () => {
   assert.equal(got.model.name, path.basename(dir));
   assert.match((await r['GET stamp']({ root: known.root })).stamp, /^\d/);
   assert.throws(() => r['GET stamp']({ root: '/etc/.atf' }), /unknown project/);
+});
+
+test('the server part writes what fr writes: marks, comments, feedback; nothing for a folder without a review', async () => {
+  const known = { root: path.join(dir, '.atf'), dir };
+  const feedbackFile = path.join(top, 'feedback.jsonl');
+  const r = routes({ projects: () => [known], project: (root) => (root === known.root ? known : (() => { throw new Error('unknown project'); })()), log: () => {} }, { feedbackFile });
+  const m = (await r['GET review']({ root: known.root })).model;
+  const h = m.files.find((f) => f.hunks.length).hunks[1] ?? m.files.find((f) => f.hunks.length).hunks[0];
+  const f = m.files.find((x) => x.hunks.includes(h));
+  // marks
+  const done = await r['POST mark']({}, { root: known.root, units: [h.key], on: true });
+  assert.ok(done.ok && done.stamp);
+  assert.ok(readState(dir).marks[h.key]);
+  await r['POST mark']({}, { root: known.root, units: [h.key], on: false });
+  assert.ok(!readState(dir).marks[h.key]);
+  assert.throws(() => r['POST mark']({}, { root: known.root, units: ['../x'], on: true }), /hunk keys/);
+  // comments: add, edit, delete
+  const l = h.lines.find(([t]) => t !== '-');
+  const { comment } = await r['POST comment']({}, { root: known.root, at: { repo: f.repo, file: f.file, side: 'new', line: l[3], quote: l[1], hunk: h.key }, text: 'here?' });
+  assert.equal(readState(dir).comments.find((c) => c.id === comment.id).text, 'here?');
+  await r['POST comment-edit']({}, { root: known.root, id: comment.id, text: 'here!' });
+  assert.equal(readState(dir).comments.find((c) => c.id === comment.id).text, 'here!');
+  await r['POST comment-delete']({}, { root: known.root, id: comment.id });
+  assert.ok(!readState(dir).comments.some((c) => c.id === comment.id));
+  assert.throws(() => r['POST comment']({}, { root: known.root, at: { repo: f.repo, file: f.file }, text: '  ' }), /empty/);
+  // feedback, into the log fr feedback reads
+  await r['POST feedback']({}, { root: known.root, verdict: 'wrong', note: 'not so', target: { about: 'agent:finding:deleted-check', text: 'the note', repo: f.repo, file: f.file, line: { side: 'new', n: l[3] } } });
+  const e = JSON.parse(fs.readFileSync(feedbackFile, 'utf8').trim());
+  assert.deepEqual([e.verdict, e.note, e.about, e.feature, e.line.n], ['wrong', 'not so', 'agent:finding:deleted-check', dir, l[3]]);
+  assert.throws(() => r['POST feedback']({}, { root: known.root, verdict: 'meh', target: { about: 'x' } }), /verdict/);
+  // another project's folder, or one without a review
+  assert.throws(() => r['POST mark']({}, { root: '/elsewhere/.atf', units: [h.key], on: true }), /unknown project/);
 });

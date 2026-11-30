@@ -28,20 +28,32 @@ writes the same files as `fr`, so the two agree and you can switch between them.
 - **By plan:** the review of the plan's project folder (the feature's folder). The
   picker lists the open plans; a plan without a review is greyed. It follows the plan in
   focus (`F`).
-- **An explorer and a detail:** on the left the review as a list (overview, groups,
-  findings, unchanged callers, tests, design, names, contracts, rollout, questions,
-  files, what `fr check` says), each entry with whether it is reviewed; on the right only
-  the entry selected. **Whole review** (`w`) shows every group in reading order as one
-  document; the list follows where you are.
+- **An explorer and a detail:** on the left the review as a list: overview, design,
+  changes; **to check**, everything flagged as one list, the most attention first
+  (findings, incompatible contracts, callers to check, test flags, names); rollout,
+  questions, files by service and kind; **nothing flagged** (what the agent looked at
+  and found fine); what `fr check` says. Each entry shows whether it is reviewed and how
+  much attention it needs; on the right only the entry selected (the
+  questions and the files: one page each). A section's title opens its first entry.
+  **Whole review** (`w`) shows every change in reading order as one document; the list
+  follows where you are. (The page calls the annotation file's `groups` *changes*.)
 - Diffs inline or side by side (`s`), highlighted, the notes under their lines and those
   lines marked in the gutter. Links between parts of the review and hunk ids
   (`gateway:H3`) select that part.
-- Keys while the list or the detail has the focus: `j` `k`, `J` `K` (next hunk), `⏎`
-  `h` (between the two), `w`, `s`, `r` (read again), `?`.
+- **Reviewing**, into the same `state.json` as `fr`: each hunk has a *Reviewed* switch, a
+  group or file one for all of it (and the ○ beside an entry in the list). `v` marks the
+  hunk under the cursor (`J` `K` move it, a click puts it there) and goes on to the next
+  one not reviewed; `n` (or *Next not reviewed*) goes there in reading order, across
+  groups. **Comments:** click a line number; a file's view has *Comment on the file*;
+  each comment can be edited or deleted. **Feedback:** the `!` on a note, a hunk or a
+  group (or `!` on the cursor's hunk): helped, missing or wrong, into the log `fr
+  feedback` reads.
+- Keys while the list or the detail has the focus: `j` `k`, `J` `K` (the hunk cursor),
+  `⏎` `h` (between the two), `v` `V` `n` `!`, `w`, `s`, `r` (read again), `?`.
 
 `install.sh` links `web/` to `~/.config/atf/workspaces/feature-review`; reload atf-web's
-page. After an update of `web/server.mjs` or `src/`, restart atf-web. Marking reviewed,
-comments and asking come next (docs/web.md, Steps).
+page. After an update of `web/server.mjs` or `src/`, restart atf-web. Asking the agent
+comes next (docs/web.md, Steps).
 
 ## Preparing a review: the agent
 
