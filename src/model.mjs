@@ -1,0 +1,150 @@
+// The review as data, for a viewer other than the terminal: the atf-web workspace (web/,
+// docs/web.md). The same review the terminal viewer draws, from the same modules: the
+// change (workspace.mjs), the annotations checked (annotations.mjs), the notes in the diff
+// (inline.mjs), fr's signals, the reviewer's state (state.mjs). Everything in it is plain
+// JSON; what it cites carries its resolution (`$res`), so the page needs no file access.
+import { loadWorkspace } from './workspace.mjs';
+import { readAnnotations, checkAnnotations, unitIds } from './annotations.mjs';
+import { readState, withoutDeleted, locate, pendingQuestions } from './state.mjs';
+import { collectCallouts } from './inline.mjs';
+import { notesByUnit, filesInReadingOrder, readingOrder, fid } from './rows.mjs';
+
+/** A citation's resolution, as the page needs it. */
+export function slimRes(res) {
+  if (!res) return null;
+  if (!res.ok) return { ok: false, error: res.error };
+  const { ok, repo, file, side, from, to, units, hunkId, external, code } = res;
+  return { ok, repo, file, side, from, to, units, ...(hunkId ? { hunkId } : {}), ...(external ? { external: true } : {}), ...(code ? { code } : {}) };
+}
+
+/** The annotation file with each citation's resolution beside it ($res). */
+function withResolutions(ann, refs) {
+  if (!ann) return null;
+  return JSON.parse(JSON.stringify(ann, (k, v) => (v && typeof v === 'object' && !Array.isArray(v) && refs?.has(v) ? { ...v, $res: slimRes(refs.get(v)) } : v)));
+}
+
+const LISTS = { finding: 'findings', ghost: 'ghosts', test: 'tests' };
+
+/**
+ * The model of a review (dir: the feature's folder, as `fr <dir>` takes it). → {name, root,
+ * repos, files, groups, ungrouped, order, callouts, notes, ann, state, check}. See
+ * toModel.
+ */
+export async function reviewModel(dir) {
+  const ws = await loadWorkspace(dir);
+  const st = readState(ws.root);
+  const { ann, error } = readAnnotations(ws.root);
+  withoutDeleted(ann, st); // the answers the reviewer deleted
+  let checked = null;
+  let annError = error ?? null;
+  try {
+    checked = ann ? { ann, ...(await checkAnnotations(ann, ws)) } : null;
+  } catch (e) {
+    annError = e.message;
+  }
+  return toModel(ws, st, checked, annError);
+}
+
+/**
+ * - repos: [{name, error?, branch, base, baseRef, head, dirty}]
+ * - files: in reading order per repository: [{fid, repo, file, old, status, binary?, add,
+ *   del, dirty, key, signals, hunks: [{key, id (gateway:H3), header, oldStart, newStart,
+ *   lines: [[t, s, old, new]], signals, mechanical}]}]
+ * - groups: [{i (in ann.groups), gid, units, parts: [{i, res}], verified}]; ungrouped: [unit]
+ * - order: the units in reading order ([{unit, fid, group}]): "next not reviewed"
+ * - callouts: {unit: [a note under its line]}: findings, unchanged callers, test flags,
+ *   answers, fr's signals with a line; each with `anchor` ({kind, i}) to its annotation
+ * - notes: {unit | '': [{kind: finding|ghost|test, i, res}]}: annotations shown under a
+ *   hunk, not at a line ('': under none)
+ * - ann: the annotation file, each citation with its $res
+ * - state: {marks: [unit], comments: [{…, loc}], questions, waiting: [id]}
+ * - check: {errors, warnings, stale, annError}
+ */
+export function toModel(ws, st, checked, annError = null) {
+  const ids = new Map(unitIds(ws).map((u) => [u.unit, u.id]));
+  const sig = ws.signals ?? { units: new Map(), files: new Map(), mechanical: new Set() };
+  const files = ws.repos.flatMap((r) =>
+    filesInReadingOrder(r, ws.signals).map((f) => ({
+      fid: fid(f),
+      repo: f.repo,
+      file: f.file,
+      old: f.old,
+      status: f.status,
+      ...(f.binary ? { binary: true } : {}),
+      add: f.add,
+      del: f.del,
+      dirty: f.dirty,
+      key: f.key,
+      id: f.hunks.length ? null : ids.get(f.key),
+      signals: sig.files.get(fid(f)) ?? [],
+      hunks: f.hunks.map((h) => ({
+        key: h.key,
+        id: ids.get(h.key),
+        header: h.header,
+        oldStart: h.oldStart,
+        newStart: h.newStart,
+        lines: h.lines,
+        signals: (sig.units.get(h.key) ?? []).map(({ at, ...s }) => ({ ...s, ...(at ? { at } : {}) })),
+        mechanical: sig.mechanical.has(h.key),
+      })),
+    })),
+  );
+
+  const ann = checked?.ann ?? null;
+  const indexIn = (list, x) => (Array.isArray(ann?.[list]) ? ann[list].indexOf(x) : -1);
+
+  // the notes in the diff, under their line
+  const { byUnit, inlined } = collectCallouts(ws, checked);
+  const anchorOf = (key) => {
+    const m = /^(finding|ghost|flag|explain):(\d+)(?::(\d+))?/.exec(key);
+    if (!m) return null;
+    if (m[1] === 'flag') return { kind: 'test', i: +m[2], flag: +m[3] };
+    return { kind: m[1] === 'explain' ? 'explanation' : m[1], i: +m[2] };
+  };
+  const callouts = {};
+  for (const [u, list] of byUnit)
+    callouts[u] = list.map(({ src, expand, ref, refRaw, ...c }) => ({ ...c, anchor: anchorOf(c.key), ...(ref ? { ref: slimRes(ref) } : {}) }));
+
+  // the annotations shown under a hunk rather than at a line
+  const notes = {};
+  for (const [u, list] of notesByUnit(checked, inlined)) notes[u ?? ''] = list.map(({ kind, x, res }) => ({ kind, i: indexIn(LISTS[kind], x), res: slimRes(res) }));
+
+  const groups = (checked?.groups ?? []).map(({ g, parts, units }, gi) => ({
+    i: indexIn('groups', g),
+    gid: g?.id ?? `#${gi + 1}`,
+    units,
+    parts: parts.map(({ p, res }) => ({ i: Array.isArray(g?.parts) ? g.parts.indexOf(p) : -1, res: slimRes(res) })),
+    verified: units.length > 0 && units.every((u) => sig.mechanical.has(u)),
+  }));
+  const grouped = new Set(groups.flatMap((g) => g.units));
+  const ungrouped = files.flatMap((f) => (f.hunks.length ? f.hunks.map((h) => h.key) : [f.key])).filter((u) => !grouped.has(u));
+
+  return {
+    name: ws.name,
+    root: ws.root,
+    single: Boolean(ws.single),
+    repos: ws.repos.map((r) => ({ name: r.name, ...(r.error ? { error: r.error } : {}), branch: r.branch ?? null, base: r.base ?? null, baseRef: r.baseRef ?? null, head: r.head ?? null, dirty: r.dirty ?? 0 })),
+    files,
+    groups,
+    ungrouped,
+    order: readingOrder(ws, checked, groups.length ? 'groups' : 'services').map(({ unit, fid: f, group }) => ({ unit, fid: f, group })),
+    callouts,
+    notes,
+    ann: withResolutions(ann, checked?.refs),
+    state: {
+      marks: Object.keys(st.marks ?? {}),
+      comments: (st.comments ?? []).map((c) => {
+        const loc = locate(c, ws);
+        return { ...c, loc: loc ? { side: loc.side, line: loc.line, outdated: loc.outdated, moved: Boolean(loc.moved) } : null };
+      }),
+      questions: st.questions ?? [],
+      waiting: pendingQuestions(st, ann).map((q) => q.id),
+    },
+    check: {
+      errors: checked?.errors ?? [],
+      warnings: checked?.warnings ?? [],
+      stale: checked?.stale ?? [],
+      annError,
+    },
+  };
+}

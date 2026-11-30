@@ -1,0 +1,83 @@
+# fr in atf-web: a workspace
+
+The review in the browser, as a workspace of atf-web (ATF's web UI). It shows the same
+review as the terminal viewer (`fr`): the same files, the same marks, comments and
+questions. The reviewer can switch between the two mid-review.
+
+Decided 2026-11-30. What is built is listed under [Steps](#steps).
+
+## Why a second viewer
+
+The terminal viewer is one long document. That suits reading top to bottom, but a review
+has parts that are looked up rather than read: a finding, a design entry, a name, a
+contract. In a document they are found by scrolling. atf-web is where the plans and agents
+that made the change already are, and a browser gives a list beside a detail, links,
+popovers and the mouse.
+
+## Decisions
+
+1. **A plugin, not a change to ATF.** atf-web loads workspaces from
+   `~/.config/atf/workspaces/<name>/` (ATF `docs/workspaces.md`, API 1). This one lives in
+   this repository under `web/`; `install.sh` links it as `feature-review`. ATF is not
+   modified from here. What its API lacks is written down under [Asks of ATF](#asks-of-atf).
+2. **One review, two viewers.** The workspace's server part (`web/server.mjs`) loads fr's
+   own modules: `loadWorkspace`, `checkAnnotations`, `state.mjs`, the signals, the
+   callouts and the links. It reads and writes the same `.feature-review/` files, so marks,
+   comments and questions made in one viewer show in the other on reload. No second format,
+   no sync.
+3. **The review is chosen by plan.** A plan records its project folder: the feature's
+   folder, with one worktree per service, which is what `fr <dir>` takes. The workspace
+   lists the open plans whose folder has a review (`.feature-review/annotations.json`), and
+   follows the plan in focus (`F`). A plan without one is listed greyed, with how to make
+   one (`fr hunks`, the prep agent). Two plans on one folder share its review: the review
+   belongs to the folder.
+4. **An explorer and a detail, not one document.** On the left, the review as a list:
+   - Overview: the intent and how it works;
+   - Groups, in reading order, each with its risk and progress;
+   - Findings, by severity;
+   - Design, Names, Contracts, Tests, Unchanged callers (ghosts), Rollout;
+   - Questions: waiting and answered;
+   - Files, by service.
+
+   The detail on the right shows the selected item only: a group as its why and its hunks
+   in order, with findings under their lines; a finding as its note and the code it cites;
+   a file as its whole diff. **The whole review** (the groups in reading order, one after
+   the other, as `fr` shows them) is a switch, not the default.
+5. **The list is also the checklist.** The objection to an explorer: `fr` is one document
+   so that nothing is skipped unnoticed, and a list makes skipping easy. Against that:
+   every entry that has code shows whether it is reviewed, every section shows how many
+   are, and `n` goes to the next entry not reviewed yet, in reading order. A group's detail
+   still shows all its hunks.
+6. **Links are links.** `[text](#finding:id)` and the hunk ids (`gateway:H3`) select that
+   part (discovery §13). A cited range of code opens in a popover with the change in
+   place: the peek (`p` in `fr`).
+7. **Which task made a hunk** (later). ATF snapshots the working tree when a task starts and
+   ends (ATF SPEC §15). The first version names the tasks that changed a file
+   (`atf.changes`); per hunk later, from the snapshots.
+8. **Keys as in `fr` where atf-web lets them.** atf-web keeps some keys for itself (`c`,
+   `a`, `x`, `r`, `s`, `o`, `[`, `]`, …). While the explorer or the detail has the focus
+   it handles its own keys first, so `fr`'s keys work there; `?` in the workspace lists
+   them.
+
+## Steps
+
+Each step is usable on its own.
+
+1. **Read.** Plans with a review; the explorer and the detail; diffs inline or side by
+   side, highlighted, findings and notes under their lines; Markdown; links; the whole
+   review; `fr check`'s errors and staleness shown.
+2. **Review.** Marking reviewed (a hunk, a file, a group), comments, feedback (`!`), next
+   not reviewed.
+3. **Ask.** Questions on a line, a note or text, waiting and answered in place, threads;
+   the ask agent's pane in atf-web's terminal panel; the peek popover; open in the editor
+   (`atf.edit`).
+4. **The rest.** fr's notes and coverage as layers to show or hide, search (⌘K), the tasks
+   that changed a file.
+
+Built: step 1 (README.md, "In the browser: atf-web"; `web/`, `src/model.mjs`).
+
+## Asks of ATF
+
+What would make the workspace better and needs a change in ATF, kept here until then:
+
+- None yet.

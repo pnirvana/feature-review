@@ -319,7 +319,7 @@ function context(ws, st, opts) {
  * hunk go under the key null. Ghosts and findings shown in the diff (`inlined`) are not
  * notes. → Map unit|null → [{kind: 'ghost'|'test'|'finding', x, res}]
  */
-function notesByUnit(ann, inlined = new Set()) {
+export function notesByUnit(ann, inlined = new Set()) {
   const out = new Map();
   if (!ann?.ann) return out;
   const res = (ref) => ann.refs?.get(ref) ?? null;

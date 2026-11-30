@@ -17,7 +17,31 @@ viewer asks the terminal for its background and palette and mixes every tint fro
 
 It links `fr` into `~/.local/bin`, and the review-preparing agent into Pi
 (`~/.pi/agent`): the skill `feature-review` and the agent definition
-`feature-review-prep`. Nothing is downloaded. Safe to run again.
+`feature-review-prep`. Nothing is downloaded. Safe to run again. It also links the
+review into atf-web as a workspace (below).
+
+## In the browser: atf-web
+
+The same review in atf-web, ATF's web UI, as a tab of its own (**Review**). It reads and
+writes the same files as `fr`, so the two agree and you can switch between them.
+
+- **By plan:** the review of the plan's project folder (the feature's folder). The
+  picker lists the open plans; a plan without a review is greyed. It follows the plan in
+  focus (`F`).
+- **An explorer and a detail:** on the left the review as a list (overview, groups,
+  findings, unchanged callers, tests, design, names, contracts, rollout, questions,
+  files, what `fr check` says), each entry with whether it is reviewed; on the right only
+  the entry selected. **Whole review** (`w`) shows every group in reading order as one
+  document; the list follows where you are.
+- Diffs inline or side by side (`s`), highlighted, the notes under their lines and those
+  lines marked in the gutter. Links between parts of the review and hunk ids
+  (`gateway:H3`) select that part.
+- Keys while the list or the detail has the focus: `j` `k`, `J` `K` (next hunk), `⏎`
+  `h` (between the two), `w`, `s`, `r` (read again), `?`.
+
+`install.sh` links `web/` to `~/.config/atf/workspaces/feature-review`; reload atf-web's
+page. After an update of `web/server.mjs` or `src/`, restart atf-web. Marking reviewed,
+comments and asking come next (docs/web.md, Steps).
 
 ## Preparing a review: the agent
 
@@ -311,6 +335,10 @@ npm test                          # node --test; test/viewer.test.mjs drives the
                                   # through a fake terminal (keys in, screens out)
 node test/fixture.mjs /tmp/sample [--annotate]  # a sample feature (with annotations) to try fr on
 ```
+
+The atf-web workspace: `web/` (the page: `client.mjs`, `diff.mjs`, `fr.css`; the server
+part: `server.mjs`), its data from `src/model.mjs`. To try it on the sample, `atf init`
+and `atf plan new` in `/tmp/sample/feature`, then open atf-web's Review tab.
 
 `src/md/` and `src/ui/textfield.mjs` are copied from agent-task-framework (each file
 says from where and what changed).

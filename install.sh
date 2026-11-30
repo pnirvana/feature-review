@@ -12,9 +12,14 @@ for f in "$here"/agent/agents/*.md; do
   ln -sfn "$f" "$pi_dir/agents/$(basename "$f")"
 done
 ln -sfn "$here/bin/fr.mjs" "$bin_dir/fr"
+# the review in atf-web, as a workspace (docs/web.md); atf-web reads it when the page loads
+atf_ws="${XDG_CONFIG_HOME:-$HOME/.config}/atf/workspaces"
+mkdir -p "$atf_ws"
+ln -sfn "$here/web" "$atf_ws/feature-review"
 
 echo "skill   -> $pi_dir/skills/feature-review"
 echo "agents  -> $pi_dir/agents/feature-review-prep.md, feature-review-ask.md"
 echo "command -> $bin_dir/fr"
+echo "atf-web -> $atf_ws/feature-review (reload atf-web's page; restart atf-web after an update of web/server.mjs)"
 command -v fr >/dev/null || echo "note: $bin_dir is not on PATH"
 node -e 'process.exit(Number(process.versions.node.split(".")[0]) >= 25 ? 0 : 1)' 2>/dev/null || echo "note: fr needs Node 25 or newer (node --version)"

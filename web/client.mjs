@@ -1,0 +1,881 @@
+// The feature-review workspace of atf-web (docs/web.md): a plan's review as an explorer
+// (the groups, findings, design, names, … as a list) beside the selected item's detail,
+// or the whole review as one document. The data is fr's own (web/server.mjs →
+// src/model.mjs); the same files as the terminal viewer, so the two agree.
+import { el, hunkTable, codeTable } from './diff.mjs';
+
+const NAME = 'feature-review';
+const css = () => {
+  if (!document.getElementById('ws-fr-css')) document.head.append(Object.assign(document.createElement('link'), { id: 'ws-fr-css', rel: 'stylesheet', href: `/ws/${NAME}/fr.css` }));
+};
+const store = {
+  get: (k, d) => {
+    try {
+      const v = localStorage.getItem(`fr-web:${k}`);
+      return v == null ? d : JSON.parse(v);
+    } catch {
+      return d;
+    }
+  },
+  set: (k, v) => {
+    try {
+      localStorage.setItem(`fr-web:${k}`, JSON.stringify(v));
+    } catch {}
+  },
+};
+
+const SEVERITY = { high: 0, medium: 1, low: 2 };
+const RISK = { high: 'fr-b-high', medium: 'fr-b-medium', low: 'fr-b-low', broken: 'fr-b-high', unclear: 'fr-b-medium', ok: 'fr-b-low', no: 'fr-b-high', yes: 'fr-b-low' };
+const human = (k) => String(k ?? '').replace(/[-_]/g, ' ');
+const badge = (text, cls = '') => el('span', { class: `fr-badge ${cls}` }, String(text).toUpperCase().replace(/[-_]/g, ' '));
+const plainMd = (s) =>
+  String(s ?? '')
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+    .replace(/[`*_]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+const firstLine = (s, n = 90) => {
+  const t = plainMd(s);
+  const cut = t.search(/(?<=[.!?])\s/);
+  const one = cut > 0 && cut < n ? t.slice(0, cut) : t;
+  return one.length > n ? `${one.slice(0, n - 1)}…` : one;
+};
+const list = (a, k) => (Array.isArray(a?.[k]) ? a[k] : []);
+const HUNK_ID = /(?<![\w/.:-])([A-Za-z0-9][\w.-]*):H(\d+)(?![\w-])/g;
+
+export default function mount(host, atf) {
+  css();
+  // ---------- state ----------
+  let plans = []; // open plans: {key, id, title, root, review}
+  let cur = null; // the plan shown: {key, root}
+  let data = null; // {model} | {none, dir} | {error}
+  let stamp = null;
+  let loading = false;
+  let sel = 'overview';
+  let whole = false;
+  let layout = store.get('layout', 'unified');
+  const collapsed = new Set(store.get('collapsed', []));
+  const lastSel = store.get('sel', {});
+
+  // ---------- frame ----------
+  const picker = el('select', { class: 'fr-picker', title: 'The plan whose review is shown (its project folder)', onchange: () => choose(picker.value) });
+  const title = el('span', { class: 'fr-title' });
+  const status = el('span', { class: 'fr-status meta' });
+  // two-way switches: the side that is on is highlighted
+  const seg = (title, options) => {
+    const btns = options.map(([label, tip, on, set]) => Object.assign(el('button', { class: 'fr-seg-btn', title: tip, onclick: () => !on() && set() }, label), { on }));
+    const box = el('span', { class: 'fr-seg', role: 'group', title }, btns);
+    box.sync = () => btns.forEach((b) => (b.classList.toggle('fr-on', b.on()), b.setAttribute('aria-pressed', String(b.on()))));
+    return box;
+  };
+  const btnWhole = seg('What the detail shows (w)', [
+    ['Selected', 'Only the entry selected in the list (w)', () => !whole, () => toggleWhole()],
+    ['Whole review', 'Every group in reading order, as one document (w)', () => whole, () => toggleWhole()],
+  ]);
+  const btnLayout = seg('How diffs are shown (s)', [
+    ['Inline', 'Removed and added lines one under the other (s)', () => layout !== 'split', () => toggleLayout()],
+    ['Side by side', 'The base on the left, the change on the right (s)', () => layout === 'split', () => toggleLayout()],
+  ]);
+  const btnReload = el('button', { class: 'btn', title: 'Read the change and the annotations again (r)', onclick: () => load(true) }, 'Reload');
+  const bar = el('div', { class: 'fr-bar' }, picker, title, status, el('span', { class: 'fr-grow' }), btnLayout, btnWhole, btnReload);
+  const explorer = el('nav', { class: 'fr-explorer', tabindex: '0' });
+  const detail = el('main', { class: 'fr-detail', tabindex: '0' });
+  const help = el('div', { class: 'fr-help', hidden: true });
+  const root = el('div', { class: 'fr-root' }, bar, el('div', { class: 'fr-panes' }, explorer, detail), help);
+  host.append(root);
+
+  atf.context(() => (cur ? { plan: cur.key } : {}));
+  atf.command({ label: 'Review: whole review ⇄ selected item', key: 'w', run: () => toggleWhole(), words: 'feature review document' });
+  atf.command({ label: 'Review: inline ⇄ side by side', run: () => toggleLayout(), words: 'feature review diff split unified' });
+  atf.command({ label: 'Review: reload', run: () => load(true), words: 'feature review refresh' });
+
+  // ---------- plans ----------
+  async function refreshPlans() {
+    let reviews = {};
+    try {
+      reviews = await atf.fetch('reviews');
+    } catch (e) {
+      status.textContent = e.message;
+    }
+    plans = atf.plans().map((p) => ({ key: p.key, id: p.id, title: p.title, root: p.root, project: p.project, review: Boolean(reviews[p.root]) }));
+    const focus = atf.focus();
+    const inFocus = focus ? plans.filter((p) => p.id === focus || p.key === focus) : plans;
+    const pick = (inFocus.find((p) => cur && p.key === cur.key && p.review) ?? inFocus.find((p) => p.review) ?? inFocus[0] ?? null)?.key ?? null;
+    picker.replaceChildren(
+      ...(plans.length ? [] : [el('option', { value: '' }, 'no open plan')]),
+      ...plans.map((p) => el('option', { value: p.key, disabled: !p.review, title: p.project?.dir ?? '' }, `${p.title}${p.review ? '' : ' (no review)'}`)),
+    );
+    if (pick) picker.value = pick;
+    if ((pick ?? null) !== (cur?.key ?? null)) await choose(pick);
+    else if (!cur) draw();
+  }
+
+  async function choose(key) {
+    const p = plans.find((x) => x.key === key) ?? null;
+    cur = p ? { key: p.key, root: p.root, title: p.title } : null;
+    data = null;
+    stamp = null;
+    sel = (cur && lastSel[cur.root]) || 'overview';
+    detail.scrollTop = 0;
+    await load();
+  }
+
+  async function load(fresh = false) {
+    if (!cur || loading) return draw();
+    loading = true;
+    status.textContent = 'reading the change…';
+    const keep = detail.scrollTop;
+    try {
+      const [r, s] = await Promise.all([atf.fetch(`review?root=${encodeURIComponent(cur.root)}`), atf.fetch(`stamp?root=${encodeURIComponent(cur.root)}`)]);
+      data = r;
+      stamp = s.stamp;
+      status.textContent = '';
+    } catch (e) {
+      data = { error: e.message };
+      status.textContent = '';
+    } finally {
+      loading = false;
+    }
+    if (data?.model && !itemExists(sel)) sel = 'overview';
+    draw();
+    if (fresh) atf.toast('review read again');
+    detail.scrollTop = keep;
+  }
+
+  // the agent writes the annotations, the terminal viewer the state: follow them
+  const poll = setInterval(async () => {
+    if (!cur || loading || !stamp || document.visibilityState !== 'visible' || !host.offsetParent) return;
+    try {
+      const s = await atf.fetch(`stamp?root=${encodeURIComponent(cur.root)}`);
+      if (s.stamp !== stamp) await load();
+    } catch {}
+  }, 3000);
+  atf.on('change', () => refreshPlans());
+
+  // ---------- the model, looked up ----------
+  const M = () => data?.model;
+  const A = () => M()?.ann ?? {};
+  const fileOfUnit = () => {
+    const out = new Map();
+    for (const f of M()?.files ?? []) {
+      if (f.hunks.length) for (const h of f.hunks) out.set(h.key, { f, h });
+      else out.set(f.key, { f, h: null });
+    }
+    return out;
+  };
+  let unitMap = new Map();
+  let marks = new Set();
+  const marked = (u) => marks.has(u);
+  const repoNames = () => new Set((M()?.repos ?? []).map((r) => r.name));
+
+  const where = (res, raw) => {
+    if (!res?.ok) return raw?.hunk ?? `${raw?.repo ?? raw?.path ?? '?'}/${raw?.file ?? '?'}:${raw?.lines ?? '?'}`;
+    const lines = res.from === res.to ? `${res.from}` : `${res.from}-${res.to}`;
+    return `${res.external ? '' : `${res.repo}/`}${res.file}:${res.side === 'old' ? '-' : ''}${lines}`;
+  };
+  const resOf = (ref) => ref?.$res ?? null;
+
+  // ---------- the explorer ----------
+  function sections() {
+    const m = M();
+    const a = A();
+    const out = [];
+    const progress = (units) => ({ units, done: units.filter(marked).length });
+    out.push({ id: 's:overview', title: 'Overview', items: [{ id: 'overview', label: a.intent ? 'Intent and how it works' : 'The change' }] });
+    const groups = m.groups.map((g, gi) => {
+      const ag = list(a, 'groups')[g.i] ?? {};
+      return { id: `group:${gi}`, label: `${gi + 1}. ${ag.title ?? g.gid}`, badges: [ag.risk && badge(ag.risk, RISK[ag.risk]), ag.requested === 'no' && badge('not requested', 'fr-b-medium')], ...progress(g.units) };
+    });
+    if (m.ungrouped.length) groups.push({ id: 'ungrouped', label: m.groups.length ? 'Not grouped' : 'All changes', ...progress(m.ungrouped) });
+    out.push({ id: 's:groups', title: 'Groups', items: groups, count: true });
+    const findings = list(a, 'findings')
+      .map((f, i) => ({ f, i }))
+      .sort((x, y) => (SEVERITY[x.f?.severity] ?? 3) - (SEVERITY[y.f?.severity] ?? 3))
+      .map(({ f, i }) => ({ id: `finding:${i}`, label: firstLine(f?.note) || human(f?.kind), badges: [badge(f?.kind || 'finding', f?.severity === 'low' ? 'fr-b-info' : f?.severity === 'high' ? 'fr-b-high' : 'fr-b-medium')], ...progress(resOf(f?.ref)?.units ?? []) }));
+    out.push({ id: 's:findings', title: 'Findings', items: findings });
+    out.push({ id: 's:ghosts', title: 'Unchanged callers', items: list(a, 'ghosts').map((g, i) => ({ id: `ghost:${i}`, label: where(resOf(g?.ref), g?.ref).split('/').pop(), badges: [g?.status && badge(g.status, RISK[g.status])] })) });
+    out.push({ id: 's:tests', title: 'Tests', items: list(a, 'tests').map((t, i) => ({ id: `test:${i}`, label: t?.name ?? where(resOf(t?.ref), t?.ref), badges: list(t, 'flags').map((f) => badge(f?.kind, 'fr-b-medium')) })) });
+    out.push({ id: 's:design', title: 'Design', items: list(a, 'design').map((d, i) => ({ id: `design:${i}`, label: d?.type ?? '?', badges: [d?.change && badge(d.change), ...list(d, 'signals').slice(0, 1).map((s) => badge(s?.kind, 'fr-b-medium'))] })) });
+    out.push({ id: 's:names', title: 'Names', items: list(a, 'names').map((n, i) => ({ id: `name:${i}`, label: n?.name ?? '?', badges: [n?.flag && n.flag !== 'ok' && badge(n.flag, 'fr-b-medium')] })) });
+    out.push({ id: 's:contracts', title: 'Contracts', items: list(a, 'contracts').map((c, i) => ({ id: `contract:${i}`, label: c?.name ?? '?', badges: [c?.compatible && badge(c.compatible === 'yes' ? 'compatible' : c.compatible === 'no' ? 'incompatible' : 'compatible?', RISK[c.compatible])] })) });
+    if (a.rollout && typeof a.rollout === 'object') out.push({ id: 's:rollout', title: 'Rollout', items: [{ id: 'rollout', label: Array.isArray(a.rollout.order) ? a.rollout.order.join(' → ') : 'Rollout' }] });
+    const waiting = new Set(m.state.waiting);
+    const qs = [
+      ...m.state.questions.filter((q) => waiting.has(q.id)).map((q) => ({ id: `asked:${q.id}`, label: firstLine(q.question), badges: [badge('waiting', 'fr-b-medium')] })),
+      ...list(a, 'explanations').map((e, i) => ({ id: `explanation:${i}`, label: firstLine(e?.question) || 'answer', badges: [] })),
+    ];
+    out.push({ id: 's:questions', title: 'Questions', items: qs });
+    const byRepo = new Map();
+    for (const f of m.files) byRepo.set(f.repo, [...(byRepo.get(f.repo) ?? []), f]);
+    const files = [];
+    for (const [repo, fs] of byRepo) {
+      if (!m.single) files.push({ head: repo });
+      for (const f of fs) {
+        const units = f.hunks.length ? f.hunks.map((h) => h.key) : [f.key];
+        files.push({ id: `file:${f.repo}/${f.file}`, label: f.file.split('/').pop(), tip: `${f.repo}/${f.file}`, sub: f.file.split('/').slice(-2, -1)[0] ?? '', badges: [f.status !== 'M' && badge(f.status === 'A' ? 'new' : f.status === 'D' ? 'deleted' : 'renamed')], ...progress(units) });
+      }
+    }
+    out.push({ id: 's:files', title: 'Files', items: files, count: true });
+    const c = m.check;
+    const issues = c.errors.length + c.stale.length + (c.annError ? 1 : 0);
+    if (issues || c.warnings.length) out.push({ id: 's:check', title: 'Check', items: [{ id: 'check', label: issues ? `${c.errors.length} errors${c.stale.length ? ', may be stale' : ''}` : `${c.warnings.length} warnings`, badges: [issues ? badge('fix', 'fr-b-high') : badge('warn', 'fr-b-medium')] }] });
+    return out.filter((s) => s.items.length);
+  }
+
+  let visible = []; // the item ids in the explorer, in order (for j / k)
+  function drawExplorer() {
+    const secs = sections();
+    visible = [];
+    explorer.replaceChildren(
+      ...secs.map((s) => {
+        const items = s.items.filter((x) => x.id);
+        const withUnits = items.filter((x) => x.units?.length);
+        const done = withUnits.filter((x) => x.done === x.units.length).length;
+        const open = !collapsed.has(s.id);
+        const head = el(
+          'div',
+          { class: 'fr-sec-head', onclick: () => toggleSection(s.id) },
+          el('span', { class: 'fr-caret' }, open ? '▾' : '▸'),
+          el('span', { class: 'fr-sec-title' }, s.title),
+          el('span', { class: 'fr-sec-count meta' }, withUnits.length && (s.count || withUnits.length === items.length) ? `${done}/${withUnits.length} ✓` : String(items.length)),
+        );
+        if (!open) return el('section', { class: 'fr-sec' }, head);
+        return el(
+          'section',
+          { class: 'fr-sec' },
+          head,
+          s.items.map((x) => {
+            if (x.head) return el('div', { class: 'fr-sub-head meta' }, x.head);
+            visible.push(x.id);
+            const state = x.units?.length ? (x.done === x.units.length ? 'fr-done' : x.done ? 'fr-part' : 'fr-todo') : '';
+            return el(
+              'div',
+              { class: `fr-item ${x.id === sel ? 'fr-sel' : ''} ${state}`, dataset: { id: x.id }, title: x.tip ?? x.label, onclick: () => select(x.id) },
+              el('span', { class: 'fr-mark' }, state === 'fr-done' ? '✓' : state === 'fr-part' ? '◐' : state ? '○' : ''),
+              el('span', { class: 'fr-label' }, x.label, x.sub ? el('span', { class: 'fr-item-sub meta' }, ` ${x.sub}`) : null),
+              el('span', { class: 'fr-badges' }, x.badges?.filter(Boolean) ?? []),
+            );
+          }),
+        );
+      }),
+    );
+    explorer.querySelector('.fr-sel')?.scrollIntoView({ block: 'nearest' });
+  }
+  function toggleSection(id) {
+    if (collapsed.has(id)) collapsed.delete(id);
+    else collapsed.add(id);
+    store.set('collapsed', [...collapsed]);
+    drawExplorer();
+  }
+  const itemExists = (id) => sections().some((s) => s.items.some((x) => x.id === id));
+
+  function select(id, { focusUnit = null } = {}) {
+    if (whole && !/^(group:|ungrouped|overview)/.test(id)) whole = false;
+    sel = id;
+    if (cur) (lastSel[cur.root] = id), store.set('sel', lastSel);
+    // the section holding it opens
+    for (const s of sections()) if (s.items.some((x) => x.id === id)) collapsed.delete(s.id);
+    drawExplorer();
+    if (whole) {
+      drawDetail(false);
+      detail.querySelector(`[data-anchor="${CSS.escape(id)}"]`)?.scrollIntoView({ block: 'start' });
+    } else drawDetail();
+    if (focusUnit) {
+      const h = detail.querySelector(`[data-unit="${CSS.escape(focusUnit)}"]`);
+      if (h) h.scrollIntoView({ block: 'start' }), h.classList.add('fr-flash'), setTimeout(() => h.classList.remove('fr-flash'), 1200);
+    }
+  }
+
+  // ---------- links between parts of the review ----------
+  function go(kind, key) {
+    const a = A();
+    const m = M();
+    const find = (k, field) => list(a, k).findIndex((x) => String(x?.[field] ?? '') === key);
+    let i;
+    switch (kind) {
+      case 'finding':
+        if ((i = find('findings', 'id')) >= 0) return select(`finding:${i}`);
+        break;
+      case 'group':
+        if ((i = m.groups.findIndex((g) => g.gid === key)) >= 0) return select(`group:${i}`);
+        break;
+      case 'design':
+        if ((i = find('design', 'type')) >= 0) return select(`design:${i}`);
+        break;
+      case 'name':
+        if ((i = find('names', 'name')) >= 0) return select(`name:${i}`);
+        break;
+      case 'contract':
+        if ((i = find('contracts', 'name')) >= 0) return select(`contract:${i}`);
+        break;
+      case 'hunk': {
+        const u = [...unitMap.values()].find(({ f, h }) => (h ? h.id : f.id) === key);
+        if (!u) break;
+        const unit = u.h ? u.h.key : u.f.key;
+        const gi = m.groups.findIndex((g) => g.units.includes(unit));
+        return select(gi >= 0 ? `group:${gi}` : `file:${u.f.repo}/${u.f.file}`, { focusUnit: unit });
+      }
+    }
+    atf.toast(`#${kind}:${key}: not in this review`, true);
+  }
+
+  /** Markdown, sanitized by the cockpit; links to parts of the review and hunk ids work. */
+  function md(text, cls = '') {
+    const node = atf.render.markdown(String(text ?? ''));
+    if (cls) node.classList.add(cls);
+    const repos = repoNames();
+    const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
+    const texts = [];
+    while (walker.nextNode()) if (!walker.currentNode.parentElement.closest('a, pre')) texts.push(walker.currentNode);
+    for (const t of texts) {
+      const s = t.data;
+      const parts = [];
+      let last = 0;
+      for (const m of s.matchAll(HUNK_ID)) {
+        if (!repos.has(m[1])) continue;
+        parts.push(s.slice(last, m.index), el('a', { href: `#hunk:${m[0]}`, class: 'fr-link' }, m[0]));
+        last = m.index + m[0].length;
+      }
+      if (parts.length) t.replaceWith(...parts, s.slice(last));
+    }
+    for (const a of node.querySelectorAll('a[href^="#"]')) if (/^#[a-z]+:/.test(a.getAttribute('href'))) a.classList.add('fr-link');
+    node.addEventListener(
+      'click',
+      (e) => {
+        const a = e.target.closest('a[href^="#"]');
+        const m = a && /^#([a-z]+):(.+)$/.exec(decodeURIComponent(a.getAttribute('href')));
+        if (!m) return;
+        e.preventDefault();
+        e.stopPropagation();
+        go(m[1], m[2]);
+      },
+      true,
+    );
+    return node;
+  }
+
+  // ---------- the code, with what is said about it ----------
+  const calloutClass = (c) => `fr-callout fr-from-${c.layer === 'questions' ? 'questions' : c.source} fr-level-${c.level}`;
+  function calloutView(c) {
+    const open = c.anchor && el('a', { class: 'fr-link fr-open', href: '#', onclick: (e) => (e.preventDefault(), select(`${c.anchor.kind}:${c.anchor.i}`)) }, 'open');
+    return el(
+      'div',
+      { class: calloutClass(c) },
+      el('div', { class: 'fr-callout-head' }, badge(c.label), c.found_by ? el('span', { class: 'meta' }, ` found by ${c.found_by}`) : null, el('span', { class: 'fr-grow' }), open),
+      c.question ? el('div', { class: 'fr-question' }, el('span', { class: 'fr-q' }, 'Q'), ' ', c.question) : null,
+      c.md ? md(c.text) : el('div', { class: 'fr-text' }, c.text),
+      c.ref ? refBlock(c.ref) : null,
+    );
+  }
+  function commentView(c) {
+    return el('div', { class: 'fr-callout fr-from-comment' }, el('div', { class: 'fr-callout-head' }, badge('comment'), c.loc?.outdated ? el('span', { class: 'meta' }, ' outdated: its line is gone') : null), el('div', { class: 'fr-text' }, c.text));
+  }
+
+  /** A note shown under a hunk (a finding, an unchanged caller or a test's intent not at a line). */
+  function noteView(n) {
+    const a = A();
+    if (n.kind === 'finding') {
+      const f = list(a, 'findings')[n.i] ?? {};
+      return el('div', { class: 'fr-note' }, el('div', { class: 'fr-callout-head' }, badge(f.kind || 'finding', 'fr-b-agent'), ' ', el('span', { class: 'fr-where' }, where(n.res, f.ref)), el('span', { class: 'fr-grow' }), openLink(`finding:${n.i}`)), md(f.note), codeOf(n.res));
+    }
+    if (n.kind === 'ghost') {
+      const g = list(a, 'ghosts')[n.i] ?? {};
+      return el('div', { class: 'fr-note' }, el('div', { class: 'fr-callout-head' }, badge('unchanged'), ' ', g.status ? badge(g.status, RISK[g.status]) : null, ' ', el('span', { class: 'fr-where' }, where(n.res, g.ref)), el('span', { class: 'fr-grow' }), openLink(`ghost:${n.i}`)), md(g.why), codeOf(n.res));
+    }
+    const t = list(a, 'tests')[n.i] ?? {};
+    return el(
+      'div',
+      { class: 'fr-note' },
+      el('div', { class: 'fr-callout-head' }, badge('test intent'), ' ', el('b', {}, t.name ?? where(n.res, t.ref)), el('span', { class: 'fr-grow' }), openLink(`test:${n.i}`)),
+      t.behaviour ? md(t.behaviour) : null,
+      t.asserts ? el('div', { class: 'fr-asserts' }, el('span', { class: 'meta' }, 'asserts '), md(t.asserts)) : null,
+    );
+  }
+  const openLink = (id) => el('a', { class: 'fr-link fr-open', href: '#', onclick: (e) => (e.preventDefault(), select(id)) }, 'open');
+  const codeOf = (res) => (res?.ok && res.code?.length && !res.units?.length ? codeTable(atf, res.code, res.file) : null);
+
+  /** One hunk (or a file without hunks), with its notes; `focus`: lines cited. */
+  function unitView(unit, { focus = null, note = null } = {}) {
+    const u = unitMap.get(unit);
+    if (!u) return el('div', { class: 'meta err' }, `a hunk no longer in the change (${unit})`);
+    const { f, h } = u;
+    const m = M();
+    const head = el(
+      'div',
+      { class: 'fr-hunk-head' },
+      el('span', { class: 'fr-mark' }, marked(unit) ? '✓' : ''),
+      el('span', { class: 'fr-path' }, m.single ? f.file : `${f.repo}/${f.file}`),
+      el('span', { class: 'fr-hid meta' }, (h ? h.id : f.id) ?? ''),
+      h?.header ? el('span', { class: 'fr-hheader meta' }, h.header) : null,
+      f.dirty ? el('span', { class: 'fr-dirty' }, '● uncommitted') : null,
+      note ? el('span', { class: 'meta' }, note) : null,
+      el('span', { class: 'fr-grow' }),
+      ...(h?.signals ?? []).filter((s) => !s.at).map((s) => el('span', { title: s.text }, badge(s.label, s.level === 'fact' ? 'fr-b-fact' : 'fr-b-fr'))),
+    );
+    if (!h) {
+      const what = f.binary ? 'a binary file' : f.status === 'R' ? `renamed from ${f.old}` : f.status === 'D' ? 'deleted' : 'no lines changed';
+      return el('div', { class: `fr-hunk ${marked(unit) ? 'fr-reviewed' : ''}`, dataset: { unit } }, head, el('div', { class: 'fr-whole meta' }, what), notesOf(unit));
+    }
+    const callouts = m.callouts[h.key] ?? [];
+    const comments = m.state.comments.filter((c) => c.repo === f.repo && c.file === f.file && c.loc && c.loc.line != null);
+    const used = new Set();
+    const at = (c) => ({ side: c.place?.side ?? c.side, line: c.place?.line ?? c.to });
+    const on = (l, side) => (side === 'old' ? l.old : l.new);
+    const table = hunkTable(atf, f, h, {
+      layout,
+      focus,
+      below: (l) => {
+        const out = [];
+        for (const c of callouts) {
+          const p = at(c);
+          if (used.has(c.key) || on(l, p.side) !== p.line) continue;
+          used.add(c.key);
+          out.push(calloutView(c));
+        }
+        for (const c of comments) if (!used.has(c.id) && on(l, c.loc.side) === c.loc.line) used.add(c.id), out.push(commentView(c));
+        return out;
+      },
+      marked: (l) => {
+        if (comments.some((c) => on(l, c.loc.side) === c.loc.line)) return 'fr-m-comment';
+        const c = callouts.find((x) => on(l, x.side) != null && on(l, x.side) >= x.from && on(l, x.side) <= x.to);
+        return c ? `fr-m-${c.layer === 'questions' ? 'questions' : c.source}` : null;
+      },
+    });
+    // notes whose line this view does not show: under the hunk, never lost
+    const rest = [...callouts.filter((c) => !used.has(c.key)).map(calloutView), ...comments.filter((c) => !used.has(c.id)).map(commentView)];
+    return el('div', { class: `fr-hunk ${marked(unit) ? 'fr-reviewed' : ''}`, dataset: { unit } }, head, el('div', { class: 'fr-table-wrap' }, table), rest, notesOf(unit));
+  }
+  const notesOf = (unit) => {
+    const ns = M().notes[unit] ?? [];
+    return ns.length ? el('div', { class: 'fr-notes' }, ns.map(noteView)) : null;
+  };
+
+  /** What a citation points at: its hunks (the cited lines highlighted), or the cited code. */
+  function refBlock(res, raw = null, { units = true } = {}) {
+    if (!res) return null;
+    if (!res.ok) return el('div', { class: 'meta err' }, `${where(null, raw)}: ${res.error}`);
+    if (units && res.units?.length) return el('div', { class: 'fr-ref' }, res.units.map((u) => unitView(u, { focus: res })));
+    return el('div', { class: 'fr-ref' }, el('div', { class: 'fr-hunk-head' }, el('span', { class: 'fr-path' }, where(res)), res.external ? el('span', { class: 'meta' }, 'outside the change') : null), res.code?.length ? codeTable(atf, res.code, res.file) : null);
+  }
+
+  // ---------- the detail ----------
+  const h2 = (...kids) => el('h2', { class: 'fr-h2' }, kids);
+  const field = (label, ...kids) => el('div', { class: 'fr-field' }, el('div', { class: 'fr-field-label meta' }, label), el('div', { class: 'fr-field-body' }, kids));
+  const progressText = (units) => `${units.filter(marked).length}/${units.length} reviewed`;
+
+  function overviewView() {
+    const a = A();
+    const m = M();
+    return el(
+      'div',
+      { class: 'fr-doc', dataset: { anchor: 'overview' } },
+      h2(m.name),
+      el(
+        'div',
+        { class: 'fr-repos' },
+        m.repos.map((r) => el('div', { class: 'fr-repo' }, el('b', {}, r.name), ' ', r.error ? el('span', { class: 'meta err' }, r.error) : el('span', { class: 'meta' }, `${r.branch ?? 'detached'} · base ${r.baseRef ?? '?'}${r.dirty ? ` · ${r.dirty} uncommitted` : ''}`))),
+      ),
+      el('div', { class: 'meta' }, `${m.files.length} files · ${m.order.length} hunks · ${progressText(m.order.map((o) => o.unit))}`),
+      a.intent ? [el('h3', {}, 'Intent'), md(a.intent)] : null,
+      a.overview ? [el('h3', {}, 'How it works'), md(a.overview)] : null,
+      !m.ann ? el('p', { class: 'meta' }, 'No annotations yet: the change as it is, by file.') : null,
+    );
+  }
+
+  function groupView(gi) {
+    const m = M();
+    const g = m.groups[gi];
+    const ag = list(A(), 'groups')[g.i] ?? {};
+    const shown = new Set();
+    return el(
+      'div',
+      { class: 'fr-doc', dataset: { anchor: `group:${gi}` } },
+      h2(el('span', { class: 'meta' }, `${gi + 1}  `), ag.title ?? g.gid),
+      el(
+        'div',
+        { class: 'fr-meta' },
+        ag.risk ? badge(ag.risk, RISK[ag.risk]) : null,
+        (ag.risk_signals ?? []).length ? el('span', {}, ag.risk_signals.join(' · ')) : null,
+        ag.requested === 'no' ? el('span', { class: 'fr-warn' }, 'not requested') : ag.requested === 'unclear' ? el('span', { class: 'fr-warn' }, 'requested?') : null,
+        g.verified ? [badge('mechanical', 'fr-b-fact'), el('span', { class: 'meta' }, 'verified by fr')] : ag.mechanical ? el('span', { class: 'fr-warn' }, 'claimed mechanical, not verified') : null,
+        el('span', { class: 'meta' }, progressText(g.units)),
+      ),
+      ag.why ? md(ag.why) : null,
+      ag.mechanical ? field('mechanical, the agent says', md(ag.mechanical)) : null,
+      g.parts.map((pp) => {
+        const p = list(ag, 'parts')[pp.i] ?? {};
+        const res = pp.res;
+        const units = (res?.ok ? res.units : []).filter((u) => !shown.has(u));
+        units.forEach((u) => shown.add(u));
+        return el(
+          'div',
+          { class: 'fr-part' },
+          el('div', { class: 'fr-part-head' }, p.role ? badge(p.role, 'fr-b-role') : null, el('span', { class: `fr-where ${res?.ok ? '' : 'err'}` }, where(res, p.ref)), res?.hunkId ? el('span', { class: 'meta' }, res.hunkId) : null),
+          p.note ? md(p.note, 'fr-dim') : null,
+          res && !res.ok ? el('div', { class: 'meta err' }, `does not resolve: ${res.error}`) : null,
+          res?.ok && res.units.length && !units.length ? el('div', { class: 'meta' }, '(shown above in this group)') : null,
+          res?.ok && !res.units.length && res.code?.length ? codeTable(atf, res.code, res.file) : null,
+          units.map((u) => {
+            const others = m.groups.filter((x, k) => k !== gi && x.units.includes(u)).map((x) => x.gid);
+            return unitView(u, { note: others.length ? `also in ${others.join(', ')}` : null });
+          }),
+        );
+      }),
+    );
+  }
+
+  function ungroupedView() {
+    const m = M();
+    return el('div', { class: 'fr-doc', dataset: { anchor: 'ungrouped' } }, h2(m.groups.length ? 'Not grouped' : 'All changes'), m.groups.length ? el('p', { class: 'meta' }, `${m.ungrouped.length} hunks no group explains`) : null, el('div', { class: 'fr-meta' }, el('span', { class: 'meta' }, progressText(m.ungrouped))), m.ungrouped.map((u) => unitView(u)));
+  }
+
+  function findingView(i) {
+    const f = list(A(), 'findings')[i] ?? {};
+    const res = resOf(f.ref);
+    return el(
+      'div',
+      { class: 'fr-doc' },
+      h2(badge(f.kind || 'finding', f.severity === 'low' ? 'fr-b-info' : f.severity === 'high' ? 'fr-b-high' : 'fr-b-medium'), ' ', el('span', { class: 'fr-where' }, where(res, f.ref).split('/').pop())),
+      el('div', { class: 'fr-meta' }, f.severity ? el('span', {}, `severity ${f.severity}`) : null, el('span', { class: 'fr-where meta' }, where(res, f.ref)), f.id ? el('span', { class: 'meta' }, `#finding:${f.id}`) : null),
+      md(f.note),
+      refBlock(res, f.ref),
+      list(f, 'also').length ? [el('h3', {}, 'Also at'), list(f, 'also').map((r) => refBlock(resOf(r), r))] : null,
+    );
+  }
+
+  function ghostView(i) {
+    const g = list(A(), 'ghosts')[i] ?? {};
+    return el(
+      'div',
+      { class: 'fr-doc' },
+      h2(badge('unchanged caller'), ' ', g.status ? badge(g.status, RISK[g.status]) : null, ' ', where(resOf(g.ref), g.ref)),
+      g.found_by ? el('div', { class: 'meta' }, `found by ${g.found_by}`) : null,
+      md(g.why),
+      el('h3', {}, 'The caller'),
+      refBlock(resOf(g.ref), g.ref, { units: true }),
+      list(g, 'because').length ? [el('h3', {}, 'Because of'), list(g, 'because').map((r) => refBlock(resOf(r), r))] : null,
+    );
+  }
+
+  function testView(i) {
+    const t = list(A(), 'tests')[i] ?? {};
+    return el(
+      'div',
+      { class: 'fr-doc' },
+      h2(badge('test'), ' ', t.name ?? where(resOf(t.ref), t.ref)),
+      t.group ? el('div', { class: 'meta' }, 'group ', el('a', { class: 'fr-link', href: '#', onclick: (e) => (e.preventDefault(), go('group', t.group)) }, t.group)) : null,
+      t.behaviour ? field('behaviour', md(t.behaviour)) : null,
+      t.asserts ? field('asserts', md(t.asserts)) : null,
+      list(t, 'flags').map((f) => el('div', { class: 'fr-note' }, el('div', { class: 'fr-callout-head' }, badge(f?.kind, 'fr-b-medium')), f?.note ? md(f.note) : null, list(f, 'refs').map((r) => refBlock(resOf(r), r)))),
+      el('h3', {}, 'The test'),
+      refBlock(resOf(t.ref), t.ref),
+    );
+  }
+
+  function designView(i) {
+    const d = list(A(), 'design')[i] ?? {};
+    return el(
+      'div',
+      { class: 'fr-doc' },
+      h2(d.change ? badge(d.change) : null, ' ', d.type ?? '?', d.layer ? el('span', { class: 'meta' }, `  ${d.layer}`) : null),
+      d.responsibility ? field('responsibility', md(d.responsibility)) : null,
+      list(d, 'dependencies_added').length ? field('depends now on', list(d, 'dependencies_added').map((x) => el('div', {}, el('b', {}, x?.to ?? '?'), x?.layer ? el('span', { class: 'meta' }, ` ${x.layer}`) : null, ' ', el('span', { class: 'fr-where meta' }, where(resOf(x?.ref), x?.ref))))) : null,
+      list(d, 'signals').map((s) => el('div', { class: 'fr-note' }, el('div', { class: 'fr-callout-head' }, badge(s?.kind, 'fr-b-medium')), s?.note ? md(s.note) : null, list(s, 'refs').map((r) => refBlock(resOf(r), r)))),
+      list(d, 'precedent').length ? field('precedent', list(d, 'precedent').map((p) => el('div', {}, p?.note ? md(p.note) : null, refBlock(resOf(p?.ref), p?.ref)))) : null,
+      d.opinion ? field("the agent's opinion", md(d.opinion)) : null,
+      d.ref ? [el('h3', {}, 'The code'), refBlock(resOf(d.ref), d.ref)] : null,
+    );
+  }
+
+  function nameView(i) {
+    const n = list(A(), 'names')[i] ?? {};
+    return el(
+      'div',
+      { class: 'fr-doc' },
+      h2(n.name ?? '?', n.kind ? el('span', { class: 'meta' }, `  ${n.kind}`) : null, ' ', n.flag ? badge(n.flag, n.flag === 'ok' ? 'fr-b-low' : 'fr-b-medium') : null),
+      n.note ? md(n.note) : null,
+      list(n, 'codebase').length ? field('the codebase says', list(n, 'codebase').map((c) => el('div', {}, el('b', {}, c?.name ?? '?'), ' ', refBlock(resOf(c?.ref), c?.ref, { units: false })))) : null,
+      n.ref ? [el('h3', {}, 'Where'), refBlock(resOf(n.ref), n.ref)] : null,
+    );
+  }
+
+  function contractView(i) {
+    const c = list(A(), 'contracts')[i] ?? {};
+    const consumers = list(c, 'consumers');
+    const fields = list(c, 'fields');
+    return el(
+      'div',
+      { class: 'fr-doc' },
+      h2(c.name ?? '?', c.kind ? el('span', { class: 'meta' }, `  ${c.kind}`) : null, ' ', c.compatible ? badge(c.compatible === 'yes' ? 'compatible' : c.compatible === 'no' ? 'incompatible' : 'compatible?', RISK[c.compatible]) : null),
+      fields.length
+        ? el('table', { class: 'fr-table' }, el('tr', {}, el('th', {}, 'field'), el('th', {}, 'producer'), el('th', {}, 'consumer'), el('th', {}, '')), fields.map((f) => el('tr', {}, el('td', {}, el('code', {}, f?.name ?? '')), el('td', {}, f?.producer ?? ''), el('td', {}, f?.consumer ?? ''), el('td', {}, f?.note ? md(f.note) : ''))))
+        : null,
+      c.producer ? [el('h3', {}, 'Producer'), refBlock(resOf(c.producer.ref), c.producer.ref)] : null,
+      consumers.length ? [el('h3', {}, 'Consumers'), consumers.map((x) => el('div', { class: 'fr-part' }, el('div', { class: 'fr-part-head' }, x?.status ? badge(x.status, RISK[x.status]) : null, ' ', el('span', { class: 'fr-where' }, where(resOf(x?.ref), x?.ref)), x?.changed ? el('span', { class: 'meta' }, ' changed') : el('span', { class: 'meta' }, ' not changed')), x?.note ? md(x.note, 'fr-dim') : null, refBlock(resOf(x?.ref), x?.ref)))] : null,
+    );
+  }
+
+  function rolloutView() {
+    const r = A().rollout ?? {};
+    return el(
+      'div',
+      { class: 'fr-doc' },
+      h2('Rollout'),
+      Array.isArray(r.order) ? el('div', { class: 'fr-order' }, r.order.map((s, k) => [k ? el('span', { class: 'meta' }, ' → ') : null, el('b', {}, s)])) : null,
+      r.why ? md(r.why) : null,
+      list(r, 'partial').length
+        ? [el('h3', {}, 'Partly deployed'), el('table', { class: 'fr-table' }, el('tr', {}, el('th', {}, 'deployed'), el('th', {}, 'not yet'), el('th', {}, 'effect'), el('th', {}, 'risk')), list(r, 'partial').map((p) => el('tr', {}, el('td', {}, (p?.deployed ?? []).join(', ')), el('td', {}, (p?.not ?? []).join(', ')), el('td', {}, p?.effect ? md(p.effect) : ''), el('td', {}, p?.risk ? badge(p.risk, RISK[p.risk]) : ''))))]
+        : null,
+      list(r, 'config').length ? [el('h3', {}, 'Configuration'), list(r, 'config').map((c) => el('div', { class: 'fr-part' }, c?.note ? md(c.note) : null, refBlock(resOf(c?.ref), c?.ref)))] : null,
+    );
+  }
+
+  function explanationView(i) {
+    const e = list(A(), 'explanations')[i] ?? {};
+    return el('div', { class: 'fr-doc' }, h2(badge('answered', 'fr-b-low'), ' ', firstLine(e.question, 120)), el('div', { class: 'fr-question' }, el('span', { class: 'fr-q' }, 'Q'), ' ', e.question ?? ''), md(e.answer), e.ref ? [el('h3', {}, 'About'), refBlock(resOf(e.ref), e.ref)] : null);
+  }
+
+  function askedView(id) {
+    const q = M().state.questions.find((x) => x.id === id) ?? {};
+    const about = q.file ? `${q.repo}/${q.file}${q.line != null ? `:${q.side === 'old' ? '-' : ''}${q.line}` : ''}` : 'the whole change';
+    return el('div', { class: 'fr-doc' }, h2(badge('waiting', 'fr-b-medium'), ' ', firstLine(q.question, 120)), el('div', { class: 'fr-question' }, el('span', { class: 'fr-q' }, 'Q'), ' ', q.question ?? ''), el('p', { class: 'meta' }, `about ${about} · waiting for the agent's answer`));
+  }
+
+  function fileView(id) {
+    const m = M();
+    const f = m.files.find((x) => `${x.repo}/${x.file}` === id);
+    if (!f) return el('p', { class: 'meta' }, 'This file is no longer in the change.');
+    const units = f.hunks.length ? f.hunks.map((h) => h.key) : [f.key];
+    const fileComments = m.state.comments.filter((c) => c.repo === f.repo && c.file === f.file && (!c.loc || c.loc.line == null));
+    return el(
+      'div',
+      { class: 'fr-doc' },
+      h2(f.file.split('/').pop(), el('span', { class: 'meta' }, `  ${f.repo}/${f.file.split('/').slice(0, -1).join('/')}`)),
+      el('div', { class: 'fr-meta' }, f.status !== 'M' ? badge(f.status === 'A' ? 'new' : f.status === 'D' ? 'deleted' : `renamed from ${f.old}`) : null, el('span', { class: 'fr-add-n' }, `+${f.add}`), el('span', { class: 'fr-del-n' }, `−${f.del}`), el('span', { class: 'meta' }, progressText(units)), ...f.signals.map((s) => el('span', { title: s.text }, badge(s.label, s.level === 'fact' ? 'fr-b-fact' : 'fr-b-fr')))),
+      fileComments.map(commentView),
+      units.map((u) => unitView(u)),
+    );
+  }
+
+  function checkView() {
+    const c = M().check;
+    const row = (x) => el('li', {}, el('code', {}, x.at || '(file)'), ' ', x.msg);
+    return el(
+      'div',
+      { class: 'fr-doc' },
+      h2('Check'),
+      el('p', { class: 'meta' }, 'What fr check says about the annotation file. The agent fixes it; fr check <dir> lists the same.'),
+      c.annError ? el('p', { class: 'err' }, c.annError) : null,
+      c.stale.length ? [el('h3', {}, 'May be stale'), el('ul', {}, c.stale.map((s) => el('li', {}, s)))] : null,
+      c.errors.length ? [el('h3', {}, `${c.errors.length} errors`), el('ul', {}, c.errors.map(row))] : null,
+      c.warnings.length ? [el('h3', {}, `${c.warnings.length} warnings`), el('ul', {}, c.warnings.map(row))] : null,
+    );
+  }
+
+  function itemView(id) {
+    const [kind, ...rest] = id.split(':');
+    const key = rest.join(':');
+    switch (kind) {
+      case 'overview':
+        return overviewView();
+      case 'group':
+        return groupView(+key);
+      case 'ungrouped':
+        return ungroupedView();
+      case 'finding':
+        return findingView(+key);
+      case 'ghost':
+        return ghostView(+key);
+      case 'test':
+        return testView(+key);
+      case 'design':
+        return designView(+key);
+      case 'name':
+        return nameView(+key);
+      case 'contract':
+        return contractView(+key);
+      case 'rollout':
+        return rolloutView();
+      case 'explanation':
+        return explanationView(+key);
+      case 'asked':
+        return askedView(key);
+      case 'file':
+        return fileView(key);
+      case 'check':
+        return checkView();
+    }
+    return el('p', { class: 'meta' }, 'Nothing selected.');
+  }
+
+  function wholeView() {
+    const m = M();
+    return el('div', { class: 'fr-whole-doc' }, overviewView(), m.groups.map((_, gi) => groupView(gi)), m.ungrouped.length ? ungroupedView() : null);
+  }
+
+  function drawDetail(top = true) {
+    const m = M();
+    if (!m) return;
+    try {
+      detail.replaceChildren(whole ? wholeView() : itemView(sel));
+    } catch (e) {
+      console.error(e);
+      detail.replaceChildren(el('p', { class: 'meta err' }, `could not show this: ${e.message}`));
+    }
+    if (top) detail.scrollTop = 0;
+  }
+
+  function draw() {
+    btnWhole.sync();
+    btnLayout.sync();
+    title.textContent = '';
+    if (!cur) {
+      explorer.replaceChildren();
+      detail.replaceChildren(
+        el(
+          'div',
+          { class: 'fr-empty-state' },
+          el('h2', {}, 'No review to show'),
+          el('p', {}, plans.length ? 'None of the open plans has a review in its project folder.' : 'There is no open plan.'),
+          el('p', { class: 'meta' }, 'A review is the file .feature-review/annotations.json in the plan’s project folder (the feature’s folder, one worktree per service). The feature-review-prep agent writes it; fr <dir> shows the change without one.'),
+        ),
+      );
+      return;
+    }
+    if (!data) {
+      explorer.replaceChildren();
+      detail.replaceChildren(el('p', { class: 'meta fr-pad' }, 'reading the change…'));
+      return;
+    }
+    if (data.none || data.error) {
+      explorer.replaceChildren();
+      detail.replaceChildren(el('div', { class: 'fr-empty-state' }, el('h2', {}, data.error ? 'Could not read the review' : 'No review here'), el('p', { class: data.error ? 'err' : 'meta' }, data.error ?? `${data.dir} has no .feature-review/annotations.json.`)));
+      return;
+    }
+    const m = data.model;
+    unitMap = fileOfUnit();
+    marks = new Set(m.state.marks);
+    const c = m.check;
+    title.textContent = m.name;
+    status.textContent = [c.errors.length ? `${c.errors.length} errors in the annotations` : '', c.stale.length ? 'annotations may be stale' : '', c.annError ?? ''].filter(Boolean).join(' · ');
+    status.classList.toggle('err', Boolean(c.errors.length || c.annError));
+    drawExplorer();
+    drawDetail(false);
+  }
+
+  // ---------- actions and keys ----------
+  function toggleWhole() {
+    whole = !whole;
+    btnWhole.sync();
+    drawDetail();
+    if (whole) detail.querySelector(`[data-anchor="${CSS.escape(sel)}"]`)?.scrollIntoView({ block: 'start' });
+  }
+  function toggleLayout() {
+    layout = layout === 'split' ? 'unified' : 'split';
+    store.set('layout', layout);
+    btnLayout.sync();
+    const keep = detail.scrollTop;
+    drawDetail(false);
+    detail.scrollTop = keep;
+  }
+  function move(d) {
+    if (!visible.length) return;
+    const i = visible.indexOf(sel);
+    const next = visible[Math.max(0, Math.min(visible.length - 1, i < 0 ? 0 : i + d))];
+    if (next !== sel) select(next);
+  }
+  function hunkJump(d) {
+    const hs = [...detail.querySelectorAll('.fr-hunk')];
+    const top = detail.getBoundingClientRect().top;
+    const pos = hs.map((h) => h.getBoundingClientRect().top - top);
+    const target = d > 0 ? hs[pos.findIndex((p) => p > 8)] : hs[pos.map((p, i) => [p, i]).filter(([p]) => p < -8).pop()?.[1]];
+    target?.scrollIntoView({ block: 'start' });
+  }
+  const KEYS = [
+    ['j k', 'next, previous item (in the list); scroll (in the detail)'],
+    ['J K', 'next, previous hunk in the detail'],
+    ['⏎ / l', 'from the list into the detail'],
+    ['h', 'back to the list'],
+    ['w', 'the whole review ⇄ the selected item'],
+    ['s', 'inline ⇄ side by side'],
+    ['r', 'read the change and the annotations again'],
+    ['?', 'these keys'],
+  ];
+  help.append(el('div', { class: 'fr-help-box' }, el('h3', {}, 'Review keys'), el('table', {}, KEYS.map(([k, t]) => el('tr', {}, el('td', {}, el('kbd', {}, k)), el('td', {}, t)))), el('p', { class: 'meta' }, 'They work while the list or the detail has the focus.')));
+  help.addEventListener('click', () => (help.hidden = true));
+  function common(e) {
+    if (e.metaKey || e.ctrlKey || e.altKey) return false;
+    switch (e.key) {
+      case 'w':
+        toggleWhole();
+        return true;
+      case 's':
+        toggleLayout();
+        return true;
+      case 'r':
+        load(true);
+        return true;
+      case '?':
+        help.hidden = !help.hidden;
+        return true;
+      case 'Escape':
+        if (!help.hidden) return (help.hidden = true), true;
+        return false;
+    }
+    return false;
+  }
+  explorer.addEventListener('keydown', (e) => {
+    if (e.target !== explorer) return;
+    let done = common(e);
+    if (!done && !e.metaKey && !e.ctrlKey && !e.altKey) {
+      done = true;
+      if (e.key === 'j' || e.key === 'ArrowDown') move(1);
+      else if (e.key === 'k' || e.key === 'ArrowUp') move(-1);
+      else if (e.key === 'Enter' || e.key === 'l' || e.key === 'ArrowRight') detail.focus();
+      else done = false;
+    }
+    if (done) e.preventDefault(), e.stopPropagation();
+  });
+  detail.addEventListener('keydown', (e) => {
+    if (e.target.closest('input, textarea, select')) return;
+    let done = common(e);
+    if (!done && !e.metaKey && !e.ctrlKey && !e.altKey) {
+      done = true;
+      if (e.key === 'j') detail.scrollBy(0, 48);
+      else if (e.key === 'k') detail.scrollBy(0, -48);
+      else if (e.key === 'J') hunkJump(1);
+      else if (e.key === 'K') hunkJump(-1);
+      else if (e.key === 'h' || e.key === 'ArrowLeft') explorer.focus();
+      else done = false;
+    }
+    if (done) e.preventDefault(), e.stopPropagation();
+  });
+
+  // the whole review: the list follows what is on screen
+  let spying = false;
+  detail.addEventListener('scroll', () => {
+    if (!whole || spying) return;
+    spying = true;
+    requestAnimationFrame(() => {
+      spying = false;
+      const top = detail.getBoundingClientRect().top + 60;
+      let at = null;
+      for (const a of detail.querySelectorAll('[data-anchor]')) if (a.getBoundingClientRect().top <= top) at = a.dataset.anchor;
+      if (at && at !== sel) {
+        sel = at;
+        for (const x of explorer.querySelectorAll('.fr-item')) x.classList.toggle('fr-sel', x.dataset.id === at);
+        explorer.querySelector('.fr-sel')?.scrollIntoView({ block: 'nearest' });
+      }
+    });
+  });
+  atf.key('w', 'Review: the whole review ⇄ the selected item', () => toggleWhole());
+
+  draw();
+  refreshPlans();
+  return {
+    unmount() {
+      clearInterval(poll);
+      root.remove();
+    },
+  };
+}
