@@ -32,10 +32,11 @@ writes the same files as `fr`, so the two agree and you can switch between them.
 - **An explorer and a detail:** on the left the review as a list: overview, design,
   changes; **to check**, everything flagged as one list, the most attention first
   (findings, incompatible contracts, callers to check, test flags, names); rollout,
-  questions, files by service and kind; **nothing flagged** (what the agent looked at
-  and found fine); what `fr check` says. Each entry shows whether it is reviewed and how
-  much attention it needs; on the right only the entry selected (the
-  questions and the files: one page each). A section's title opens its first entry.
+  questions, your comments (where each is, its line, edit or delete, a link to it in its
+  change), files by service and kind; **nothing flagged** (what the agent looked at and
+  found fine); what `fr check` says. Each entry shows whether it is reviewed and how much
+  attention it needs; on the right only the entry selected (the questions, the comments
+  and the files: one page each, in reading order). A section's title opens its first entry.
   **Whole review** (`w`) shows every change in reading order as one document; the list
   follows where you are. (The page calls the annotation file's `groups` *changes*.)
 - Diffs inline or side by side (`s`), highlighted, the notes under their lines and those

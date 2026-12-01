@@ -181,7 +181,8 @@ export default function mount(host, atf) {
     } finally {
       loading = false;
     }
-    if (data?.model && !itemExists(sel)) sel = 'overview';
+    // (a comment deleted on its page: the page stays, on the first one left)
+    if (data?.model && !itemExists(sel)) sel = (sel.startsWith('comment:') && commentsInOrder()[0] ? `comment:${commentsInOrder()[0].id}` : null) ?? 'overview';
     draw();
     if (fresh) atf.toast('review read again');
     detail.scrollTop = keep;
@@ -344,6 +345,8 @@ export default function mount(host, atf) {
       ...list(a, 'explanations').map((e, i) => ({ id: `explanation:${i}`, label: firstLine(e?.question) || 'answer', badges: [] })),
     ];
     out.push({ id: 's:questions', title: 'Questions', items: qs });
+    // the reviewer's comments, in reading order (by the hunk, then the line)
+    out.push({ id: 's:comments', title: 'Comments', items: commentsInOrder().map((c) => ({ id: `comment:${c.id}`, label: firstLine(c.text), sub: `${c.file.split('/').pop()}${c.loc?.line != null ? `:${c.loc.line}` : c.line != null ? `:${c.line}` : ''}`, badges: [c.loc?.outdated ? badge('outdated', 'fr-b-medium') : null] })) });
     // by service, then by kind (code, tests, resources, other), by name within a kind
     const byRepo = new Map();
     for (const f of m.files) byRepo.set(f.repo, [...(byRepo.get(f.repo) ?? []), f]);
@@ -385,7 +388,7 @@ export default function mount(host, atf) {
         const first = items[0]?.id;
         const head = el(
           'div',
-          { class: 'fr-sec-head', title: first ? (/^s:(questions|files)$/.test(s.id) ? `all of ${s.title.toLowerCase()} on one page` : `the first of ${s.title.toLowerCase()}`) : '', onclick: () => first && openSection(s.id, first) },
+          { class: 'fr-sec-head', title: first ? (/^s:(questions|comments|files)$/.test(s.id) ? `all of ${s.title.toLowerCase()} on one page` : `the first of ${s.title.toLowerCase()}`) : '', onclick: () => first && openSection(s.id, first) },
           el('span', { class: 'fr-sec-title' }, s.title),
           nHigh ? el('span', { class: 'fr-attn-n fr-attn-n-high', title: `${nHigh} not reviewed yet that need a careful read` }, `${nHigh} high`) : null,
           el('span', { class: 'fr-sec-count meta' }, withUnits.length && (s.count || withUnits.length === items.length) ? `${done}/${withUnits.length} ✓` : String(items.length)),
@@ -433,11 +436,11 @@ export default function mount(host, atf) {
   /** A section's title clicked: its first entry; the questions and the files from their top. */
   function openSection(id, first) {
     select(first);
-    if (/^s:(questions|files)$/.test(id)) detail.scrollTop = 0;
+    if (/^s:(questions|comments|files)$/.test(id)) detail.scrollTop = 0;
   }
   const itemExists = (id) => sections().some((s) => s.items.some((x) => x.id === id));
 
-  function select(id, { focusUnit = null } = {}) {
+  function select(id, { focusUnit = null, focusLine = null } = {}) {
     if (whole && !/^(group:|ungrouped|overview)/.test(id)) whole = false;
     const before = shownPage();
     sel = id;
@@ -457,6 +460,9 @@ export default function mount(host, atf) {
       const h = detail.querySelector(`[data-unit="${CSS.escape(focusUnit)}"]`);
       if (h) toMiddle(h), h.classList.add('fr-flash'), setTimeout(() => h.classList.remove('fr-flash'), 1200), (at = h);
       if (h?.matches('.fr-hunk')) curUnit = focusUnit;
+      // a line of it (a comment's): the cursor on that line, in the middle
+      const row = focusLine && h?.querySelector(`td.fr-num[data-side="${focusLine.side}"][data-line="${focusLine.line}"]`)?.closest('tr');
+      if (row) toMiddle(row), (at = row);
     }
     cursorTo(at);
   }
@@ -1122,6 +1128,46 @@ export default function mount(host, atf) {
     return el('div', { class: 'fr-doc' }, h2(badge('answered', 'fr-b-low'), ' ', firstLine(e.question, 120)), el('div', { class: 'fr-question' }, el('span', { class: 'fr-q' }, 'Q'), ' ', e.question ?? ''), md(e.answer), e.ref ? [el('h3', {}, 'About'), refBlock(resOf(e.ref), e.ref)] : null);
   }
 
+  /** The comments, in reading order: by their hunk's place in the review, then the line. */
+  function commentsInOrder() {
+    const m = M();
+    if (!m) return [];
+    const at = new Map(m.order.map((o, i) => [o.unit, i]));
+    const fileAt = (c) => m.files.findIndex((f) => f.repo === c.repo && f.file === c.file);
+    const rank = (c) => (c.hunk && at.has(c.hunk) ? at.get(c.hunk) : 1e6 + Math.max(0, fileAt(c)));
+    return [...m.state.comments].sort((a, b) => rank(a) - rank(b) || (a.loc?.line ?? a.line ?? 0) - (b.loc?.line ?? b.line ?? 0));
+  }
+  /** A comment on the Comments page: where it is (a link to it in its change), its line, the comment. */
+  function commentPageView(id) {
+    const c = M().state.comments.find((x) => x.id === id);
+    if (!c) return el('p', { class: 'meta' }, 'This comment is gone.');
+    const line = c.loc?.line ?? c.line;
+    const where = `${c.repo}/${c.file}${line != null ? `:${c.side === 'old' ? '-' : ''}${line}` : ''}`;
+    const u = c.hunk && unitMap.get(c.hunk) ? c.hunk : null;
+    const f = M().files.find((x) => x.repo === c.repo && x.file === c.file);
+    const open = (e) => {
+      e.preventDefault();
+      if (u) {
+        const gi = M().groups.findIndex((g) => g.units.includes(u));
+        select(gi >= 0 ? `group:${gi}` : `file:${c.repo}/${c.file}`, { focusUnit: u, focusLine: line != null && !c.loc?.outdated ? { side: c.side === 'old' ? 'old' : 'new', line } : null });
+      } else if (f) select(`file:${c.repo}/${c.file}`);
+    };
+    return el(
+      'div',
+      { class: 'fr-doc fr-comment-entry' },
+      el(
+        'div',
+        { class: 'fr-meta' },
+        u || f ? el('a', { class: 'fr-link fr-where', href: '#', title: 'show it in its change', onclick: open }, where) : el('code', {}, where),
+        line == null ? el('span', { class: 'meta' }, 'on the file') : null,
+        c.loc?.outdated ? badge('outdated: its line is gone', 'fr-b-medium') : c.loc?.moved ? el('span', { class: 'meta' }, 'its line moved') : null,
+        !f ? badge('file no longer in the change', 'fr-b-medium') : null,
+      ),
+      c.quote && line != null ? el('pre', { class: 'fr-comment-quote' }, el('code', {}, c.quote)) : null,
+      commentView(c),
+    );
+  }
+
   function askedView(id) {
     const q = M().state.questions.find((x) => x.id === id) ?? { id, question: '' };
     return el('div', { class: 'fr-doc' }, h2(badge('waiting', 'fr-b-medium'), ' ', firstLine(q.question, 120)), el('p', { class: 'meta' }, `asked ${askedWhere(q)}`), qaView(q));
@@ -1129,7 +1175,7 @@ export default function mount(host, atf) {
 
   /** An entry's page, then the questions asked on it and a way to ask. */
   function withQuestions(id, node) {
-    if (/^(asked|explanation)/.test(id) || !node) return node;
+    if (/^(asked|explanation|comment)/.test(id) || !node) return node;
     const g = /^group:(\d+)$/.exec(id);
     const gid = g ? M().groups[+g[1]]?.gid : null;
     const f = id.startsWith('file:') ? M().files.find((x) => `file:${x.repo}/${x.file}` === id) : null;
@@ -1172,7 +1218,7 @@ export default function mount(host, atf) {
 
   // the questions and the files are one page each, whatever the switch says: an entry
   // selected there is scrolled to
-  const PAGES = { questions: /^(asked|explanation):/, files: /^file:/ };
+  const PAGES = { questions: /^(asked|explanation):/, comments: /^comment:/, files: /^file:/ };
   const pageOf = (id) => Object.keys(PAGES).find((k) => PAGES[k].test(id)) ?? null;
   /** What the detail shows: 'whole', 'page:questions', 'page:files', or the entry's id. */
   const shownPage = () => (whole ? 'page:whole' : pageOf(sel) ? `page:${pageOf(sel)}` : sel);
@@ -1217,6 +1263,8 @@ export default function mount(host, atf) {
         return explanationView(+key);
       case 'asked':
         return askedView(key);
+      case 'comment':
+        return commentPageView(key);
       case 'file':
         return fileView(key);
       case 'check':
