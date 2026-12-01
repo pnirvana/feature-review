@@ -225,54 +225,170 @@ export default function mount(host, atf) {
     const t = where(res, raw);
     const text = short ? t.split('/').pop() : t;
     if (!res?.ok || res.external) return el('span', { class: cls }, text);
-    return el('span', { class: `${cls} fr-peekable`, title: 'peek: the whole file, the change in place', onclick: (e) => (e.stopPropagation(), peek(res.repo, res.file, res.side, { side: res.side, from: res.from, to: res.to })) }, text);
+    return el('span', { class: `${cls} fr-peekable`, title: 'peek: the whole file, the change in place', onclick: (e) => (e.stopPropagation(), peek(res.repo, res.file, res.side, { side: res.side, from: res.from, to: res.to }, res.units ?? [])) }, text);
   }
 
-  // ---------- the peek: a file of the change, whole, over the lower part of the detail ----------
+  // ---------- the peek: what something points at, over the lower part of the detail ----------
+  // As fr's (p): a list of places, one shown; a place is code (a file of the change, whole,
+  // the change in place, the lines marked) or another part of the review (as the page shows
+  // it). n N or a digit: another; ⏎: go there; o: the editor; esc: close.
   const peekPane = el('section', { class: 'fr-peek', hidden: true, tabindex: '0' });
   root.querySelector('.fr-panes').append(peekPane);
-  let peeked = null; // {repo, file, side, focus}
-  async function peek(repo, file, side = 'new', focus = null) {
-    if (!cur) return;
-    peeked = { repo, file, side: side === 'old' ? 'old' : 'new', focus };
-    let r;
-    try {
-      r = await atf.fetch(`peek?root=${encodeURIComponent(cur.root)}&repo=${encodeURIComponent(repo)}&file=${encodeURIComponent(file)}&side=${peeked.side}`);
-    } catch (e) {
-      return atf.toast(e.message, true);
-    }
-    const lines = r.lines.map((l) => (l.n != null ? [' ', l.s, l.n, l.n] : [l.t, l.s, l.old, l.new]));
-    const table = hunkTable(atf, { repo, file }, { lines }, { layout: 'unified', focus: focus ? { side: focus.side ?? peeked.side, from: focus.from, to: focus.to } : null });
-    const body = el('div', { class: 'fr-peek-body' }, table);
-    peekPane.replaceChildren(
+  let peeked = null; // {targets, i, set (the server's list, for its code), back (focus to return to)}
+  /** A place of code made here: a cited place, a hunk. */
+  const codeTarget = (repo, file, side, from, to, units = [], name = null) => ({ how: 'cited', repo, file, side: side === 'old' ? 'old' : 'new', from, to, units, named: name, label: { where: `${repo}/${file}${from != null ? `:${side === 'old' ? '-' : ''}${from === to ? from : `${from}-${to}`}` : ''}`, what: units.length ? 'in the change · ⏎ goes there' : '' } });
+  /** Another part of the review: an entry of the list. */
+  const entryTarget = (id, name) => ({ how: 'section', named: name, section: { entry: id }, label: { where: name || id, what: 'in the review · ⏎ goes there' } });
+  function peek(repo, file, side = 'new', focus = null, units = []) {
+    openPeek([codeTarget(repo, file, side, focus?.from ?? null, focus?.to ?? null, units)]);
+  }
+  function openPeek(targets, i = 0, set = null) {
+    if (!cur || !targets?.length) return;
+    peeked = { targets, i: Math.max(0, Math.min(targets.length - 1, i)), set, back: document.activeElement };
+    showPeek();
+  }
+  async function showPeek() {
+    const p = peeked;
+    if (!p) return;
+    const t = p.targets[p.i];
+    // the places, numbered, the one shown marked (a line names more than one: the digit picks)
+    const list =
+      p.targets.length > 1
+        ? el(
+            'div',
+            { class: 'fr-peek-list' },
+            p.targets.map((x, n) => el('button', { class: `fr-peek-choice ${n === p.i ? 'fr-on' : ''}`, title: `${x.label?.where ?? ''}${x.label?.what ? ` · ${x.label.what}` : ''}`, onclick: () => ((p.i = n), showPeek()) }, el('kbd', {}, String(n + 1)), ` ${x.named || x.label?.where || '?'}`)),
+          )
+        : null;
+    const head = (...more) =>
       el(
         'div',
         { class: 'fr-peek-head' },
-        el('span', { class: 'fr-path' }, M()?.single ? file : `${repo}/${file}`),
-        el('span', { class: 'meta' }, `${peeked.side === 'old' ? 'at the base' : 'now'}${r.diff ? ', the change in place' : ''}${focus?.from ? ` · ${focus.from === focus.to ? `line ${focus.from}` : `lines ${focus.from}-${focus.to}`}` : ''}`),
+        el('span', { class: 'fr-path' }, t.label?.where ?? ''),
+        t.label?.what ? el('span', { class: 'meta' }, t.label.what.replace(' · ⏎ goes there', '')) : null,
         el('span', { class: 'fr-grow' }),
-        el('button', { class: 'btn', title: 'open it in your editor (o)', onclick: () => editAt(repo, file, focus?.from ?? 1, peeked.side) }, 'Edit'),
+        ...more,
+        canGo(t) ? el('button', { class: 'btn', title: 'go there in the review (⏎)', onclick: () => goTarget(t) }, 'Go there ', el('kbd', { class: 'fr-key' }, '⏎')) : null,
         el('button', { class: 'btn', title: 'close (esc)', onclick: () => closePeek() }, '×'),
-      ),
-      body,
-    );
-    peekPane.hidden = false;
-    peekPane.focus();
+      );
+    const show = (body, ...more) => {
+      if (peeked !== p) return;
+      peekPane.replaceChildren(el('div', { class: 'fr-peek-top' }, head(...more), list), body);
+      peekPane.hidden = false;
+      peekPane.focus({ preventScroll: true });
+      return body;
+    };
+    if (t.error) return show(el('div', { class: 'fr-peek-body' }, el('p', { class: 'meta err' }, `does not resolve: ${t.error}`)));
+    if (t.how === 'section') {
+      const id = t.section?.entry;
+      return show(el('div', { class: 'fr-peek-body fr-peek-entry' }, id && itemExists(id) ? itemBody(id) : el('p', { class: 'meta' }, 'not in this review')));
+    }
+    let r;
+    try {
+      r = p.set ? await atf.fetch(`peek-target?root=${encodeURIComponent(cur.root)}&id=${p.set}&n=${p.i}`) : await atf.fetch(`peek?root=${encodeURIComponent(cur.root)}&repo=${encodeURIComponent(t.repo)}&file=${encodeURIComponent(t.file)}&side=${t.side}`);
+    } catch (e) {
+      return show(el('div', { class: 'fr-peek-body' }, el('p', { class: 'meta err' }, e.message)));
+    }
+    const lines = r.lines.map((l) => (l.n != null ? [' ', l.s, l.n, l.n] : [l.t, l.s, l.old, l.new]));
+    const focus = t.from != null ? { side: t.side, from: t.from, to: t.to ?? t.from } : null;
+    const table = hunkTable(atf, { repo: t.repo, file: t.file }, { lines }, { layout: 'unified', focus });
+    const body = show(el('div', { class: 'fr-peek-body' }, table), t.external ? null : el('button', { class: 'btn', title: 'open it in your editor (o)', onclick: () => editAt(t.repo, t.file, t.from ?? 1, t.side) }, 'Edit ', el('kbd', { class: 'fr-key' }, 'o')));
+    if (!body) return;
     // the lines asked for, a third down the pane
-    const at = focus?.from && [...table.querySelectorAll('tr')].find((tr) => Number(tr.dataset[peeked.side === 'old' ? 'old' : 'new']) === focus.from);
+    const at = focus && [...table.querySelectorAll('tr')].find((tr) => Number(tr.dataset[t.side === 'old' ? 'old' : 'new']) === focus.from);
     body.scrollTop = at ? Math.max(0, at.offsetTop - body.clientHeight / 3) : 0;
   }
-  function closePeek() {
+  const canGo = (t) => (t.how === 'section' ? Boolean(t.section?.entry && itemExists(t.section.entry)) : Boolean(t.units?.length && unitMap.has(t.units[0])));
+  /** ⏎ in the peek: there in the review (an entry; code of the change: its line). */
+  function goTarget(t) {
+    if (!canGo(t)) return atf.toast(t.how === 'section' ? 'not in this review' : 'not in the change: o opens it in your editor');
+    closePeek(false);
+    if (t.how === 'section') return select(t.section.entry);
+    const u = t.units[0];
+    const gi = M().groups.findIndex((g) => g.units.includes(u));
+    const { f } = unitMap.get(u);
+    select(gi >= 0 ? `group:${gi}` : `file:${f.repo}/${f.file}`, { focusUnit: u, focusLine: t.from != null ? { side: t.side, line: t.from } : null });
+    detail.focus({ preventScroll: true });
+  }
+  function closePeek(back = true) {
+    const was = peeked?.back;
     peekPane.hidden = true;
     peeked = null;
-    detail.focus();
+    if (back) (was?.isConnected ? was : detail).focus({ preventScroll: true });
   }
   peekPane.addEventListener('keydown', (e) => {
-    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    if (e.target.closest('input, textarea')) return;
+    if (e.metaKey || e.ctrlKey || e.altKey || !peeked) return;
     const body = peekPane.querySelector('.fr-peek-body');
-    const k = { Escape: () => closePeek(), p: () => closePeek(), j: () => body?.scrollBy(0, 40), k: () => body?.scrollBy(0, -40), o: () => peeked && editAt(peeked.repo, peeked.file, peeked.focus?.from ?? 1, peeked.side) }[e.key];
+    const p = peeked;
+    const t = p.targets[p.i];
+    const to = (n) => n >= 0 && n < p.targets.length && n !== p.i && ((p.i = n), showPeek());
+    const k = {
+      Escape: () => closePeek(),
+      p: () => closePeek(),
+      j: () => body?.scrollBy(0, 40),
+      k: () => body?.scrollBy(0, -40),
+      n: () => to((p.i + 1) % p.targets.length),
+      N: () => to((p.i - 1 + p.targets.length) % p.targets.length),
+      Enter: () => goTarget(t),
+      o: () => t.how !== 'section' && !t.external && editAt(t.repo, t.file, t.from ?? 1, t.side),
+    }[e.key] ?? (/^[1-9]$/.test(e.key) ? () => to(Number(e.key) - 1) : null);
     if (k) e.preventDefault(), e.stopPropagation(), k();
   });
+  /** A link (#finding:id, a hunk id): in the peek; ⌘-click: there at once. */
+  function linkTarget(kind, key, name) {
+    const r = resolveLink(kind, key);
+    if (!r) return null;
+    if (r.unit) {
+      const { f, h } = unitMap.get(r.unit) ?? {};
+      if (!f) return null;
+      const old = f.status === 'D';
+      const start = h ? (old ? h.oldStart : h.newStart) : null;
+      return codeTarget(f.repo, old ? (f.old ?? f.file) : f.file, old ? 'old' : 'new', start, start, [r.unit], name);
+    }
+    return entryTarget(r.id, name);
+  }
+  /** p at the cursor: what its line points at, as fr's p lists it (a line of code: its whole file there). */
+  async function peekAtCursor() {
+    const l = cursorLine();
+    if (!l) return false;
+    const node = lineElement(l);
+    if (l.row && node.closest('.fr-hunk')) {
+      const u = unitMap.get(node.closest('.fr-hunk').dataset.unit);
+      const num = [...l.row.querySelectorAll(':scope > td.fr-num[data-line]')];
+      const td = num.find((x) => x.dataset.side === 'new') ?? num[0];
+      if (u && td) return openPeek([codeTarget(u.f.repo, td.dataset.side === 'old' ? (u.f.old ?? u.f.file) : u.f.file, td.dataset.side, Number(td.dataset.line), Number(td.dataset.line), u.h ? [u.h.key] : [])]), true;
+    }
+    const src = peekSource(node);
+    const row = lineText(detail, l);
+    let r;
+    try {
+      r = await atf.fetch('peek-targets', { root: cur.root, src, row });
+    } catch (e) {
+      atf.toast(e.message, true);
+      return true;
+    }
+    if (!r.targets.length) atf.toast('nothing to peek at on this line');
+    else openPeek(r.targets, 0, r.id);
+    return true;
+  }
+  /** The annotation item a line belongs to: its note, else its entry (as the server's peek-targets takes it). */
+  function peekSource(node) {
+    const LIST = { finding: 'findings', ghost: 'ghosts', test: 'tests', flag: 'tests', design: 'design', name: 'names', contract: 'contracts', explain: 'explanations', explanation: 'explanations' };
+    const of = (key) => {
+      const m = /^([a-z]+):(\d+)/.exec(key ?? '');
+      if (key === 'overview' || key === 'rollout') return key;
+      if (!m) return null;
+      if (m[1] === 'group') {
+        const g = M().groups[+m[2]];
+        return g && g.i >= 0 ? { list: 'groups', i: g.i } : null;
+      }
+      return LIST[m[1]] ? { list: LIST[m[1]], i: +m[2] } : null;
+    };
+    const note = node.closest('[data-note]')?.dataset.note;
+    const entry = node.closest('[data-entry]')?.dataset.entry ?? node.closest('[data-anchor]')?.dataset.anchor ?? (pageOf(sel) || whole ? null : sel);
+    return of(note) ?? of(entry);
+  }
 
   /** A file of the change in your editor (atf-web's terminal panel), at a line. The base side: the file as it is now. */
   function editAt(repo, file, line = 1, side = 'new') {
@@ -471,36 +587,38 @@ export default function mount(host, atf) {
   }
 
   // ---------- links between parts of the review ----------
-  function go(kind, key) {
+  /** A link's target: {id} an entry of the list, {unit} a hunk (or a file without hunks), or null. */
+  function resolveLink(kind, key) {
     const a = A();
     const m = M();
     const find = (k, field) => list(a, k).findIndex((x) => String(x?.[field] ?? '') === key);
     let i;
     switch (kind) {
       case 'finding':
-        if ((i = find('findings', 'id')) >= 0) return select(`finding:${i}`);
-        break;
+        return (i = find('findings', 'id')) >= 0 ? { id: `finding:${i}` } : null;
       case 'group':
-        if ((i = m.groups.findIndex((g) => g.gid === key)) >= 0) return select(`group:${i}`);
-        break;
+        return (i = m.groups.findIndex((g) => g.gid === key)) >= 0 ? { id: `group:${i}` } : null;
       case 'design':
-        if ((i = find('design', 'type')) >= 0) return select(`design:${i}`);
-        break;
+        return (i = find('design', 'type')) >= 0 ? { id: `design:${i}` } : null;
       case 'name':
-        if ((i = find('names', 'name')) >= 0) return select(`name:${i}`);
-        break;
+        return (i = find('names', 'name')) >= 0 ? { id: `name:${i}` } : null;
       case 'contract':
-        if ((i = find('contracts', 'name')) >= 0) return select(`contract:${i}`);
-        break;
+        return (i = find('contracts', 'name')) >= 0 ? { id: `contract:${i}` } : null;
       case 'hunk': {
         const u = [...unitMap.values()].find(({ f, h }) => (h ? h.id : f.id) === key);
-        if (!u) break;
-        const unit = u.h ? u.h.key : u.f.key;
-        const gi = m.groups.findIndex((g) => g.units.includes(unit));
-        return select(gi >= 0 ? `group:${gi}` : `file:${u.f.repo}/${u.f.file}`, { focusUnit: unit });
+        return u ? { unit: u.h ? u.h.key : u.f.key } : null;
       }
     }
-    atf.toast(`#${kind}:${key}: not in this review`, true);
+    return null;
+  }
+  /** A link followed: there in the review. */
+  function go(kind, key) {
+    const r = resolveLink(kind, key);
+    if (!r) return atf.toast(`#${kind}:${key}: not in this review`, true);
+    if (r.id) return select(r.id);
+    const { f } = unitMap.get(r.unit);
+    const gi = M().groups.findIndex((g) => g.units.includes(r.unit));
+    select(gi >= 0 ? `group:${gi}` : `file:${f.repo}/${f.file}`, { focusUnit: r.unit });
   }
 
   /** Markdown, sanitized by the cockpit; links to parts of the review and hunk ids work. */
@@ -531,7 +649,11 @@ export default function mount(host, atf) {
         if (!m) return;
         e.preventDefault();
         e.stopPropagation();
-        go(m[1], m[2]);
+        // a link: in the peek, where the reader is; ⌘-click (ctrl): there at once
+        if (e.metaKey || e.ctrlKey) return go(m[1], m[2]);
+        const t = linkTarget(m[1], m[2], a.textContent.trim());
+        if (t) openPeek([t]);
+        else atf.toast(`#${m[1]}:${m[2]}: not in this review`, true);
       },
       true,
     );
@@ -929,7 +1051,7 @@ export default function mount(host, atf) {
 
   const peekHunk = (f, h) => {
     const at = hunkStart(h);
-    peek(f.repo, at.side === 'old' ? (f.old ?? f.file) : f.file, at.side, { side: at.side, from: at.n, to: at.n });
+    peek(f.repo, at.side === 'old' ? (f.old ?? f.file) : f.file, at.side, { side: at.side, from: at.n, to: at.n }, [h.key]);
   };
   const editHunk = (f, h) => {
     const at = h ? hunkStart(h) : { side: 'new', n: 1 };
@@ -1654,7 +1776,7 @@ export default function mount(host, atf) {
     ['n', 'the next hunk not reviewed, in reading order'],
     ['!', 'feedback on the hunk: helped, missing, wrong'],
     ['A', 'ask the agent at the cursor: a line of code, a note, a line of text (shown under its paragraph)'],
-    ['p', 'peek: the hunk’s whole file, the change in place (a cited place: click it); esc closes'],
+    ['p', 'peek at what the cursor’s line points at (a line of code: its whole file); in the peek: n N or 1-9 another place, ⏎ go there, o editor, esc close. A link or a cited place: click it (⌘-click a link: go there)'],
     ['o', 'open the hunk in your editor (atf-web’s terminal panel)'],
     ['click a line number', 'comment on that line'],
     ['⏎ / l', 'from the list into the detail'],
@@ -1713,6 +1835,7 @@ export default function mount(host, atf) {
       else if (e.key === 'K') hunkJump(-1);
       else if (e.key === 'v') markCursor();
       else if (e.key === 'p' || e.key === 'o') {
+        if (e.key === 'p' && cursorLine()) return e.preventDefault(), e.stopPropagation(), void peekAtCursor();
         const u = unitMap.get(cursorHunk()?.dataset.unit);
         if (u) e.key === 'p' ? (u.h ? peekHunk(u.f, u.h) : null) : editHunk(u.f, u.h);
       }

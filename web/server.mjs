@@ -4,7 +4,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { loadReview } from '../src/model.mjs';
-import { peekLines } from '../src/peek.mjs';
+import { peekLines, targetsFor, targetText } from '../src/peek.mjs';
 import { STATE_DIR } from '../src/workspace.mjs';
 import crypto from 'node:crypto';
 import { update, setMarks, addComment, editComment, deleteComment, addQuestion, deleteQuestion, deleteExplanation, explanationId } from '../src/state.mjs';
@@ -49,6 +49,14 @@ function targetOf(t) {
   const line = t.line && (t.line.side === 'old' || t.line.side === 'new') && Number.isInteger(t.line.n) ? { line: { side: t.line.side, n: t.line.n } } : {};
   return { ...s('repo'), ...s('file'), ...s('hunk'), ...s('group'), ...s('quote'), ...s('text'), ...line };
 }
+/** The annotation item a peek starts from: {list, i}, 'overview' (the file's text at its top) or 'rollout'. */
+const ITEM_LISTS = new Set(['findings', 'ghosts', 'tests', 'design', 'names', 'contracts', 'groups', 'explanations']);
+function itemOf(ann, src) {
+  if (src === 'overview') return Object.fromEntries(Object.entries(ann).filter(([, v]) => typeof v === 'string'));
+  if (src === 'rollout') return ann.rollout ?? null;
+  if (!src || typeof src !== 'object' || !ITEM_LISTS.has(src.list) || !Number.isInteger(src.i)) return null;
+  return Array.isArray(ann[src.list]) ? (ann[src.list][src.i] ?? null) : null;
+}
 /** Where the question was asked, kept with it in the state (as fr keeps it): only known fields. */
 function askedAt(a) {
   if (!a || typeof a !== 'object') return {};
@@ -60,7 +68,15 @@ function askedAt(a) {
 }
 
 export default function routes(atf, { feedbackFile = null } = {}) {
-  const changes = new Map(); // review folder → the change last read (for the peek)
+  const changes = new Map(); // review folder → {ws, checked}: the change last read (for the peek)
+  const changeOf = async (dir) => {
+    if (!changes.has(dir)) {
+      const { ws, checked } = await loadReview(dir);
+      changes.set(dir, { ws, checked });
+    }
+    return changes.get(dir);
+  };
+  const peekSets = new Map(); // id → [target]: the places a peek lists (the page asks for each by its number)
   feedbackFile ??= feedbackPath(process.env, settings()['feedback.file'] || '');
   /** A project's review folder, checked: atf.project throws for an unknown root. */
   const reviewDir = (root) => {
@@ -87,8 +103,8 @@ export default function routes(atf, { feedbackFile = null } = {}) {
       const { dir } = atf.project(root);
       if (!has(dir)) return { none: true, dir };
       try {
-        const { ws, model } = await loadReview(dir);
-        changes.set(dir, ws);
+        const { ws, checked, model } = await loadReview(dir);
+        changes.set(dir, { ws, checked });
         return { dir, model };
       } catch (e) {
         atf.log(`feature-review: ${dir}: ${e.message}`);
@@ -169,14 +185,72 @@ export default function routes(atf, { feedbackFile = null } = {}) {
      */
     'GET peek': async ({ root, repo, file, side }) => {
       const dir = reviewDir(root);
-      let ws = changes.get(dir);
-      if (!ws) changes.set(dir, (ws = (await loadReview(dir)).ws));
+      const { ws } = await changeOf(dir);
       const r = ws.repos.find((x) => x.name === str(repo, 'repo'));
       if (!r) throw bad(`no worktree ${repo}`);
       const f = str(file, 'file');
       // a path inside the worktree, never outside it
       if (path.isAbsolute(f) || path.normalize(f).split(path.sep).includes('..')) throw bad('a path inside the worktree');
       const out = await peekLines(ws, { repo: r.name, dir: r.dir, file: f, side: side === 'old' ? 'old' : 'new', rev: side === 'old' ? r.base : null });
+      if (out.error) throw bad(out.error);
+      return { lines: out.lines, diff: out.diff };
+    },
+    /**
+     * POST peek-targets {root, src, row}: what the cursor's line points at, as fr's peek lists
+     * it (src/peek.mjs targetsFor): what the line names first, then the item's citations, its
+     * links, the files and the types it names. src: the item the line belongs to
+     * ({list: findings|ghosts|tests|design|names|contracts|groups|explanations, i} or
+     * 'overview' or 'rollout'); row: the line's text. → {id, targets: [{label: {where, what},
+     * how, repo, file, side, from, to, units, section: {kind, key, entry} | null, error}]}
+     */
+    'POST peek-targets': async (q, { root, src, row } = {}) => {
+      const dir = reviewDir(root);
+      const { ws, checked } = await changeOf(dir);
+      const ann = checked?.ann ?? {};
+      const item = itemOf(ann, src);
+      const r = typeof row === 'string' && row.trim() ? row.slice(0, 2000) : null;
+      if (!item && !r) return { id: null, targets: [] };
+      const { targets } = await targetsFor(ws, checked, item ?? {}, { row: r });
+      const id = crypto.randomBytes(6).toString('hex');
+      peekSets.set(id, { dir, targets });
+      while (peekSets.size > 40) peekSets.delete(peekSets.keys().next().value);
+      const entryOf = (sec) => {
+        if (!sec?.ok) return null;
+        if (sec.kind === 'group') {
+          const gi = (checked?.groups ?? []).findIndex((x) => x.g === sec.item);
+          return gi >= 0 ? `group:${gi}` : null;
+        }
+        const list = { finding: 'findings', design: 'design', name: 'names', contract: 'contracts', ghost: 'ghosts', test: 'tests' }[sec.kind];
+        const i = list && Array.isArray(ann[list]) ? ann[list].indexOf(sec.item) : -1;
+        return i >= 0 ? `${sec.kind}:${i}` : null;
+      };
+      return {
+        id,
+        targets: targets.map((t) => ({
+          label: targetText(t),
+          how: t.how,
+          named: t.named ?? null,
+          repo: t.repo,
+          file: t.file,
+          side: t.side,
+          from: t.from ?? null,
+          to: t.to ?? null,
+          units: t.units ?? [],
+          external: Boolean(t.external),
+          error: t.error ?? null,
+          section: t.how === 'section' ? (t.section ? { kind: t.section.kind, key: t.section.key, label: t.section.label ?? null, entry: entryOf(t.section) } : null) : null,
+        })),
+      };
+    },
+    /** GET peek-target?root&id&n: the code of a place a peek listed (as GET peek: {lines, diff}). */
+    'GET peek-target': async ({ root, id, n }) => {
+      const dir = reviewDir(root);
+      const set = peekSets.get(str(id, 'id'));
+      const t = set && set.dir === dir ? set.targets[Number(n)] : null;
+      if (!t) throw bad('that peek is gone: peek again');
+      if (t.how === 'section') throw bad('not code');
+      const { ws } = await changeOf(dir);
+      const out = await peekLines(ws, t);
       if (out.error) throw bad(out.error);
       return { lines: out.lines, diff: out.diff };
     },

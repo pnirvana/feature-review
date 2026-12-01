@@ -69,9 +69,16 @@ writes the same files as `fr`, so the two agree and you can switch between them.
   writes it into the annotations: that it is answering), then the follow-ups (*Ask a
   follow-up*) in the order asked. Needs an
   atf-web with workspace sessions (`atf.sessions`, ATF docs/workspaces.md).
-- **Peek:** a cited place (dotted underline) or a hunk's *file* (`p`): the whole file
-  with the change in place, over the lower part of the page, the lines marked; `esc`
-  closes. *edit* (`o`) opens the line in your editor in atf-web's terminal panel.
+- **Peek**, over the lower part of the page, as in `fr`: `p` at the cursor lists what its
+  line points at, numbered, in `fr`'s order (what the line names first, as it stands
+  there: links, hunk ids, files, types; then its note's or entry's citations, links,
+  files and types), the first shown; on a line of code, that file whole at that line.
+  Code shows as its whole file with the change in place, the lines marked; another part
+  of the review as the page shows it. `n` `N` or `1`-`9` another place, `⏎` (*Go
+  there*) goes there, `o` opens the line in your editor (atf-web's terminal panel),
+  `esc` closes. Links follow the same way: a click on a link (a finding, a change, a
+  hunk id) or a cited place (dotted underline) peeks at it; ⌘-click on a link goes there
+  at once.
 - Keys while the list or the detail has the focus: `j` `k`, `J` `K` (the hunk cursor),
   `⏎` `h` (between the two), `v` `V` `n` `!` `A` `p` `o`, `w`, `s`, `r` (read again), `?`.
 

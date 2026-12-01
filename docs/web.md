@@ -48,9 +48,11 @@ popovers and the mouse.
    every entry that has code shows whether it is reviewed, every section shows how many
    are, and `n` goes to the next entry not reviewed yet, in reading order. A group's detail
    still shows all its hunks.
-6. **Links are links.** `[text](#finding:id)` and the hunk ids (`gateway:H3`) select that
-   part (discovery §13). A cited range of code opens in a popover with the change in
-   place: the peek (`p` in `fr`).
+6. **Links peek.** `[text](#finding:id)`, the hunk ids (`gateway:H3`) and cited ranges
+   open in the peek, over the lower part of the page, where the reader is; `⏎` goes
+   there, ⌘-click goes at once (decided with the user, 2026-12-01: following a link
+   should not lose the place). `p` at the cursor lists what its line points at, as `fr`'s
+   peek does (`targetsFor`, src/peek.mjs, run by the server part).
 7. **Which task made a hunk** (later). ATF snapshots the working tree when a task starts and
    ends (ATF SPEC §15). The first version names the tasks that changed a file
    (`atf.changes`); per hunk later, from the snapshots.

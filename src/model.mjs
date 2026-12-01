@@ -41,7 +41,7 @@ export async function reviewModel(dir) {
   return (await loadReview(dir)).model;
 }
 
-/** The change itself (workspace.mjs) and its model: the server part keeps the change for the peek. */
+/** The change itself (workspace.mjs), the annotations checked, and its model: the server part keeps the first two for the peek. */
 export async function loadReview(dir) {
   const ws = await loadWorkspace(dir);
   const st = readState(ws.root);
@@ -54,7 +54,7 @@ export async function loadReview(dir) {
   } catch (e) {
     annError = e.message;
   }
-  return { ws, model: toModel(ws, st, checked, annError) };
+  return { ws, checked, model: toModel(ws, st, checked, annError) };
 }
 
 /**

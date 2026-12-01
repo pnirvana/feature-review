@@ -173,6 +173,33 @@ test('asking the coordinator: the question with where it was asked, nothing kept
   assert.equal(readState(dir).questions.length, before);
 });
 
+test('the peek lists what a line points at, as fr does: what it names first, then the item’s citations; each place’s code by its number', async () => {
+  const known = { root: path.join(dir, '.atf'), dir };
+  const r = routes({ projects: () => [known], project: () => known, log: () => {} }, { feedbackFile: path.join(top, 'fb.jsonl') });
+  const ann = sampleAnnotations();
+  const fi = ann.findings.findIndex((f) => f.ref);
+  const got = await r['POST peek-targets']({}, { root: known.root, src: { list: 'findings', i: fi }, row: null });
+  assert.ok(got.id && got.targets.length, JSON.stringify(got));
+  const t0 = got.targets[0];
+  assert.equal(t0.how, 'cited');
+  assert.ok(t0.label.where.includes(t0.file));
+  const code = await r['GET peek-target']({ root: known.root, id: got.id, n: '0' });
+  assert.ok(code.lines.length);
+  // a line naming a file of the change: that first
+  const f = (await r['GET review']({ root: known.root })).model.files.find((x) => x.hunks.length);
+  const named = await r['POST peek-targets']({}, { root: known.root, src: { list: 'findings', i: fi }, row: `see ${f.file.split('/').pop()} for it` });
+  assert.equal(named.targets[0].file, f.file);
+  // a line linking another part of the review: that part, as an entry of the list
+  const g = ann.groups[0];
+  const linked = await r['POST peek-targets']({}, { root: known.root, src: null, row: null });
+  assert.deepEqual(linked.targets, []);
+  const sec = await r['POST peek-targets']({}, { root: known.root, src: { list: 'groups', i: 0 }, row: `[the group](#group:${g.id})` });
+  assert.ok(sec.targets.some((t) => t.section?.entry === 'group:0' || t.how === 'section'), JSON.stringify(sec.targets.map((t) => [t.how, t.section])));
+  // not a list of the file, nor a place outside it
+  assert.equal(await r['POST peek-targets']({}, { root: known.root, src: { list: '__proto__', i: 0 }, row: null }).then((x) => x.targets.length), 0);
+  await assert.rejects(async () => r['GET peek-target']({ root: known.root, id: 'nope', n: '0' }), /peek again/);
+});
+
 test('without workspace sessions (an older atf-web): asking says why, nothing kept', async () => {
   const known = { root: path.join(dir, '.atf'), dir };
   const r = routes({ projects: () => [known], project: () => known, log: () => {} }, { feedbackFile: path.join(top, 'fb.jsonl') });
