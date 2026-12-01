@@ -525,6 +525,16 @@ test('a question asked on a group\'s text: waiting, then answered, under that pa
   const built = buildRows(v.ui.ws, older, { width: 130, layout: 'unified', lens: 'groups', ann: v.ui.ann }).map((r) => plain(r.segs));
   const pos = (re) => built.findIndex((t) => re.test(t));
   assert.ok(pos(/an older one\?/) > pos(/Refunds carry an idempotency key/) && pos(/an older one\?/) < pos(/Retries of a refund/), 'first in its group');
+  // asked in atf-web, on a line as the browser wrapped it (part of the paragraph's text; a
+  // list item, without its number): under that paragraph, as if asked here
+  const web = { ...v.ui.st, questions: [
+    { id: 'q-web001', prose: 'book it twice. The key travels', entry: 'group:0', group: 'refund-key', question: 'from the web?', at: '2026-01-01T00:00:00Z' },
+    { id: 'q-web002', prose: 'RefundService.refund skips a key', entry: 'group:0', group: 'refund-key', question: 'on the item?', at: '2026-01-01T00:00:00Z' },
+  ] };
+  const wb = buildRows(v.ui.ws, web, { width: 130, layout: 'unified', lens: 'groups', ann: v.ui.ann }).map((r) => plain(r.segs));
+  const wpos = (re) => wb.findIndex((t) => re.test(t));
+  assert.ok(wpos(/from the web\?/) > wpos(/Retries of a refund/) && wpos(/from the web\?/) < wpos(/RefundRequest gains/), 'under the paragraph that has the line');
+  assert.ok(wpos(/on the item\?/) > wpos(/skips a key it has/), 'under the list item');
   fs.writeFileSync(annFile, saved);
   fs.rmSync(st0, { force: true });
 });

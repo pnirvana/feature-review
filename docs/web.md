@@ -74,11 +74,21 @@ Each step is usable on its own.
 4. **The rest.** fr's notes and coverage as layers to show or hide, search (⌘K), the tasks
    that changed a file.
 
-Built: steps 1 and 2 (README.md, "In the browser: atf-web"; `web/`, `src/model.mjs`).
-Comments are added with the mouse (a line number); `fr` keeps its keyboard way.
+Built: steps 1 to 3 (README.md, "In the browser: atf-web"; `web/`, `src/model.mjs`).
+Comments and questions on a line start with the mouse (a line number); `fr` keeps its
+keyboard way. Anything shown can be asked about at the cursor, as in `fr`: a line of the
+pane (a row of code, or a line of text as the browser wraps it; `j` `k`, a click), and
+`A` asks there. Decided with the user (2026-12-01) over a cursor per paragraph and over
+asking on selected text: the same model as `fr`. A line of text is kept as `fr` keeps it
+(`prose`: the line's text). Since a line wraps differently in each viewer, each shows the
+question under the paragraph that contains that text, so a question asked in either
+shows in place in both.
 
 ## Asks of ATF
 
-What would make the workspace better and needs a change in ATF, kept here until then:
+What the workspace needs from ATF:
 
-- None yet.
+- **Sessions of its own** (2026-12-01, decided with the user to change ATF for it): the
+  server part starts the ask agent in atf-web's session daemon and types the questions
+  in (`atf.sessions`: start, input, get, list, remove; ATF docs/workspaces.md). Built on
+  ATF's branch `workspace-sessions`. Without it the page says so and asks nothing.

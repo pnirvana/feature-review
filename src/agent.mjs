@@ -169,3 +169,45 @@ export function writeCursor(root, target) {
     fs.renameSync(tmp, cursorFile(root));
   } catch {}
 }
+
+// ---------- the same agent in an atf-web session (the Review workspace, docs/web.md) ----------
+// In atf-web there is no fr pane to split: the workspace's server part starts the agent as a
+// session of atf-web's session daemon (atf.sessions, ATF docs/workspaces.md) and types the
+// questions into it. The session is recorded like the herdr pane: fr types only into the
+// session it started for this feature.
+
+export const sessionFile = (root) => path.join(root, '.feature-review', 'agent-session.json');
+
+/** The agent's command line in a session: its CLI (named as herdr names the kind), the definition's arguments, then the first prompt. */
+export function sessionArgv({ root, kind = 'pi', definition = 'feature-review-ask', model = null, args = [], prompt, env = process.env }) {
+  const def = definition ? findDefinition(definition, root, { env }) : null;
+  if (definition && !def) throw new Error(`no agent definition "${definition}" (fr's agent/agents, ~/.pi/agent/agents, .pi/agents): check agent.definition`);
+  const d = definitionArgs(kind, def, { model, env, promptDir: path.join(root, '.feature-review', 'agent-prompts') });
+  // through a login shell: the agent's CLI on the PATH the user's shell has
+  return { argv: [env.SHELL || '/bin/sh', '-lc', 'exec "$@"', 'fr-ask', kind, ...d.args, ...args, prompt], definition: def?.name ?? null, model: d.model };
+}
+
+/**
+ * Asks through atf-web's sessions: the session recorded for this feature if it still runs,
+ * else a new one with the question as its first prompt. sessions: the workspace's
+ * atf.sessions; atfRoot: the project's .atf folder (where atf-web starts it). → {name, id,
+ * started, definition, model, kind}.
+ */
+export async function askSession({ root, atfRoot, sessions, question, target, id = null, env = process.env, kind = 'pi', definition = 'feature-review-ask', model = null, args = [] }) {
+  let rec = null;
+  try {
+    rec = JSON.parse(fs.readFileSync(sessionFile(root), 'utf8'));
+  } catch {}
+  const live = rec?.id ? sessions.get(rec.id) : null;
+  if (live && !live.exited) {
+    await sessions.input(rec.id, questionPrompt({ root, question, target, first: false, id }));
+    return { name: rec.name, id: rec.id, started: false, definition: rec.definition ?? null, model: rec.model ?? null, kind: rec.kind ?? kind };
+  }
+  const { argv, definition: defName, model: m } = sessionArgv({ root, kind, definition, model, args, env, prompt: questionPrompt({ root, question, target, first: true, id }) });
+  const name = `fr-ask ${path.basename(path.resolve(root))}`;
+  const s = await sessions.start({ root: atfRoot, name, argv, dir: path.relative(path.dirname(atfRoot), root) });
+  const out = { name: s.name ?? name, id: s.id, kind, definition: defName, model: m, started: new Date().toISOString() };
+  fs.mkdirSync(path.dirname(sessionFile(root)), { recursive: true });
+  fs.writeFileSync(sessionFile(root), JSON.stringify(out, null, 2) + '\n');
+  return { ...out, started: true };
+}

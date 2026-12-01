@@ -105,3 +105,65 @@ test('the server part writes what fr writes: marks, comments, feedback; nothing 
   // another project's folder, or one without a review
   assert.throws(() => r['POST mark']({}, { root: '/elsewhere/.atf', units: [h.key], on: true }), /unknown project/);
 });
+
+test('asking from atf-web: the agent started in a session with the first question, later ones typed in; kept like fr keeps them', async () => {
+  const known = { root: path.join(dir, '.atf'), dir };
+  const started = [];
+  const typed = [];
+  const live = new Map();
+  const sessions = {
+    start: async (o) => (started.push(o), live.set('ws-1', { id: 'ws-1', name: o.name, exited: false }), { id: 'ws-1', name: o.name }),
+    input: async (id, t) => typed.push([id, t]),
+    get: (id) => live.get(id) ?? null,
+  };
+  const prev = { FR_AGENT: process.env.FR_AGENT, FR_AGENT_DEFINITION: process.env.FR_AGENT_DEFINITION };
+  process.env.FR_AGENT = 'fakeagent';
+  try {
+    const r = routes({ projects: () => [known], project: (root) => (root === known.root ? known : (() => { throw new Error('unknown project'); })()), log: () => {}, sessions }, { feedbackFile: path.join(top, 'fb.jsonl') });
+    const m = (await r['GET review']({ root: known.root })).model;
+    const h = m.files.find((f) => f.hunks.length).hunks[0];
+    const f = m.files.find((x) => x.hunks.includes(h));
+    const l = h.lines.find(([t]) => t !== '-');
+    const a1 = await r['POST ask']({}, { root: known.root, question: 'Why this?', at: { repo: f.repo, file: f.file, side: 'new', line: l[3], quote: l[1], hunk: h.key }, target: { repo: f.repo, file: f.file, line: { side: 'new', n: l[3] }, quote: l[1] } });
+    assert.equal(a1.agent.started, true);
+    assert.equal(started.length, 1);
+    const argv = started[0].argv;
+    assert.equal(argv[4], 'fakeagent', 'the agent’s CLI, through a login shell');
+    assert.match(argv.at(-1), /Question:\nWhy this\?/, 'the first question: its first prompt');
+    assert.match(argv.at(-1), new RegExp(`"asked": "${a1.id}"`));
+    assert.equal(started[0].root, known.root);
+    // the second: typed into the same session
+    const a2 = await r['POST ask']({}, { root: known.root, question: 'And that?', at: { callout: 'finding:0' }, target: { text: 'the note' } });
+    assert.equal(a2.agent.started, false);
+    assert.equal(started.length, 1);
+    assert.match(typed[0][1], /\[fr\] A question from the reviewer\.[\s\S]*And that\?/);
+    // kept in the state, where they were asked, waiting
+    const st = readState(dir);
+    assert.deepEqual(st.questions.map((q) => [q.id, q.question, q.callout ?? null, q.line ?? null]), [[a1.id, 'Why this?', null, l[3]], [a2.id, 'And that?', 'finding:0', null]]);
+    const m2 = (await r['GET review']({ root: known.root })).model;
+    assert.deepEqual(m2.state.waiting, [a1.id, a2.id]);
+    assert.equal(m2.state.questions[0].loc.line, l[3], 'its line, where it is now');
+    // ended: the next question starts it again
+    live.get('ws-1').exited = true;
+    await r['POST ask']({}, { root: known.root, question: 'Again?', at: {}, target: null });
+    assert.equal(started.length, 2);
+    assert.equal((await r['GET agent']({ root: known.root })).session?.id, 'ws-1');
+    // deleting a waiting question
+    await r['POST question-delete']({}, { root: known.root, id: a2.id });
+    assert.ok(!readState(dir).questions.some((q) => q.id === a2.id));
+    // the peek: a file of the change, whole, its hunk in place; nothing outside the worktree
+    const pk = await r['GET peek']({ root: known.root, repo: f.repo, file: f.file, side: 'new' });
+    assert.ok(pk.diff && pk.lines.some((x) => x.t === '+'));
+    await assert.rejects(async () => r['GET peek']({ root: known.root, repo: f.repo, file: '../../etc/passwd', side: 'new' }), /inside the worktree/);
+  } finally {
+    for (const [k, v] of Object.entries(prev)) v == null ? delete process.env[k] : (process.env[k] = v);
+  }
+});
+
+test('without workspace sessions (an older atf-web): asking says why, nothing kept', async () => {
+  const known = { root: path.join(dir, '.atf'), dir };
+  const r = routes({ projects: () => [known], project: () => known, log: () => {} }, { feedbackFile: path.join(top, 'fb.jsonl') });
+  const before = readState(dir).questions.length;
+  await assert.rejects(async () => r['POST ask']({}, { root: known.root, question: 'x?', at: {}, target: null }), /workspace sessions/);
+  assert.equal(readState(dir).questions.length, before);
+});

@@ -145,6 +145,9 @@ const band = (segs, width, bg) =>
 /** Prefix a group's rows with its guide bar. */
 const guided = (rows, guide) => rows.map((r) => ({ ...r, segs: [['▎ ', guide], ...r.segs] }));
 
+/** Text compared across viewers: whitespace collapsed, without a list's bullet or number. */
+const normProse = (s) => String(s).replace(/\s+/g, ' ').trim().replace(/^([•◦▪‣*-]|\d+[.)])\s+/, '');
+
 /** A row's text without the bars and marks before it: where a question was asked on prose (q.prose). */
 export const proseText = (r) => plain(r?.segs ?? []).replace(/^[\s▎┃▌│]+/, '').replace(/\s+/g, ' ').trim();
 
@@ -164,14 +167,30 @@ function proseQa(ctx, rows, { group = undefined, head = [], width = ctx.width } 
   for (const x of todo) {
     // (not on a question's own rows)
     const own = (r) => /^(asked|explain):/.test(r.callout ?? '');
-    const i = rows.findIndex((r) => !r.spacer && !own(r) && r.kind !== 'code' && proseText(r) === x.q.prose);
-    if (i >= 0) {
+    const ok = (r) => !r.spacer && !own(r) && r.kind !== 'code';
+    // a note (a test intent, a ghost): after all of it; other text: after its paragraph
+    const endOf = (i) => {
       let end = i + 1;
-      // a note (a test intent, a ghost): after all of it; other text: after its paragraph
       if (rows[i].callout) while (end < rows.length && rows[end].callout === rows[i].callout && !rows[end].gap) end++;
       else while (end < rows.length && !rows[end].spacer && !rows[end].callout && rows[end].kind !== 'code' && rows[end].src === rows[i].src && proseText(rows[end])) end++;
-      put(end, x);
-    } else if (group !== undefined && (head.some((r) => proseText(r) === x.q.prose) || x.q.group === group)) put(Math.max(0, lead), x);
+      return end;
+    };
+    let i = rows.findIndex((r) => ok(r) && proseText(r) === x.q.prose);
+    // asked in atf-web, where text wraps elsewhere: the paragraph that has that line
+    if (i < 0 && x.q.prose) {
+      const want = normProse(x.q.prose);
+      for (let j = 0; j < rows.length && i < 0; ) {
+        if (!ok(rows[j])) {
+          j++;
+          continue;
+        }
+        const end = endOf(j);
+        if (normProse(rows.slice(j, end).map(proseText).join(' ')).includes(want)) i = j;
+        j = end;
+      }
+    }
+    if (i >= 0) put(endOf(i), x);
+    else if (group !== undefined && (head.some((r) => proseText(r) === x.q.prose) || x.q.group === group)) put(Math.max(0, lead), x);
   }
   const out = [...rows];
   for (const end of [...at.keys()].sort((a, b) => b - a)) {

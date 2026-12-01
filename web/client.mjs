@@ -3,6 +3,7 @@
 // or the whole review as one document. The data is fr's own (web/server.mjs →
 // src/model.mjs); the same files as the terminal viewer, so the two agree.
 import { el, hunkTable, codeTable } from './diff.mjs';
+import { linesOf, lineText, lineElement, norm } from './lines.mjs';
 
 const NAME = 'feature-review';
 const css = () => {
@@ -192,6 +193,76 @@ export default function mount(host, atf) {
     return `${res.external ? '' : `${res.repo}/`}${res.file}:${res.side === 'old' ? '-' : ''}${lines}`;
   };
   const resOf = (ref) => ref?.$res ?? null;
+  /** A cited place: its text; in the change, a click peeks at its whole file there. */
+  function whereEl(res, raw = null, cls = 'fr-where', short = false) {
+    const t = where(res, raw);
+    const text = short ? t.split('/').pop() : t;
+    if (!res?.ok || res.external) return el('span', { class: cls }, text);
+    return el('span', { class: `${cls} fr-peekable`, title: 'peek: the whole file, the change in place', onclick: (e) => (e.stopPropagation(), peek(res.repo, res.file, res.side, { side: res.side, from: res.from, to: res.to })) }, text);
+  }
+
+  // ---------- the peek: a file of the change, whole, over the lower part of the detail ----------
+  const peekPane = el('section', { class: 'fr-peek', hidden: true, tabindex: '0' });
+  root.querySelector('.fr-panes').append(peekPane);
+  let peeked = null; // {repo, file, side, focus}
+  async function peek(repo, file, side = 'new', focus = null) {
+    if (!cur) return;
+    peeked = { repo, file, side: side === 'old' ? 'old' : 'new', focus };
+    let r;
+    try {
+      r = await atf.fetch(`peek?root=${encodeURIComponent(cur.root)}&repo=${encodeURIComponent(repo)}&file=${encodeURIComponent(file)}&side=${peeked.side}`);
+    } catch (e) {
+      return atf.toast(e.message, true);
+    }
+    const lines = r.lines.map((l) => (l.n != null ? [' ', l.s, l.n, l.n] : [l.t, l.s, l.old, l.new]));
+    const table = hunkTable(atf, { repo, file }, { lines }, { layout: 'unified', focus: focus ? { side: focus.side ?? peeked.side, from: focus.from, to: focus.to } : null });
+    const body = el('div', { class: 'fr-peek-body' }, table);
+    peekPane.replaceChildren(
+      el(
+        'div',
+        { class: 'fr-peek-head' },
+        el('span', { class: 'fr-path' }, M()?.single ? file : `${repo}/${file}`),
+        el('span', { class: 'meta' }, `${peeked.side === 'old' ? 'at the base' : 'now'}${r.diff ? ', the change in place' : ''}${focus?.from ? ` · ${focus.from === focus.to ? `line ${focus.from}` : `lines ${focus.from}-${focus.to}`}` : ''}`),
+        el('span', { class: 'fr-grow' }),
+        el('button', { class: 'btn', title: 'open it in your editor (o)', onclick: () => editAt(repo, file, focus?.from ?? 1, peeked.side) }, 'Edit'),
+        el('button', { class: 'btn', title: 'close (esc)', onclick: () => closePeek() }, '×'),
+      ),
+      body,
+    );
+    peekPane.hidden = false;
+    peekPane.focus();
+    // the lines asked for, a third down the pane
+    const at = focus?.from && [...table.querySelectorAll('tr')].find((tr) => Number(tr.dataset[peeked.side === 'old' ? 'old' : 'new']) === focus.from);
+    body.scrollTop = at ? Math.max(0, at.offsetTop - body.clientHeight / 3) : 0;
+  }
+  function closePeek() {
+    peekPane.hidden = true;
+    peeked = null;
+    detail.focus();
+  }
+  peekPane.addEventListener('keydown', (e) => {
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    const body = peekPane.querySelector('.fr-peek-body');
+    const k = { Escape: () => closePeek(), p: () => closePeek(), j: () => body?.scrollBy(0, 40), k: () => body?.scrollBy(0, -40), o: () => peeked && editAt(peeked.repo, peeked.file, peeked.focus?.from ?? 1, peeked.side) }[e.key];
+    if (k) e.preventDefault(), e.stopPropagation(), k();
+  });
+
+  /** A file of the change in your editor (atf-web's terminal panel), at a line. The base side: the file as it is now. */
+  function editAt(repo, file, line = 1, side = 'new') {
+    const m = M();
+    const proj = plans.find((x) => x.key === cur?.key)?.project?.dir;
+    const r = m?.repos.find((x) => x.name === repo);
+    if (!proj || !r) return atf.toast('cannot tell where this file is in the project', true);
+    const base = m.root === proj ? '' : m.root.startsWith(`${proj}/`) ? `${m.root.slice(proj.length + 1)}/` : null;
+    if (base == null) return atf.toast('the review is outside the plan’s project folder', true);
+    if (side === 'old') atf.toast('opened as the file is now (the line was removed)');
+    atf.edit(cur.root, `${base}${r.path === '.' ? '' : `${r.path}/`}${file}`, Math.max(1, line || 1));
+  }
+  /** Where a hunk starts, on the side it has (a deleted file: the base). */
+  const hunkStart = (h) => {
+    const first = h.lines.find(([t]) => t !== ' ') ?? h.lines[0];
+    return first?.[3] != null ? { side: 'new', n: first[3] } : { side: 'old', n: first?.[2] ?? 1 };
+  };
 
   // ---------- the explorer ----------
   function sections() {
@@ -430,12 +501,16 @@ export default function mount(host, atf) {
 
   // ---------- the code, with what is said about it ----------
   const calloutClass = (c) => `fr-callout fr-from-${c.layer === 'questions' ? 'questions' : c.source} fr-level-${c.level}`;
-  function calloutView(c) {
+  /** A note in the code, and the questions asked on it (with their answers) under it. */
+  const calloutView = (c) => [noteKeyed(calloutBox(c), c.key), ...qaUnder(c.key)];
+  /** A note marked with its key: A on a line of it asks on the note (askAtCursor). */
+  const noteKeyed = (box, key) => ((box.dataset.note = key), box);
+  function calloutBox(c) {
     const open = c.anchor && el('a', { class: 'fr-link fr-open', href: '#', onclick: (e) => (e.preventDefault(), select(`${c.anchor.kind}:${c.anchor.i}`)) }, 'open');
     return el(
       'div',
       { class: calloutClass(c) },
-      el('div', { class: 'fr-callout-head' }, badge(c.label), c.found_by ? el('span', { class: 'meta' }, ` found by ${c.found_by}`) : null, el('span', { class: 'fr-grow' }), open, fbButton(() => ({ about: c.about ?? `${c.source}:note`, line: { side: c.side, n: c.to } }))),
+      el('div', { class: 'fr-callout-head' }, badge(c.label), c.found_by ? el('span', { class: 'meta' }, ` found by ${c.found_by}`) : null, el('span', { class: 'fr-grow' }), open, askLink((a) => askOnNote(a, c.key, { side: c.side, n: c.to })), fbButton(() => ({ about: c.about ?? `${c.source}:note`, line: { side: c.side, n: c.to } }))),
       c.question ? el('div', { class: 'fr-question' }, el('span', { class: 'fr-q' }, 'Q'), ' ', c.question) : null,
       c.md ? md(c.text) : el('div', { class: 'fr-text' }, c.text),
       c.ref ? refBlock(c.ref) : null,
@@ -456,22 +531,31 @@ export default function mount(host, atf) {
     return box;
   }
 
+  /** Asks about a note: the field under it; the question shows there, with its answer. */
+  function askOnNote(a, key, line = null) {
+    const note = a.closest('.fr-callout, .fr-note');
+    const u = unitMap.get(a.closest('.fr-hunk')?.dataset.unit);
+    const where = u ? { repo: u.f.repo, file: u.f.file, ...(u.h ? { hunk: u.h.key } : {}) } : {};
+    askField(note, { callout: key, ...where }, { ...where, ...(line?.n != null ? { line } : {}), text: textOf(note), group: groupOfSel() });
+  }
+  /** A note shown under a hunk, and the questions asked on it. */
+  const noteView = (n) => [noteKeyed(noteBox(n), `${n.kind}:${n.i}`), ...qaUnder(`${n.kind}:${n.i}`)];
   /** A note shown under a hunk (a finding, an unchanged caller or a test's intent not at a line). */
-  function noteView(n) {
+  function noteBox(n) {
     const a = A();
     if (n.kind === 'finding') {
       const f = list(a, 'findings')[n.i] ?? {};
-      return el('div', { class: 'fr-note' }, el('div', { class: 'fr-callout-head' }, badge(f.kind || 'finding', 'fr-b-agent'), ' ', el('span', { class: 'fr-where' }, where(n.res, f.ref)), el('span', { class: 'fr-grow' }), openLink(`finding:${n.i}`), fbButton(() => ({ about: `agent:finding${f.kind ? `:${f.kind}` : ''}` }))), md(f.note), codeOf(n.res));
+      return el('div', { class: 'fr-note' }, el('div', { class: 'fr-callout-head' }, badge(f.kind || 'finding', 'fr-b-agent'), ' ', whereEl(n.res, f.ref), el('span', { class: 'fr-grow' }), openLink(`finding:${n.i}`), askLink((a) => askOnNote(a, `finding:${n.i}`)), fbButton(() => ({ about: `agent:finding${f.kind ? `:${f.kind}` : ''}` }))), md(f.note), codeOf(n.res));
     }
     if (n.kind === 'ghost') {
       const g = list(a, 'ghosts')[n.i] ?? {};
-      return el('div', { class: 'fr-note' }, el('div', { class: 'fr-callout-head' }, badge({ broken: 'breaks a caller', unclear: 'caller to check', ok: 'caller still fine' }[g.status] ?? 'caller to check', RISK[g.status] ?? 'fr-b-medium'), ' ', el('span', { class: 'fr-where' }, where(n.res, g.ref)), el('span', { class: 'fr-grow' }), openLink(`ghost:${n.i}`), fbButton(() => ({ about: `agent:ghost${g.status ? `:${g.status}` : ''}` }))), md(g.why), codeOf(n.res));
+      return el('div', { class: 'fr-note' }, el('div', { class: 'fr-callout-head' }, badge({ broken: 'breaks a caller', unclear: 'caller to check', ok: 'caller still fine' }[g.status] ?? 'caller to check', RISK[g.status] ?? 'fr-b-medium'), ' ', whereEl(n.res, g.ref), el('span', { class: 'fr-grow' }), openLink(`ghost:${n.i}`), askLink((a) => askOnNote(a, `ghost:${n.i}`)), fbButton(() => ({ about: `agent:ghost${g.status ? `:${g.status}` : ''}` }))), md(g.why), codeOf(n.res));
     }
     const t = list(a, 'tests')[n.i] ?? {};
     return el(
       'div',
       { class: 'fr-note' },
-      el('div', { class: 'fr-callout-head' }, badge('test intent'), ' ', el('b', {}, t.name ?? where(n.res, t.ref)), el('span', { class: 'fr-grow' }), openLink(`test:${n.i}`), fbButton(() => ({ about: 'agent:test' }))),
+      el('div', { class: 'fr-callout-head' }, badge('test intent'), ' ', el('b', {}, t.name ?? where(n.res, t.ref)), el('span', { class: 'fr-grow' }), openLink(`test:${n.i}`), askLink((a) => askOnNote(a, `test:${n.i}`)), fbButton(() => ({ about: 'agent:test' }))),
       t.behaviour ? md(t.behaviour) : null,
       t.asserts ? el('div', { class: 'fr-asserts' }, el('span', { class: 'meta' }, 'asserts '), md(t.asserts)) : null,
     );
@@ -511,8 +595,8 @@ export default function mount(host, atf) {
   }
 
   /** A text field for a comment: ⌘/ctrl+⏎ saves, esc cancels. */
-  function editor(text, onSave, label = 'Save') {
-    const ta = el('textarea', { class: 'fr-ta', rows: 3, placeholder: 'Your comment (Markdown is fine). ⌘⏎ saves, esc cancels.' });
+  function editor(text, onSave, label = 'Save', { more = [], placeholder = 'Your comment (Markdown is fine). ⌘⏎ saves, esc cancels.' } = {}) {
+    const ta = el('textarea', { class: 'fr-ta', rows: 3, placeholder });
     ta.value = text ?? '';
     const save = async () => {
       if (!ta.value.trim()) return ta.focus();
@@ -521,7 +605,15 @@ export default function mount(host, atf) {
       if (!ok) saveBtn.disabled = false;
     };
     const saveBtn = el('button', { class: 'btn', onclick: save }, label);
-    const box = el('div', { class: 'fr-editor' }, ta, el('div', { class: 'fr-editor-bar' }, saveBtn, el('button', { class: 'btn', onclick: () => redrawKeep() }, 'Cancel')));
+    // more ways to send the same text (a line's field: comment, or ask the agent)
+    const others = more.map(([l, fn]) =>
+      el('button', { class: 'btn', onclick: async (e) => {
+        if (!ta.value.trim()) return ta.focus();
+        e.currentTarget.disabled = true;
+        if (!(await fn(ta.value))) e.currentTarget.disabled = false;
+      } }, l),
+    );
+    const box = el('div', { class: 'fr-editor' }, ta, el('div', { class: 'fr-editor-bar' }, saveBtn, others, el('button', { class: 'btn', onclick: () => redrawKeep() }, 'Cancel')));
     ta.addEventListener('keydown', (e) => {
       e.stopPropagation();
       if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) e.preventDefault(), save();
@@ -531,7 +623,7 @@ export default function mount(host, atf) {
     return box;
   }
   /** A comment on a line: its field opens under the line whose number was clicked. */
-  function commentOnLine(td) {
+  function commentOnLine(td, askFirst = false) {
     const hunk = td.closest('.fr-hunk');
     const u = unitMap.get(hunk?.dataset.unit);
     if (!u?.h) return;
@@ -541,8 +633,89 @@ export default function mount(host, atf) {
     const at = { repo: u.f.repo, file: u.f.file, side, line, quote: l ? l[1] : null, hunk: u.h.key };
     detail.querySelector('.fr-editor')?.closest('tr')?.remove();
     const cols = td.closest('tr').children.length;
-    td.closest('tr').after(el('tr', { class: 'fr-below' }, el('td', { colspan: cols }, editor('', (t) => post('comment', { at, text: t }), 'Comment'))));
+    const target = { repo: at.repo, file: at.file, line: { side, n: line }, quote: at.quote ?? undefined, hunk: u.h.key, group: groupOfSel() };
+    const comment = (t) => post('comment', { at, text: t });
+    const ask = (t) => askAgent(t, { repo: at.repo, file: at.file, side, line, quote: at.quote, hunk: u.h.key }, target);
+    td.closest('tr').after(
+      el('tr', { class: 'fr-below' }, el('td', { colspan: cols }, askFirst ? editor('', ask, 'Ask the agent', { more: [['Comment', comment]], placeholder: 'A question for the agent, or a comment (Markdown is fine). ⌘⏎ asks, esc cancels.' }) : editor('', comment, 'Comment', { more: [['Ask the agent', ask]], placeholder: 'A comment, or a question for the agent (Markdown is fine). ⌘⏎ comments, esc cancels.' }))),
+    );
   }
+
+  // ---------- asking the agent (the one fr asks, in an atf-web session) ----------
+  const groupOfSel = () => {
+    const g = /^group:(\d+)$/.exec(sel);
+    return g ? M()?.groups[+g[1]]?.gid : undefined;
+  };
+  /** Sends a question; it shows, waiting, where it was asked until the answer is in the file. */
+  async function askAgent(question, at, target) {
+    const r = await post('ask', { question, at, target });
+    if (!r) return false;
+    const a = r.agent ?? {};
+    const runs = [a.definition, a.model ? `model ${a.model}` : null].filter(Boolean).join(', ');
+    atf.toast(a.started ? `started ${a.name}${runs ? ` (${runs})` : ''} and asked it: it answers in its terminal (below), then here` : `asked ${a.name}: the answer comes in its terminal, then here`);
+    // the agent's terminal, the first time: it may ask something itself (a permission)
+    if (a.started && a.session) atf.showTerminal(a.session);
+    return true;
+  }
+  /** Its terminal, if it runs. */
+  async function showAgent() {
+    if (!cur) return;
+    try {
+      const r = await atf.fetch(`agent?root=${encodeURIComponent(cur.root)}`);
+      if (r.session) atf.showTerminal(r.session.id);
+      else atf.toast(r.sessions ? 'no agent runs for this review yet: ask something first' : 'this atf-web cannot run the agent (it needs workspace sessions)', !r.sessions);
+    } catch (e) {
+      atf.toast(e.message, true);
+    }
+  }
+  /** A field to ask in, opened after `node`. */
+  function askField(node, at, target, label = 'Ask the agent') {
+    detail.querySelector('.fr-ask-field')?.remove();
+    const box = el('div', { class: 'fr-ask-field' }, editor('', (t) => askAgent(t, at, target), label, { placeholder: 'A question for the agent (Markdown is fine). ⌘⏎ asks, esc cancels.' }));
+    node.after(box);
+    return box;
+  }
+  const askLink = (fn) => el('a', { class: 'fr-link fr-open', href: '#', title: 'ask the agent about this', onclick: (e) => (e.preventDefault(), e.stopPropagation(), fn(e.currentTarget)) }, 'ask');
+  /** The text of a note or page, as the agent should read it ("what the reviewer reads there"). */
+  const textOf = (node) => {
+    const copy = node.cloneNode(true);
+    copy.querySelectorAll('button, .fr-open, .fr-editor, .fr-qa, table.fr-diff').forEach((x) => x.remove());
+    const off = el('div', { style: 'position:absolute; left:-100000px; top:0; width:1000px', 'aria-hidden': 'true' }, copy);
+    root.append(off);
+    const t = copy.innerText.replace(/\n{3,}/g, '\n\n').trim().slice(0, 2000);
+    off.remove();
+    return t;
+  };
+
+  /** The questions asked here, each with its answer and the questions asked on that answer. */
+  const questionsWhere = (fn) => (M()?.state.questions ?? []).filter(fn);
+  function qaView(q, { inPlace = false } = {}) {
+    const m = M();
+    const e = q.answer != null ? list(A(), 'explanations')[q.answer] : null;
+    const waiting = m.state.waiting.includes(q.id);
+    const key = e ? `explain:${q.answer}` : `asked:${q.id}`;
+    let armed = false;
+    const del = el('a', { class: 'fr-link fr-open', href: '#', title: e ? 'delete the question and its answer (click twice)' : 'delete the question (click twice)' }, 'delete');
+    del.addEventListener('click', (ev) => {
+      ev.preventDefault();
+      if (!armed) return (armed = true), (del.textContent = 'delete? click again'), setTimeout(() => ((armed = false), (del.textContent = 'delete')), 3000);
+      post(e ? 'answer-delete' : 'question-delete', { id: e ? e.$id : q.id });
+    });
+    const box = el(
+      'div',
+      { class: `fr-callout fr-from-questions fr-qa ${waiting ? 'fr-waiting' : ''}`, dataset: { q: q.id, note: key } },
+      el('div', { class: 'fr-callout-head' }, badge(e ? 'explained' : waiting ? 'asked · waiting' : 'asked'), el('span', { class: 'fr-grow' }), e ? askLink((a) => askField(a.closest('.fr-qa'), { callout: key }, { text: `${q.question}\n\nthe answer:\n${e.answer ?? ''}`.slice(0, 2000) }, 'Ask a follow-up')) : null, del),
+      // asked on a line of text, shown elsewhere than under it: that line
+      !inPlace && q.prose && q.line == null ? el('blockquote', { class: 'fr-quote' }, q.prose) : null,
+      el('div', { class: 'fr-question' }, el('span', { class: 'fr-q' }, 'Q'), ' ', q.question),
+      e ? md(e.answer) : el('div', { class: 'fr-text meta' }, "waiting for the agent's answer (in its terminal until then) · ", el('a', { class: 'fr-link', href: '#', onclick: (ev) => (ev.preventDefault(), showAgent()) }, 'show the agent')),
+      e?.ref?.$res?.ok ? el('div', { class: 'meta' }, 'about ', whereEl(e.ref.$res)) : null,
+    );
+    // the thread: questions asked on this answer (or on this question)
+    const thread = questionsWhere((x) => x.callout === key || (e && x.callout === `asked:${q.id}`));
+    return thread.length ? el('div', {}, box, el('div', { class: 'fr-thread' }, thread.map(qaView))) : box;
+  }
+  const qaUnder = (key) => questionsWhere((q) => q.callout === key).map(qaView);
 
   // the feedback key: helped, missing, wrong, on what is there (fr feedback reads it)
   const pop = el('div', { class: 'fr-pop', hidden: true });
@@ -619,6 +792,14 @@ export default function mount(host, atf) {
   const openLink = (id) => el('a', { class: 'fr-link fr-open', href: '#', onclick: (e) => (e.preventDefault(), select(id)) }, 'open');
   const codeOf = (res) => (res?.ok && res.code?.length && !res.units?.length ? codeTable(atf, res.code, res.file) : null);
 
+  const peekHunk = (f, h) => {
+    const at = hunkStart(h);
+    peek(f.repo, at.side === 'old' ? (f.old ?? f.file) : f.file, at.side, { side: at.side, from: at.n, to: at.n });
+  };
+  const editHunk = (f, h) => {
+    const at = h ? hunkStart(h) : { side: 'new', n: 1 };
+    editAt(f.repo, f.file, at.n, at.side);
+  };
   /** One hunk (or a file without hunks), with its notes; `focus`: lines cited. */
   function unitView(unit, { focus = null, note = null } = {}) {
     const u = unitMap.get(unit);
@@ -635,6 +816,8 @@ export default function mount(host, atf) {
       note ? el('span', { class: 'meta' }, note) : null,
       el('span', { class: 'fr-grow' }),
       ...(h?.signals ?? []).filter((s) => !s.at).map((s) => el('span', { title: s.text }, badge(s.label, s.level === 'fact' ? 'fr-b-fact' : 'fr-b-fr'))),
+      h ? el('button', { class: 'fr-mini', title: 'the whole file, the change in place (p)', onclick: (e) => (e.stopPropagation(), peekHunk(f, h)) }, 'file') : null,
+      el('button', { class: 'fr-mini', title: 'open it in your editor (o)', onclick: (e) => (e.stopPropagation(), editHunk(f, h)) }, 'edit'),
       fbButton(() => ({ about: 'hunk' })),
       markButton([unit], 'Reviewed', 'v'),
     );
@@ -644,6 +827,8 @@ export default function mount(host, atf) {
     }
     const callouts = m.callouts[h.key] ?? [];
     const comments = m.state.comments.filter((c) => c.repo === f.repo && c.file === f.file && c.loc && c.loc.line != null);
+    // questions asked on a line of this file (not on a note: those go under the note)
+    const lineQs = m.state.questions.filter((q) => !q.callout && !q.entry && q.repo === f.repo && q.file === f.file && q.loc?.line != null && !q.loc.outdated);
     const used = new Set();
     const at = (c) => ({ side: c.place?.side ?? c.side, line: c.place?.line ?? c.to });
     const on = (l, side) => (side === 'old' ? l.old : l.new);
@@ -659,6 +844,7 @@ export default function mount(host, atf) {
           out.push(calloutView(c));
         }
         for (const c of comments) if (!used.has(c.id) && on(l, c.loc.side) === c.loc.line) used.add(c.id), out.push(commentView(c));
+        for (const q of lineQs) if (!used.has(q.id) && on(l, q.loc.side) === q.loc.line) used.add(q.id), out.push(qaView(q));
         return out;
       },
       marked: (l) => {
@@ -668,7 +854,7 @@ export default function mount(host, atf) {
       },
     });
     // notes whose line this view does not show: under the hunk, never lost
-    const rest = [...callouts.filter((c) => !used.has(c.key)).map(calloutView), ...comments.filter((c) => !used.has(c.id)).map(commentView)];
+    const rest = [...callouts.filter((c) => !used.has(c.key)).map(calloutView), ...comments.filter((c) => !used.has(c.id)).map(commentView), ...lineQs.filter((q) => !used.has(q.id) && q.hunk === h.key).map(qaView)];
     return el('div', { class: `fr-hunk ${marked(unit) ? 'fr-reviewed' : ''}`, dataset: { unit } }, head, el('div', { class: 'fr-table-wrap' }, table), rest, notesOf(unit));
   }
   const notesOf = (unit) => {
@@ -681,7 +867,7 @@ export default function mount(host, atf) {
     if (!res) return null;
     if (!res.ok) return el('div', { class: 'meta err' }, `${where(null, raw)}: ${res.error}`);
     if (units && res.units?.length) return el('div', { class: 'fr-ref' }, res.units.map((u) => unitView(u, { focus: res })));
-    return el('div', { class: 'fr-ref' }, el('div', { class: 'fr-hunk-head' }, el('span', { class: 'fr-path' }, where(res)), res.external ? el('span', { class: 'meta' }, 'outside the change') : null), res.code?.length ? codeTable(atf, res.code, res.file) : null);
+    return el('div', { class: 'fr-ref' }, el('div', { class: 'fr-hunk-head' }, whereEl(res, null, 'fr-path'), res.external ? el('span', { class: 'meta' }, 'outside the change') : null), res.code?.length ? codeTable(atf, res.code, res.file) : null);
   }
 
   // ---------- the detail ----------
@@ -739,7 +925,7 @@ export default function mount(host, atf) {
         return el(
           'div',
           { class: 'fr-part' },
-          el('div', { class: 'fr-part-head' }, p.role ? badge(p.role, 'fr-b-role') : null, el('span', { class: `fr-where ${res?.ok ? '' : 'err'}` }, where(res, p.ref)), res?.hunkId ? el('span', { class: 'meta' }, res.hunkId) : null),
+          el('div', { class: 'fr-part-head' }, p.role ? badge(p.role, 'fr-b-role') : null, whereEl(res, p.ref, `fr-where ${res?.ok ? '' : 'err'}`), res?.hunkId ? el('span', { class: 'meta' }, res.hunkId) : null),
           p.note ? md(p.note, 'fr-dim') : null,
           res && !res.ok ? el('div', { class: 'meta err' }, `does not resolve: ${res.error}`) : null,
           res?.ok && res.units.length && !units.length ? el('div', { class: 'meta' }, '(shown above in this group)') : null,
@@ -764,8 +950,8 @@ export default function mount(host, atf) {
     return el(
       'div',
       { class: 'fr-doc' },
-      h2(badge(f.kind || 'finding', f.severity === 'low' ? 'fr-b-info' : f.severity === 'high' ? 'fr-b-high' : 'fr-b-medium'), ' ', el('span', { class: 'fr-where' }, where(res, f.ref).split('/').pop())),
-      el('div', { class: 'fr-meta' }, f.severity ? el('span', {}, `severity ${f.severity}`) : null, el('span', { class: 'fr-where meta' }, where(res, f.ref)), f.id ? el('span', { class: 'meta' }, `#finding:${f.id}`) : null),
+      h2(badge(f.kind || 'finding', f.severity === 'low' ? 'fr-b-info' : f.severity === 'high' ? 'fr-b-high' : 'fr-b-medium'), ' ', whereEl(res, f.ref, 'fr-where', true)),
+      el('div', { class: 'fr-meta' }, f.severity ? el('span', {}, `severity ${f.severity}`) : null, whereEl(res, f.ref, 'fr-where meta'), f.id ? el('span', { class: 'meta' }, `#finding:${f.id}`) : null),
       md(f.note),
       refBlock(res, f.ref),
       list(f, 'also').length ? [el('h3', {}, 'Also at'), list(f, 'also').map((r) => refBlock(resOf(r), r))] : null,
@@ -808,7 +994,7 @@ export default function mount(host, atf) {
       { class: 'fr-doc' },
       h2(d.change ? badge(d.change) : null, ' ', d.type ?? '?', d.layer ? el('span', { class: 'meta' }, `  ${d.layer}`) : null),
       d.responsibility ? field('responsibility', md(d.responsibility)) : null,
-      list(d, 'dependencies_added').length ? field('depends now on', list(d, 'dependencies_added').map((x) => el('div', {}, el('b', {}, x?.to ?? '?'), x?.layer ? el('span', { class: 'meta' }, ` ${x.layer}`) : null, ' ', el('span', { class: 'fr-where meta' }, where(resOf(x?.ref), x?.ref))))) : null,
+      list(d, 'dependencies_added').length ? field('depends now on', list(d, 'dependencies_added').map((x) => el('div', {}, el('b', {}, x?.to ?? '?'), x?.layer ? el('span', { class: 'meta' }, ` ${x.layer}`) : null, ' ', whereEl(resOf(x?.ref), x?.ref, 'fr-where meta')))) : null,
       list(d, 'signals').map((s) => el('div', { class: 'fr-note' }, el('div', { class: 'fr-callout-head' }, badge(s?.kind, 'fr-b-medium')), s?.note ? md(s.note) : null, list(s, 'refs').map((r) => refBlock(resOf(r), r)))),
       list(d, 'precedent').length ? field('precedent', list(d, 'precedent').map((p) => el('div', {}, p?.note ? md(p.note) : null, refBlock(resOf(p?.ref), p?.ref)))) : null,
       d.opinion ? field("the agent's opinion", md(d.opinion)) : null,
@@ -840,7 +1026,7 @@ export default function mount(host, atf) {
         ? el('table', { class: 'fr-table' }, el('tr', {}, el('th', {}, 'field'), el('th', {}, 'producer'), el('th', {}, 'consumer'), el('th', {}, '')), fields.map((f) => el('tr', {}, el('td', {}, el('code', {}, f?.name ?? '')), el('td', {}, f?.producer ?? ''), el('td', {}, f?.consumer ?? ''), el('td', {}, f?.note ? md(f.note) : ''))))
         : null,
       c.producer ? [el('h3', {}, 'Producer'), refBlock(resOf(c.producer.ref), c.producer.ref)] : null,
-      consumers.length ? [el('h3', {}, 'Consumers'), consumers.map((x) => el('div', { class: 'fr-part' }, el('div', { class: 'fr-part-head' }, x?.status ? badge(x.status, RISK[x.status]) : null, ' ', el('span', { class: 'fr-where' }, where(resOf(x?.ref), x?.ref)), x?.changed ? el('span', { class: 'meta' }, ' changed') : el('span', { class: 'meta' }, ' not changed')), x?.note ? md(x.note, 'fr-dim') : null, refBlock(resOf(x?.ref), x?.ref)))] : null,
+      consumers.length ? [el('h3', {}, 'Consumers'), consumers.map((x) => el('div', { class: 'fr-part' }, el('div', { class: 'fr-part-head' }, x?.status ? badge(x.status, RISK[x.status]) : null, ' ', whereEl(resOf(x?.ref), x?.ref), x?.changed ? el('span', { class: 'meta' }, ' changed') : el('span', { class: 'meta' }, ' not changed')), x?.note ? md(x.note, 'fr-dim') : null, refBlock(resOf(x?.ref), x?.ref)))] : null,
     );
   }
 
@@ -859,15 +1045,32 @@ export default function mount(host, atf) {
     );
   }
 
+  /** Where a question was asked, in words. */
+  const askedWhere = (q) =>
+    q?.ov ? `in fr's overview${q.ov.title ? `: ${q.ov.title}` : ''}` : q?.callout ? `on a note${q.file ? ` in ${q.repo}/${q.file}` : ''}` : q?.entry ? `on ${q.entry.split(':')[0]}` : q?.file ? `on ${q.repo}/${q.file}${q.line != null ? `:${q.side === 'old' ? '-' : ''}${q.line}` : ''}` : q?.group ? `on change ${q.group}` : 'about the whole change';
   function explanationView(i) {
     const e = list(A(), 'explanations')[i] ?? {};
+    const q = M().state.questions.find((x) => x.answer === i);
+    // asked from the review: the question, its answer and its thread, as it shows in place
+    if (q) return el('div', { class: 'fr-doc' }, h2(badge('answered', 'fr-b-low'), ' ', firstLine(e.question ?? q.question, 120)), el('p', { class: 'meta' }, `asked ${askedWhere(q)}`), qaView(q), e.ref ? [el('h3', {}, 'About'), refBlock(resOf(e.ref), e.ref)] : null);
     return el('div', { class: 'fr-doc' }, h2(badge('answered', 'fr-b-low'), ' ', firstLine(e.question, 120)), el('div', { class: 'fr-question' }, el('span', { class: 'fr-q' }, 'Q'), ' ', e.question ?? ''), md(e.answer), e.ref ? [el('h3', {}, 'About'), refBlock(resOf(e.ref), e.ref)] : null);
   }
 
   function askedView(id) {
-    const q = M().state.questions.find((x) => x.id === id) ?? {};
-    const about = q.file ? `${q.repo}/${q.file}${q.line != null ? `:${q.side === 'old' ? '-' : ''}${q.line}` : ''}` : 'the whole change';
-    return el('div', { class: 'fr-doc' }, h2(badge('waiting', 'fr-b-medium'), ' ', firstLine(q.question, 120)), el('div', { class: 'fr-question' }, el('span', { class: 'fr-q' }, 'Q'), ' ', q.question ?? ''), el('p', { class: 'meta' }, `about ${about} · waiting for the agent's answer`));
+    const q = M().state.questions.find((x) => x.id === id) ?? { id, question: '' };
+    return el('div', { class: 'fr-doc' }, h2(badge('waiting', 'fr-b-medium'), ' ', firstLine(q.question, 120)), el('p', { class: 'meta' }, `asked ${askedWhere(q)}`), qaView(q));
+  }
+
+  /** An entry's page, then the questions asked on it and a way to ask. */
+  function withQuestions(id, node) {
+    if (/^(asked|explanation)/.test(id) || !node) return node;
+    const g = /^group:(\d+)$/.exec(id);
+    const gid = g ? M().groups[+g[1]]?.gid : null;
+    const f = id.startsWith('file:') ? M().files.find((x) => `file:${x.repo}/${x.file}` === id) : null;
+    const qs = questionsWhere((q) => !q.prose && (q.entry === id || (gid && q.group === gid && !q.file && !q.callout && !q.entry)));
+    const at = { entry: id, ...(gid ? { group: gid } : {}), ...(f ? { repo: f.repo, file: f.file } : {}) };
+    const btn = el('button', { class: 'btn fr-ask-btn', title: 'ask the agent about this (A on a hunk: about the hunk)', onclick: (e) => askField(e.currentTarget, at, { ...(gid ? { group: gid } : {}), ...(f ? { repo: f.repo, file: f.file } : {}), text: textOf(node) }) }, 'Ask the agent about this');
+    return el('div', { dataset: { entry: id } }, node, el('div', { class: 'fr-entry-qa' }, qs.length ? el('h3', {}, 'Questions') : null, qs.map(qaView), btn));
   }
 
   function fileView(id) {
@@ -912,11 +1115,15 @@ export default function mount(host, atf) {
     return el(
       'div',
       { class: 'fr-whole-doc' },
+      page === 'questions'
+        ? el('div', { class: 'fr-doc' }, el('button', { class: 'btn fr-ask-btn', onclick: (e) => askField(e.currentTarget, {}, null) }, 'Ask about the whole change'), ' ', el('button', { class: 'btn', onclick: () => showAgent() }, 'Show the agent'))
+        : null,
       (sec?.items ?? []).map((x) => (x.head ? (x.level === 2 ? el('h3', { class: 'fr-page-kind' }, x.head) : el('h2', { class: 'fr-h2 fr-page-head' }, x.head)) : el('div', { dataset: { anchor: x.id } }, itemView(x.id)))),
     );
   }
 
-  function itemView(id) {
+  const itemView = (id) => withQuestions(id, itemBody(id));
+  function itemBody(id) {
     const [kind, ...rest] = id.split(':');
     const key = rest.join(':');
     switch (kind) {
@@ -954,7 +1161,7 @@ export default function mount(host, atf) {
 
   function wholeView() {
     const m = M();
-    return el('div', { class: 'fr-whole-doc' }, overviewView(), m.groups.map((_, gi) => groupView(gi)), m.ungrouped.length ? ungroupedView() : null);
+    return el('div', { class: 'fr-whole-doc' }, withQuestions('overview', overviewView()), m.groups.map((_, gi) => withQuestions(`group:${gi}`, groupView(gi))), m.ungrouped.length ? ungroupedView() : null);
   }
 
   function drawDetail(top = true) {
@@ -967,6 +1174,8 @@ export default function mount(host, atf) {
       detail.replaceChildren(el('p', { class: 'meta err' }, `could not show this: ${e.message}`));
     }
     if (top) detail.scrollTop = 0;
+    placeProse();
+    draws++;
     showCursor();
   }
 
@@ -1036,6 +1245,128 @@ export default function mount(host, atf) {
   function showCursor() {
     for (const h of detail.querySelectorAll('.fr-cur')) h.classList.remove('fr-cur');
     if (curUnit) detail.querySelector(`.fr-hunk[data-unit="${CSS.escape(curUnit)}"]`)?.classList.add('fr-cur');
+    drawLineCursor();
+  }
+
+  // the line cursor, as fr's: on a line of the pane (a line of code, a line of text as it
+  // wraps here); j k move it, a click puts it there, A asks there. Kept as where it is in
+  // the pane's content, so a redraw finds it again.
+  let draws = 0;
+  let cursorY = null;
+  let linesKey = '';
+  let linesCache = [];
+  const curBar = el('div', { class: 'fr-cur-line', 'aria-hidden': 'true' });
+  function lines() {
+    const key = `${draws}|${detail.scrollHeight}|${detail.clientWidth}|${detail.querySelectorAll('.fr-editor, .fr-qa').length}`;
+    if (key !== linesKey) (linesKey = key), (linesCache = linesOf(detail));
+    return linesCache;
+  }
+  /** The line at y (in the content), else the nearest. */
+  function lineAt(y) {
+    let best = null;
+    let d = Infinity;
+    for (const l of lines()) {
+      if (y >= l.top && y < l.bottom) return l;
+      const dd = Math.min(Math.abs(y - l.top), Math.abs(y - l.bottom));
+      if (dd < d) (d = dd), (best = l);
+    }
+    return best;
+  }
+  const cursorLine = () => (cursorY == null ? null : lineAt(cursorY));
+  function drawLineCursor() {
+    const l = cursorLine();
+    if (!l) return curBar.remove();
+    curBar.style.top = `${l.top}px`;
+    curBar.style.height = `${l.bottom - l.top}px`;
+    if (curBar.parentNode !== detail) detail.append(curBar);
+  }
+  function setLine(l, scroll = true) {
+    if (!l) return;
+    cursorY = (l.top + l.bottom) / 2;
+    // its hunk is the hunk under the cursor (v, p, o, ! act on it)
+    const h = lineElement(l).closest('.fr-hunk[data-unit]');
+    if (h && h.dataset.unit !== curUnit) curUnit = h.dataset.unit;
+    showCursor();
+    if (!scroll) return;
+    const pad = Math.min(60, detail.clientHeight / 6);
+    if (l.top < detail.scrollTop + pad) detail.scrollTop = Math.max(0, l.top - pad);
+    else if (l.bottom > detail.scrollTop + detail.clientHeight - pad) detail.scrollTop = l.bottom - detail.clientHeight + pad;
+  }
+  /** j k: the next, previous line; from the middle of the pane when the cursor is not on screen. */
+  function moveLine(d) {
+    const ls = lines();
+    if (!ls.length) return;
+    let l = cursorLine();
+    const onScreen = l && l.bottom > detail.scrollTop && l.top < detail.scrollTop + detail.clientHeight;
+    if (!onScreen) return setLine(lineAt(detail.scrollTop + detail.clientHeight / 2));
+    setLine(ls[Math.max(0, Math.min(ls.length - 1, ls.indexOf(l) + d))]);
+  }
+
+  /**
+   * A: asks at the cursor, as fr's A. A line of code: on that line; a line of a note: on the
+   * note; a line of text: on that text (q.prose, fr's way), shown under its paragraph.
+   */
+  function askAtCursor() {
+    const l = cursorLine();
+    if (!l) return false;
+    const node = lineElement(l);
+    if (l.row) {
+      const nums = [...l.row.querySelectorAll(':scope > td.fr-num[data-line]')];
+      const td = nums.find((x) => x.dataset.side === 'new' && x.dataset.line) ?? nums.find((x) => x.dataset.line);
+      if (td && node.closest('.fr-hunk')) return commentOnLine(td, true), true;
+      // a row of cited code in a note: on the note (below); else nothing of its own
+      if (!node.closest('[data-note]')) return false;
+    }
+    const prose = norm(lineText(detail, l));
+    if (!prose) return false;
+    const u = unitMap.get(node.closest('.fr-hunk')?.dataset.unit);
+    const where = u ? { repo: u.f.repo, file: u.f.file, ...(u.h ? { hunk: u.h.key } : {}) } : {};
+    const note = node.closest('[data-note]');
+    const entryEl = node.closest('[data-entry]');
+    const entry = entryEl?.dataset.entry ?? (pageOf(sel) || whole ? null : sel);
+    const g = /^group:(\d+)$/.exec(entry ?? '');
+    const group = g ? M().groups[+g[1]]?.gid : groupOfSel();
+    const block = blockOf(node);
+    const around = note ?? entryEl;
+    const text = [`the line under their cursor ("this"): ${prose}`, block && block !== around ? `its paragraph:\n${textOf(block)}` : null, around ? `around it${entry && !note ? ` (${entry})` : ''}:\n${textOf(around).slice(0, 1500)}` : null].filter(Boolean).join('\n\n');
+    const target = { ...where, ...(group ? { group } : {}), text };
+    if (note) return askField(note, { callout: note.dataset.note, ...where, prose }, target), true;
+    const at = { prose, ...(entry ? { entry } : {}), ...(group ? { group } : {}), ...where };
+    const after = block ?? node;
+    const box = askField(after, at, target);
+    if (after.tagName === 'LI') after.append(box); // under the item, in the list
+    return true;
+  }
+  /** The paragraph a line is in (a list item, a heading, a cell's table, …). */
+  const BLOCKS = 'p, li, h1, h2, h3, h4, h5, blockquote, pre, dd, dt, .fr-question';
+  function blockOf(node) {
+    const cell = node.closest('td, th');
+    if (cell && !cell.closest('table.fr-diff')) return cell.closest('table');
+    return node.closest(BLOCKS);
+  }
+  /**
+   * The questions asked on a line of text (q.prose, here or in fr): under the paragraph that
+   * line is in, as fr puts them; else, asked here on an entry, at that entry's end.
+   */
+  function placeProse() {
+    const m = M();
+    if (!m) return;
+    const qs = m.state.questions.filter((q) => q.prose && q.line == null && !q.callout);
+    if (!qs.length) return;
+    const blocks = [...detail.querySelectorAll(`${BLOCKS}, table:not(.fr-diff)`)].filter((b) => !b.closest('.fr-qa, .fr-entry-qa, table.fr-diff, .fr-editor'));
+    const texts = new Map(blocks.map((b) => [b, norm(b.textContent)]));
+    for (const q of qs) {
+      const want = norm(q.prose);
+      const scope = q.entry ? detail.querySelector(`[data-entry="${CSS.escape(q.entry)}"]`) : null;
+      if (q.entry && !scope) continue; // its entry is not shown
+      const hits = blocks.filter((b) => (!scope || scope.contains(b)) && texts.get(b).includes(want));
+      // the innermost: the shortest text that has it
+      const b = hits.sort((x, y) => texts.get(x).length - texts.get(y).length)[0];
+      if (b) {
+        const qa = qaView(q, { inPlace: true });
+        b.tagName === 'LI' ? b.append(qa) : b.after(qa);
+      } else if (scope) scope.querySelector(':scope > .fr-entry-qa')?.insertBefore(qaView(q), scope.querySelector(':scope > .fr-entry-qa > .fr-ask-btn'));
+    }
   }
   function setCursor(h, scroll = true) {
     if (!h) return;
@@ -1057,7 +1388,15 @@ export default function mount(host, atf) {
     const hs = hunksShown();
     const at = cursorHunk();
     const i = at ? hs.indexOf(at) : -1;
-    setCursor(hs[Math.max(0, Math.min(hs.length - 1, i + d))]);
+    const h = hs[Math.max(0, Math.min(hs.length - 1, i + d))];
+    setCursor(h);
+    // the line cursor: on its first line
+    const head = h?.querySelector('.fr-hunk-head');
+    if (head) {
+      const r = head.getBoundingClientRect();
+      const y = r.top - detail.getBoundingClientRect().top + detail.scrollTop + r.height / 2;
+      setLine(lineAt(y), false);
+    }
   }
   /** v: the hunk reviewed (again: not), then on to the next one not reviewed. */
   async function markCursor() {
@@ -1094,17 +1433,22 @@ export default function mount(host, atf) {
   detail.addEventListener('click', (e) => {
     const num = e.target.closest('td.fr-num[data-line]');
     if (num) return commentOnLine(num);
-    if (e.target.closest('a, button, textarea, input')) return;
+    if (e.target.closest('a, button, textarea, input, .fr-editor')) return;
     const h = e.target.closest('.fr-hunk[data-unit]');
     if (h) setCursor(h, false);
+    // the line cursor: on the line clicked
+    setLine(lineAt(e.clientY - detail.getBoundingClientRect().top + detail.scrollTop), false);
   });
   const KEYS = [
-    ['j k', 'next, previous item (in the list); scroll (in the detail)'],
+    ['j k', 'next, previous item (in the list); the cursor a line down, up (in the detail; a click puts it on a line)'],
     ['J K', 'next, previous hunk in the detail (the cursor)'],
     ['v', 'the hunk reviewed, on to the next one not reviewed (again: not reviewed)'],
     ['V', 'everything shown reviewed (again: not)'],
     ['n', 'the next hunk not reviewed, in reading order'],
     ['!', 'feedback on the hunk: helped, missing, wrong'],
+    ['A', 'ask the agent at the cursor: a line of code, a note, a line of text (shown under its paragraph)'],
+    ['p', 'peek: the hunk’s whole file, the change in place (a cited place: click it); esc closes'],
+    ['o', 'open the hunk in your editor (atf-web’s terminal panel)'],
     ['click a line number', 'comment on that line'],
     ['⏎ / l', 'from the list into the detail'],
     ['h', 'back to the list'],
@@ -1156,11 +1500,21 @@ export default function mount(host, atf) {
     let done = common(e);
     if (!done && !e.metaKey && !e.ctrlKey && !e.altKey) {
       done = true;
-      if (e.key === 'j') detail.scrollBy(0, 48);
-      else if (e.key === 'k') detail.scrollBy(0, -48);
+      if (e.key === 'j' || e.key === 'ArrowDown') moveLine(1);
+      else if (e.key === 'k' || e.key === 'ArrowUp') moveLine(-1);
       else if (e.key === 'J') hunkJump(1);
       else if (e.key === 'K') hunkJump(-1);
       else if (e.key === 'v') markCursor();
+      else if (e.key === 'p' || e.key === 'o') {
+        const u = unitMap.get(cursorHunk()?.dataset.unit);
+        if (u) e.key === 'p' ? (u.h ? peekHunk(u.f, u.h) : null) : editHunk(u.f, u.h);
+      }
+      else if (e.key === 'A') {
+        if (askAtCursor()) return e.preventDefault();
+        const h = cursorHunk();
+        const u = h && unitMap.get(h.dataset.unit);
+        if (u) askField(h.querySelector('.fr-hunk-head'), { repo: u.f.repo, file: u.f.file, ...(u.h ? { hunk: u.h.key } : {}), group: groupOfSel() }, { repo: u.f.repo, file: u.f.file, ...(u.h ? { hunk: u.h.key } : {}), group: groupOfSel() });
+      }
       else if (e.key === 'V') markShown();
       else if (e.key === '!') {
         const b = cursorHunk()?.querySelector('.fr-hunk-head .fr-fb');

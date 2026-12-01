@@ -17,7 +17,7 @@ coverage of the changed lines. Step 4, the feedback key (`!`, `fr feedback`,
 `src/feedback.mjs`), is built: the first version is complete. Step 5, asking the agent
 while reviewing (`A`, `src/agent.mjs`, `explanations`), is built. Findings sit in the diff under their line
 (`src/inline.mjs`, discovery §12). The review in atf-web, as a workspace (`web/`,
-`src/model.mjs`): `docs/web.md`, steps 1 and 2 built.
+`src/model.mjs`): `docs/web.md`, steps 1 to 3 built (asking needs ATF's workspace sessions).
 
 `npm test` runs the tests; `node test/fixture.mjs <dir>` builds a sample feature.
 

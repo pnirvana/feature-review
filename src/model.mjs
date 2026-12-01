@@ -3,9 +3,10 @@
 // change (workspace.mjs), the annotations checked (annotations.mjs), the notes in the diff
 // (inline.mjs), fr's signals, the reviewer's state (state.mjs). Everything in it is plain
 // JSON; what it cites carries its resolution (`$res`), so the page needs no file access.
+import path from 'node:path';
 import { loadWorkspace } from './workspace.mjs';
 import { readAnnotations, checkAnnotations, unitIds } from './annotations.mjs';
-import { readState, withoutDeleted, locate, pendingQuestions } from './state.mjs';
+import { readState, withoutDeleted, locate, pendingQuestions, explanationId } from './state.mjs';
 import { collectCallouts } from './inline.mjs';
 import { notesByUnit, filesInReadingOrder, readingOrder, fid } from './rows.mjs';
 
@@ -23,6 +24,12 @@ function withResolutions(ann, refs) {
   return JSON.parse(JSON.stringify(ann, (k, v) => (v && typeof v === 'object' && !Array.isArray(v) && refs?.has(v) ? { ...v, $res: slimRes(refs.get(v)) } : v)));
 }
 
+/** Each explanation with its id ($id: what deleting it takes, src/state.mjs explanationId). */
+function withIds(out, ann) {
+  if (Array.isArray(out?.explanations)) out.explanations.forEach((e, i) => e && (e.$id = explanationId(ann.explanations[i])));
+  return out;
+}
+
 const LISTS = { finding: 'findings', ghost: 'ghosts', test: 'tests' };
 
 /**
@@ -31,6 +38,11 @@ const LISTS = { finding: 'findings', ghost: 'ghosts', test: 'tests' };
  * toModel.
  */
 export async function reviewModel(dir) {
+  return (await loadReview(dir)).model;
+}
+
+/** The change itself (workspace.mjs) and its model: the server part keeps the change for the peek. */
+export async function loadReview(dir) {
   const ws = await loadWorkspace(dir);
   const st = readState(ws.root);
   const { ann, error } = readAnnotations(ws.root);
@@ -42,7 +54,7 @@ export async function reviewModel(dir) {
   } catch (e) {
     annError = e.message;
   }
-  return toModel(ws, st, checked, annError);
+  return { ws, model: toModel(ws, st, checked, annError) };
 }
 
 /**
@@ -101,9 +113,11 @@ export function toModel(ws, st, checked, annError = null) {
     if (m[1] === 'flag') return { kind: 'test', i: +m[2], flag: +m[3] };
     return { kind: m[1] === 'explain' ? 'explanation' : m[1], i: +m[2] };
   };
+  // an answer to a question asked here goes where the question was asked (with it), not at the lines it cites
+  const asked = new Set((st.questions ?? []).map((q) => q.id));
   const callouts = {};
   for (const [u, list] of byUnit)
-    callouts[u] = list.map(({ src, expand, ref, refRaw, ...c }) => ({ ...c, anchor: anchorOf(c.key), ...(ref ? { ref: slimRes(ref) } : {}) }));
+    callouts[u] = list.filter((c) => !(c.asked && asked.has(c.asked))).map(({ src, expand, ref, refRaw, ...c }) => ({ ...c, anchor: anchorOf(c.key), ...(ref ? { ref: slimRes(ref) } : {}) }));
 
   // the annotations shown under a hunk rather than at a line
   const notes = {};
@@ -123,21 +137,26 @@ export function toModel(ws, st, checked, annError = null) {
     name: ws.name,
     root: ws.root,
     single: Boolean(ws.single),
-    repos: ws.repos.map((r) => ({ name: r.name, ...(r.error ? { error: r.error } : {}), branch: r.branch ?? null, base: r.base ?? null, baseRef: r.baseRef ?? null, head: r.head ?? null, dirty: r.dirty ?? 0 })),
+    repos: ws.repos.map((r) => ({ name: r.name, path: path.relative(ws.root, r.dir) || '.', ...(r.error ? { error: r.error } : {}), branch: r.branch ?? null, base: r.base ?? null, baseRef: r.baseRef ?? null, head: r.head ?? null, dirty: r.dirty ?? 0 })),
     files,
     groups,
     ungrouped,
     order: readingOrder(ws, checked, groups.length ? 'groups' : 'services').map(({ unit, fid: f, group }) => ({ unit, fid: f, group })),
     callouts,
     notes,
-    ann: withResolutions(ann, checked?.refs),
+    ann: withIds(withResolutions(ann, checked?.refs), ann),
     state: {
       marks: Object.keys(st.marks ?? {}),
       comments: (st.comments ?? []).map((c) => {
         const loc = locate(c, ws);
         return { ...c, loc: loc ? { side: loc.side, line: loc.line, outdated: loc.outdated, moved: Boolean(loc.moved) } : null };
       }),
-      questions: st.questions ?? [],
+      questions: (st.questions ?? []).map((q) => {
+        // its answer (the explanation asked for it), and where its line is now
+        const i = Array.isArray(ann?.explanations) ? ann.explanations.findIndex((e) => e?.asked && String(e.asked) === q.id) : -1;
+        const loc = q.line != null && q.file ? locate(q, ws) : null;
+        return { ...q, answer: i >= 0 ? i : null, ...(loc ? { loc: { side: loc.side, line: loc.line, outdated: loc.outdated } } : {}) };
+      }),
       waiting: pendingQuestions(st, ann).map((q) => q.id),
     },
     check: {

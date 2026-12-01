@@ -48,12 +48,26 @@ writes the same files as `fr`, so the two agree and you can switch between them.
   each comment can be edited or deleted. **Feedback:** the `!` on a note, a hunk or a
   group (or `!` on the cursor's hunk): helped, missing or wrong, into the log `fr
   feedback` reads.
+- **Asking the agent:** the same agent as `fr`'s `A` (`agent.*` in `fr config`), run
+  in a session of atf-web's own, listed under Shells in its terminal panel. Ask about
+  anything with the cursor, as in `fr`: it is on a line of the review pane (a line of
+  code, or a line of text as the pane wraps it). `j` `k` move it, a click puts it on a
+  line, `A` asks there: on a line of code, that line; in a note, the note; on text,
+  that line, the question shown under its paragraph (kept as `fr` keeps it, so each
+  viewer shows it there). Or ask on a line number (click it: the field comments or
+  asks), on a note (*ask*), on a whole entry (*Ask the agent about this* at its end), or
+  on the whole change (the Questions page).
+  The question shows where it was asked, waiting, until the agent writes the answer into
+  the annotations; then the answer is there, and *ask* on it starts a thread. Needs an
+  atf-web with workspace sessions (`atf.sessions`, ATF docs/workspaces.md).
+- **Peek:** a cited place (dotted underline) or a hunk's *file* (`p`): the whole file
+  with the change in place, over the lower part of the page, the lines marked; `esc`
+  closes. *edit* (`o`) opens the line in your editor in atf-web's terminal panel.
 - Keys while the list or the detail has the focus: `j` `k`, `J` `K` (the hunk cursor),
-  `⏎` `h` (between the two), `v` `V` `n` `!`, `w`, `s`, `r` (read again), `?`.
+  `⏎` `h` (between the two), `v` `V` `n` `!` `A` `p` `o`, `w`, `s`, `r` (read again), `?`.
 
 `install.sh` links `web/` to `~/.config/atf/workspaces/feature-review`; reload atf-web's
-page. After an update of `web/server.mjs` or `src/`, restart atf-web. Asking the agent
-comes next (docs/web.md, Steps).
+page. After an update of `web/server.mjs` or `src/`, restart atf-web.
 
 ## Preparing a review: the agent
 
