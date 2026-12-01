@@ -27,7 +27,8 @@ writes the same files as `fr`, so the two agree and you can switch between them.
 
 - **By plan:** the review of the plan's project folder (the feature's folder). The
   picker lists the open plans; a plan without a review is greyed. It follows the plan in
-  focus (`F`).
+  focus (`F`). Each review is back where you left it after a reload of the page: the
+  entry, the whole review or not, the scroll and the cursor (kept in this browser).
 - **An explorer and a detail:** on the left the review as a list: overview, design,
   changes; **to check**, everything flagged as one list, the most attention first
   (findings, incompatible contracts, callers to check, test flags, names); rollout,

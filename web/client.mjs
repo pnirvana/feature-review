@@ -74,6 +74,20 @@ export default function mount(host, atf) {
   let whole = false;
   let layout = store.get('layout', 'unified');
   const lastSel = store.get('sel', {});
+  // where each review was left (by its project): the entry, the whole review or not, the
+  // scroll and the cursor; and the plan last shown. Back after a reload of the page.
+  const pos = store.get('pos', {});
+  let restoring = true; // until a review's position is back: the scrolls meanwhile are ours
+  let saveTimer = 0;
+  function savePos() {
+    if (restoring || !cur || !data?.model) return;
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(() => {
+      pos[cur.root] = { sel, whole, top: Math.round(detail.scrollTop), y: cursorY == null ? null : Math.round(cursorY) };
+      store.set('pos', pos);
+      store.set('plan', cur.key);
+    }, 250);
+  }
 
   // ---------- frame ----------
   const picker = el('select', { class: 'fr-picker', title: 'The plan whose review is shown (its project folder)', onchange: () => choose(picker.value) });
@@ -119,7 +133,8 @@ export default function mount(host, atf) {
     plans = atf.plans().map((p) => ({ key: p.key, id: p.id, title: p.title, root: p.root, project: p.project, review: Boolean(reviews[p.root]) }));
     const focus = atf.focus();
     const inFocus = focus ? plans.filter((p) => p.id === focus || p.key === focus) : plans;
-    const pick = (inFocus.find((p) => cur && p.key === cur.key && p.review) ?? inFocus.find((p) => p.review) ?? inFocus[0] ?? null)?.key ?? null;
+    const last = store.get('plan', null);
+    const pick = (inFocus.find((p) => cur && p.key === cur.key && p.review) ?? inFocus.find((p) => p.key === last && p.review) ?? inFocus.find((p) => p.review) ?? inFocus[0] ?? null)?.key ?? null;
     picker.replaceChildren(
       ...(plans.length ? [] : [el('option', { value: '' }, 'no open plan')]),
       ...plans.map((p) => el('option', { value: p.key, disabled: !p.review, title: p.project?.dir ?? '' }, `${p.title}${p.review ? '' : ' (no review)'}`)),
@@ -134,9 +149,20 @@ export default function mount(host, atf) {
     cur = p ? { key: p.key, root: p.root, title: p.title } : null;
     data = null;
     stamp = null;
-    sel = (cur && lastSel[cur.root]) || 'overview';
+    const was = cur ? pos[cur.root] : null;
+    sel = was?.sel || (cur && lastSel[cur.root]) || 'overview';
+    whole = Boolean(was?.whole);
+    btnWhole.sync();
+    restoring = true;
     detail.scrollTop = 0;
     await load();
+    // where it was left: the scroll, then the cursor
+    if (was && data?.model && sel === was.sel) {
+      detail.scrollTop = was.top ?? 0;
+      if (was.y != null) (cursorY = was.y), showCursor();
+    }
+    restoring = false;
+    if (cur) store.set('plan', cur.key);
   }
 
   async function load(fresh = false) {
@@ -416,6 +442,7 @@ export default function mount(host, atf) {
     const before = shownPage();
     sel = id;
     if (cur) (lastSel[cur.root] = id), store.set('sel', lastSel);
+    savePos();
     drawExplorer();
     const page = shownPage();
     spyQuiet = performance.now() + 500; // the scroll below is ours, not the reader's
@@ -1259,6 +1286,7 @@ export default function mount(host, atf) {
   // ---------- actions and keys ----------
   function toggleWhole() {
     whole = !whole;
+    savePos();
     btnWhole.sync();
     drawDetail();
     const at = whole ? detail.querySelector(`[data-anchor="${CSS.escape(sel)}"]`) : detail.firstElementChild;
@@ -1333,6 +1361,7 @@ export default function mount(host, atf) {
   function setLine(l, scroll = true) {
     if (!l) return;
     cursorY = (l.top + l.bottom) / 2;
+    savePos();
     // its hunk is the hunk under the cursor (v, p, o, ! act on it)
     const h = lineElement(l).closest('.fr-hunk[data-unit]');
     if (h && h.dataset.unit !== curUnit) curUnit = h.dataset.unit;
@@ -1582,6 +1611,7 @@ export default function mount(host, atf) {
     if (done) e.preventDefault(), e.stopPropagation();
   });
 
+  detail.addEventListener('scroll', () => savePos(), { passive: true });
   // the whole review: the list follows what is on screen
   let spying = false;
   let spyQuiet = 0;
