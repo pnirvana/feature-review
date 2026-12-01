@@ -196,7 +196,6 @@ td.fr-num[data-line]:hover { color: var(--accent); background: color-mix(in srgb
 
 /* questions and answers in place */
 .fr-qa .fr-question { margin-top: 2px; }
-.fr-qa.fr-waiting { border-left-style: dashed; }
 .fr-thread { margin-left: 22px; border-left: 1px dotted var(--surface2); padding-left: 8px; }
 .fr-entry-qa { margin: 18px 0 6px; }
 .fr-ask-btn { margin-top: 6px; }
@@ -221,3 +220,18 @@ td.fr-num[data-line]:hover { color: var(--accent); background: color-mix(in srgb
 .fr-editor-bar .btn:disabled { opacity: .45; cursor: not-allowed; }
 .fr-comment-entry { margin-bottom: 22px; }
 .fr-comment-quote { margin: 6px 0; padding: 4px 10px; background: var(--surface0); border-radius: var(--radius); font-size: 12.5px; white-space: pre-wrap; overflow-x: auto; }
+/* a question and what followed it: one note, a transcript */
+.fr-dialogue .fr-msg { margin-top: 8px; }
+.fr-dialogue .fr-msg + .fr-msg { padding-top: 8px; border-top: 1px solid color-mix(in srgb, var(--line) 60%, transparent); }
+.fr-msg-head { display: flex; gap: 8px; align-items: baseline; font-size: 12px; margin-bottom: 2px; }
+.fr-who { font-weight: 600; }
+.fr-msg-you .fr-who { color: var(--mauve); }
+.fr-msg-agent .fr-who { color: var(--teal, var(--green)); }
+.fr-msg-text { white-space: pre-wrap; font-weight: 500; }
+.fr-msg-body > :first-child { margin-top: 0; }
+.fr-msg-body > :last-child { margin-bottom: 0; }
+.fr-msg-about { margin-top: 4px; }
+.fr-msg-waiting .fr-msg-body { color: var(--subtext0); font-style: italic; }
+.fr-dialogue-foot { margin-top: 10px; }
+.fr-question-page { margin-bottom: 26px; }
+.fr-question-page > .meta:first-child { margin: 0 0 4px; }

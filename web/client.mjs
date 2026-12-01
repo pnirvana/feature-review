@@ -341,8 +341,11 @@ export default function mount(host, atf) {
     if (a.rollout && typeof a.rollout === 'object') out.push({ id: 's:rollout', title: 'Rollout', items: [{ id: 'rollout', label: Array.isArray(a.rollout.order) ? a.rollout.order.join(' → ') : 'Rollout' }] });
     const waiting = new Set(m.state.waiting);
     const qs = [
-      ...m.state.questions.filter((q) => waiting.has(q.id)).map((q) => ({ id: `asked:${q.id}`, label: firstLine(q.question), badges: [badge('waiting', 'fr-b-medium')] })),
-      ...list(a, 'explanations').map((e, i) => ({ id: `explanation:${i}`, label: firstLine(e?.question) || 'answer', badges: [] })),
+      ...m.state.questions.filter((q) => waiting.has(q.id) && !isFollowUp(q)).map((q) => ({ id: `asked:${q.id}`, label: firstLine(q.question), badges: [badge('waiting', 'fr-b-medium')] })),
+      ...list(a, 'explanations')
+        .map((e, i) => ({ e, i }))
+        .filter(({ e }) => !isFollowUp(m.state.questions.find((q) => e?.asked && q.id === String(e.asked))))
+        .map(({ e, i }) => ({ id: `explanation:${i}`, label: firstLine(e?.question) || 'answer', badges: [] })),
     ];
     out.push({ id: 's:questions', title: 'Questions', items: qs });
     // the reviewer's comments, in reading order (by the hunk, then the line)
@@ -538,7 +541,7 @@ export default function mount(host, atf) {
   // ---------- the code, with what is said about it ----------
   const calloutClass = (c) => `fr-callout fr-from-${c.layer === 'questions' ? 'questions' : c.source} fr-level-${c.level}`;
   /** A note in the code, and the questions asked on it (with their answers) under it. */
-  const calloutView = (c) => [noteKeyed(calloutBox(c), c.key), ...qaUnder(c.key)];
+  const calloutView = (c) => (c.anchor?.kind === 'explanation' ? [dialogueView({ i: c.anchor.i })] : [noteKeyed(calloutBox(c), c.key), ...qaUnder(c.key)]);
   /** A note marked with its key: A on a line of it asks on the note (askAtCursor). */
   const noteKeyed = (box, key) => ((box.dataset.note = key), box);
   function calloutBox(c) {
@@ -761,32 +764,92 @@ export default function mount(host, atf) {
 
   /** The questions asked here, each with its answer and the questions asked on that answer. */
   const questionsWhere = (fn) => (M()?.state.questions ?? []).filter(fn);
-  function qaView(q, { inPlace = false } = {}) {
-    const m = M();
-    const e = q.answer != null ? list(A(), 'explanations')[q.answer] : null;
-    const waiting = m.state.waiting.includes(q.id);
-    const key = e ? `explain:${q.answer}` : `asked:${q.id}`;
-    let armed = false;
-    const del = el('a', { class: 'fr-link fr-open', href: '#', title: e ? 'delete the question and its answer (click twice)' : 'delete the question (click twice)' }, 'delete');
-    del.addEventListener('click', (ev) => {
-      ev.preventDefault();
-      if (!armed) return (armed = true), (del.textContent = 'delete? click again'), setTimeout(() => ((armed = false), (del.textContent = 'delete')), 3000);
-      post(e ? 'answer-delete' : 'question-delete', { id: e ? e.$id : q.id });
-    });
-    const box = el(
+  /**
+   * A question and what followed it, as one note: the question, the review agent's answer (or
+   * that it is still to come), then the follow-ups in the order asked, and a way to ask on.
+   * One look wherever it shows: under a line, a note, a paragraph, on a page. `start`: {q} a
+   * question of the reviewer's (state), or {i} an explanation in the review not asked from it.
+   */
+  function dialogueView(start, { inPlace = false } = {}) {
+    const exps = list(A(), 'explanations');
+    const waiting = new Set(M().state.waiting);
+    const msgs = [];
+    const seen = new Set();
+    let pending = false;
+    let last = null; // the key a follow-up is asked on: the last answer, else the last question
+    let lastText = '';
+    const when = (t) => {
+      const d = t ? new Date(t) : null;
+      return d && !isNaN(d) ? d.toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
+    };
+    const deleteLink = (what, route, id) => {
+      let armed = false;
+      const a = el('a', { class: 'fr-link fr-open', href: '#', title: `delete ${what} (click twice)` }, 'delete');
+      a.addEventListener('click', (ev) => {
+        ev.preventDefault();
+        if (!armed) return (armed = true), (a.textContent = 'delete? click again'), setTimeout(() => ((armed = false), (a.textContent = 'delete')), 3000);
+        post(route, { id });
+      });
+      return a;
+    };
+    const msg = (who, cls, head, ...body) => el('div', { class: `fr-msg ${cls}` }, el('div', { class: 'fr-msg-head' }, el('span', { class: 'fr-who' }, who), ...head), ...body);
+    const answer = (e) => msg('Review agent', 'fr-msg-agent', [], el('div', { class: 'fr-msg-body' }, md(e.answer)), e.ref?.$res?.ok ? el('div', { class: 'meta fr-msg-about' }, 'about ', whereEl(e.ref.$res)) : null);
+    const quote = (t) => (t ? el('blockquote', { class: 'fr-quote' }, t) : null);
+    const follow = (keys) =>
+      questionsWhere((y) => keys.includes(y.callout))
+        .sort((a, b) => String(a.at ?? '').localeCompare(String(b.at ?? '')))
+        .forEach(walk);
+    function walk(x) {
+      if (seen.has(x.id)) return;
+      seen.add(x.id);
+      const e = x.answer != null ? exps[x.answer] : null;
+      msgs.push(
+        msg(
+          'You',
+          'fr-msg-you',
+          [el('span', { class: 'meta' }, when(x.at)), el('span', { class: 'fr-grow' }), deleteLink(e ? 'this question and its answer' : 'this question', e ? 'answer-delete' : 'question-delete', e ? e.$id : x.id)],
+          // asked on a line of text (or, earlier, on text selected), shown elsewhere than under it: that text
+          msgs.length === 0 && !inPlace && x.line == null ? quote(x.prose || x.quote) : null,
+          el('div', { class: 'fr-msg-body fr-msg-text' }, x.question),
+        ),
+      );
+      if (e) msgs.push(answer(e));
+      else if (waiting.has(x.id)) {
+        pending = true;
+        msgs.push(msg('Review agent', 'fr-msg-agent fr-msg-waiting', [], el('div', { class: 'fr-msg-body' }, 'answering in its terminal; the answer shows here once written · ', el('a', { class: 'fr-link', href: '#', onclick: (ev) => (ev.preventDefault(), showAgent()) }, 'show the agent'))));
+      }
+      last = e ? `explain:${x.answer}` : `asked:${x.id}`;
+      lastText = `${x.question}${e ? `\n\nthe answer:\n${e.answer ?? ''}` : ''}`;
+      follow([`asked:${x.id}`, ...(e ? [`explain:${x.answer}`] : [])]);
+    }
+    let id;
+    if (start.q) (id = start.q.id), walk(start.q);
+    else {
+      const e = exps[start.i] ?? {};
+      id = `explain:${start.i}`;
+      msgs.push(msg('Question', 'fr-msg-you', [el('span', { class: 'fr-grow' }), e.$id ? deleteLink('this question and its answer', 'answer-delete', e.$id) : null], el('div', { class: 'fr-msg-body fr-msg-text' }, e.question ?? '')));
+      msgs.push(answer(e));
+      last = id;
+      lastText = `${e.question ?? ''}\n\nthe answer:\n${e.answer ?? ''}`;
+      follow([id]);
+    }
+    const foot = el('div', { class: 'fr-dialogue-foot' });
+    foot.append(el('button', { class: 'btn', onclick: () => askField(foot, { callout: last }, { text: lastText.slice(0, 2000) }, 'Ask a follow-up') }, 'Ask a follow-up'));
+    return el(
       'div',
-      { class: `fr-callout fr-from-questions fr-qa ${waiting ? 'fr-waiting' : ''}`, dataset: { q: q.id, note: key } },
-      el('div', { class: 'fr-callout-head' }, badge(e ? 'explained' : waiting ? 'asked · waiting' : 'asked'), el('span', { class: 'fr-grow' }), e ? askLink((a) => askField(a.closest('.fr-qa'), { callout: key }, { text: `${q.question}\n\nthe answer:\n${e.answer ?? ''}`.slice(0, 2000) }, 'Ask a follow-up')) : null, del),
-      // asked on a line of text, shown elsewhere than under it: that line
-      !inPlace && q.prose && q.line == null ? el('blockquote', { class: 'fr-quote' }, q.prose) : null,
-      el('div', { class: 'fr-question' }, el('span', { class: 'fr-q' }, 'Q'), ' ', q.question),
-      e ? md(e.answer) : el('div', { class: 'fr-text meta' }, "waiting for the agent's answer (in its terminal until then) · ", el('a', { class: 'fr-link', href: '#', onclick: (ev) => (ev.preventDefault(), showAgent()) }, 'show the agent')),
-      e?.ref?.$res?.ok ? el('div', { class: 'meta' }, 'about ', whereEl(e.ref.$res)) : null,
+      { class: 'fr-callout fr-from-questions fr-dialogue fr-qa', dataset: { q: id, note: last } },
+      el('div', { class: 'fr-callout-head' }, badge(pending ? 'question · waiting' : 'question', pending ? 'fr-b-medium' : '')),
+      msgs,
+      foot,
     );
-    // the thread: questions asked on this answer (or on this question)
-    const thread = questionsWhere((x) => x.callout === key || (e && x.callout === `asked:${q.id}`));
-    return thread.length ? el('div', {}, box, el('div', { class: 'fr-thread' }, thread.map(qaView))) : box;
   }
+  const qaView = (q, o) => dialogueView({ q }, o);
+  /** A question asked on a question or an answer of the reviewer's: shown in that dialogue. */
+  const isFollowUp = (q) => {
+    const m = /^(asked:|explain:(\d+))/.exec(q?.callout ?? '');
+    if (!m) return false;
+    return m[1] === 'asked:' || Boolean(list(A(), 'explanations')[+m[2]]?.asked);
+  };
   const qaUnder = (key) => questionsWhere((q) => q.callout === key).map(qaView);
 
   // the feedback key: helped, missing, wrong, on what is there (fr feedback reads it)
@@ -1124,8 +1187,9 @@ export default function mount(host, atf) {
     const e = list(A(), 'explanations')[i] ?? {};
     const q = M().state.questions.find((x) => x.answer === i);
     // asked from the review: the question, its answer and its thread, as it shows in place
-    if (q) return el('div', { class: 'fr-doc' }, h2(badge('answered', 'fr-b-low'), ' ', firstLine(e.question ?? q.question, 120)), el('p', { class: 'meta' }, `asked ${askedWhere(q)}`), qaView(q), e.ref ? [el('h3', {}, 'About'), refBlock(resOf(e.ref), e.ref)] : null);
-    return el('div', { class: 'fr-doc' }, h2(badge('answered', 'fr-b-low'), ' ', firstLine(e.question, 120)), el('div', { class: 'fr-question' }, el('span', { class: 'fr-q' }, 'Q'), ' ', e.question ?? ''), md(e.answer), e.ref ? [el('h3', {}, 'About'), refBlock(resOf(e.ref), e.ref)] : null);
+    const about = e.ref ? [el('h3', {}, 'About'), refBlock(resOf(e.ref), e.ref)] : null;
+    if (q) return el('div', { class: 'fr-doc fr-question-page' }, el('p', { class: 'meta' }, `asked ${askedWhere(q)}`), qaView(q), about);
+    return el('div', { class: 'fr-doc fr-question-page' }, el('p', { class: 'meta' }, 'answered in the review (the annotations), not asked from this page'), dialogueView({ i }), about);
   }
 
   /** The comments, in reading order: by their hunk's place in the review, then the line. */
@@ -1170,7 +1234,7 @@ export default function mount(host, atf) {
 
   function askedView(id) {
     const q = M().state.questions.find((x) => x.id === id) ?? { id, question: '' };
-    return el('div', { class: 'fr-doc' }, h2(badge('waiting', 'fr-b-medium'), ' ', firstLine(q.question, 120)), el('p', { class: 'meta' }, `asked ${askedWhere(q)}`), qaView(q));
+    return el('div', { class: 'fr-doc fr-question-page' }, el('p', { class: 'meta' }, `asked ${askedWhere(q)}`), qaView(q));
   }
 
   /** An entry's page, then the questions asked on it and a way to ask. */
@@ -1459,40 +1523,50 @@ export default function mount(host, atf) {
     const target = { ...where, ...(group ? { group } : {}), text };
     if (note) return askField(note, { callout: note.dataset.note, ...where, prose }, target), true;
     const at = { prose, ...(entry ? { entry } : {}), ...(group ? { group } : {}), ...where };
-    const after = block ?? node;
-    const box = askField(after, at, target);
-    if (after.tagName === 'LI') after.append(box); // under the item, in the list
+    const box = askField(block ?? node, at, target);
+    if (block) putUnder(block, box); // (in a list item: at its end)
     return true;
   }
-  /** The paragraph a line is in (a list item, a heading, a cell's table, …). */
-  const BLOCKS = 'p, li, h1, h2, h3, h4, h5, blockquote, pre, dd, dt, .fr-question';
+  /** Text as compared for a line asked on: without spaces (pieces of a line join without them in the page) or case. */
+  const squash = (t) => norm(t).replace(/\s+/g, '').toLowerCase();
+  // (an item of a flex or grid row is laid out as a block, but is part of that row's line)
+  const isInline = (e) => /^(inline|contents)/.test(getComputedStyle(e).display) || /(flex|grid)$/.test(getComputedStyle(e.parentElement ?? e).display);
+  /** The block a line is in, as the page lays it out: a paragraph, a list item, an entry's head, a cell's table. */
   function blockOf(node) {
     const cell = node.closest('td, th');
     if (cell && !cell.closest('table.fr-diff')) return cell.closest('table');
-    return node.closest(BLOCKS);
+    let b = node;
+    while (b && b !== detail && isInline(b)) b = b.parentElement;
+    return b && b !== detail ? b : null;
+  }
+  /** Puts `box` under the block `b`: in a list item, at its end; elsewhere, after it. */
+  const putUnder = (b, box) => (b.tagName === 'LI' ? b.append(box) : b.after(box));
+  /** What is not text the reader reads there (a question shown, a field, code). */
+  const NOT_TEXT = '.fr-qa, .fr-entry-qa, .fr-editor, .fr-ask-field, .fr-cur-line, button, table.fr-diff tr:not(.fr-below)';
+  /** The block under `root` whose text has the line `want` (squashed): the deepest element that has it all. */
+  function blockWith(root, want) {
+    let at = null;
+    for (let e = root; e; ) {
+      const next = [...e.children].find((c) => !c.matches(NOT_TEXT) && squash(c.textContent).includes(want));
+      if (!next) break;
+      at = e = next;
+    }
+    return at ? blockOf(at) : null;
   }
   /**
-   * The questions asked on a line of text (q.prose, here or in fr): under the paragraph that
+   * The questions asked on a line of text (q.prose, here or in fr): under the block that
    * line is in, as fr puts them; else, asked here on an entry, at that entry's end.
    */
   function placeProse() {
     const m = M();
     if (!m) return;
     const qs = m.state.questions.filter((q) => q.prose && q.line == null && !q.callout);
-    if (!qs.length) return;
-    const blocks = [...detail.querySelectorAll(`${BLOCKS}, table:not(.fr-diff)`)].filter((b) => !b.closest('.fr-qa, .fr-entry-qa, table.fr-diff, .fr-editor'));
-    const texts = new Map(blocks.map((b) => [b, norm(b.textContent)]));
     for (const q of qs) {
-      const want = norm(q.prose);
       const scope = q.entry ? detail.querySelector(`[data-entry="${CSS.escape(q.entry)}"]`) : null;
       if (q.entry && !scope) continue; // its entry is not shown
-      const hits = blocks.filter((b) => (!scope || scope.contains(b)) && texts.get(b).includes(want));
-      // the innermost: the shortest text that has it
-      const b = hits.sort((x, y) => texts.get(x).length - texts.get(y).length)[0];
-      if (b) {
-        const qa = qaView(q, { inPlace: true });
-        b.tagName === 'LI' ? b.append(qa) : b.after(qa);
-      } else if (scope) scope.querySelector(':scope > .fr-entry-qa')?.insertBefore(qaView(q), scope.querySelector(':scope > .fr-entry-qa > .fr-ask-btn'));
+      const b = blockWith(scope ?? detail, squash(q.prose));
+      if (b) putUnder(b, qaView(q, { inPlace: true }));
+      else if (scope) scope.querySelector(':scope > .fr-entry-qa')?.insertBefore(qaView(q), scope.querySelector(':scope > .fr-entry-qa > .fr-ask-btn'));
     }
   }
   function setCursor(h, scroll = true) {

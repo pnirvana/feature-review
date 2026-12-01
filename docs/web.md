@@ -68,7 +68,7 @@ Each step is usable on its own.
    review; `fr check`'s errors and staleness shown.
 2. **Review.** Marking reviewed (a hunk, a file, a group), comments, feedback (`!`), next
    not reviewed.
-3. **Ask.** Questions on a line, a note or text, waiting and answered in place, threads;
+3. **Ask.** Questions on a line, a note or text, waiting and answered in place, as dialogues (the follow-ups in them);
    the ask agent's pane in atf-web's terminal panel; the peek popover; open in the editor
    (`atf.edit`).
 4. **The rest.** fr's notes and coverage as layers to show or hide, search (⌘K), the tasks

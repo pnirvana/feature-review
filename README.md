@@ -64,8 +64,10 @@ writes the same files as `fr`, so the two agree and you can switch between them.
   typed into its terminal, and answers there (not kept in the review; greyed when the
   coordinator does not run in this atf-web). Each button shows its key: `⌘⏎` the first,
   `⇧⌘⏎` the second, `⌥⌘⏎` the third, `esc` cancels.
-  The question shows where it was asked, waiting, until the agent writes the answer into
-  the annotations; then the answer is there, and *ask* on it starts a thread. Needs an
+  The question shows where it was asked (under the line, the note, the paragraph or the
+  item of a change), as a dialogue: your question, the review agent's answer (until it
+  writes it into the annotations: that it is answering), then the follow-ups (*Ask a
+  follow-up*) in the order asked. Needs an
   atf-web with workspace sessions (`atf.sessions`, ATF docs/workspaces.md).
 - **Peek:** a cited place (dotted underline) or a hunk's *file* (`p`): the whole file
   with the change in place, over the lower part of the page, the lines marked; `esc`
