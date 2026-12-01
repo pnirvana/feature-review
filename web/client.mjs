@@ -522,7 +522,7 @@ export default function mount(host, atf) {
   function commentView(c) {
     const box = el('div', { class: 'fr-callout fr-from-comment', dataset: { comment: c.id } });
     const body = el('div', { class: 'fr-text' }, c.text);
-    const edit = el('a', { class: 'fr-link fr-open', href: '#', onclick: (e) => (e.preventDefault(), body.replaceWith(editor(c.text, (t) => post('comment-edit', { id: c.id, text: t }), () => editor.close()))) }, 'edit');
+    const edit = el('a', { class: 'fr-link fr-open', href: '#', onclick: (e) => (e.preventDefault(), body.replaceWith(editor(c.text, (t) => post('comment-edit', { id: c.id, text: t }), 'Save'))) }, 'edit');
     let armed = false;
     const del = el('a', { class: 'fr-link fr-open', href: '#', title: 'delete the comment (click twice)' }, 'delete');
     del.addEventListener('click', (e) => {
@@ -597,8 +597,12 @@ export default function mount(host, atf) {
     return el('button', { class: `fr-markbtn ${on ? 'fr-on' : ''}`, title: `${on ? 'reviewed: click for not reviewed' : 'mark reviewed'} (${key})`, onclick: (e) => (e.stopPropagation(), setMarked(units, !on)) }, on ? `✓ ${label}` : `○ ${label}?`);
   }
 
-  /** A text field for a comment: ⌘/ctrl+⏎ saves, esc cancels. */
-  function editor(text, onSave, label = 'Save', { more = [], placeholder = 'Your comment (Markdown is fine). ⌘⏎ saves, esc cancels.' } = {}) {
+  // the field's keys, shown on its buttons: ⌘⏎ the first, ⇧⌘⏎ and ⌥⌘⏎ the next ones, esc cancels
+  const MAC = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
+  const SEND_KEYS = MAC ? ['⌘⏎', '⇧⌘⏎', '⌥⌘⏎'] : ['Ctrl+⏎', 'Ctrl+Shift+⏎', 'Ctrl+Alt+⏎'];
+  const withKey = (label, k) => [label, el('kbd', { class: 'fr-key' }, k)];
+  /** A text field to write in: its buttons send it (each with its key), esc cancels. */
+  function editor(text, onSave, label = 'Save', { more = [], placeholder = 'Your comment (Markdown is fine).' } = {}) {
     const ta = el('textarea', { class: 'fr-ta', rows: 3, placeholder });
     ta.value = text ?? '';
     const save = async () => {
@@ -607,20 +611,25 @@ export default function mount(host, atf) {
       const ok = await onSave(ta.value);
       if (!ok) saveBtn.disabled = false;
     };
-    const saveBtn = el('button', { class: 'btn', onclick: save }, label);
-    // more ways to send the same text (a line's field: comment, or ask the agent)
-    const others = more.map(([l, fn]) =>
-      el('button', { class: 'btn', onclick: async (e) => {
+    const saveBtn = el('button', { class: 'btn', onclick: save }, withKey(label, SEND_KEYS[0]));
+    // more ways to send the same text (a line's field: comment, or ask)
+    const others = more.map(([l, fn, { disabled = false, title } = {}], i) =>
+      el('button', { class: 'btn', disabled, ...(title ? { title } : {}), onclick: async (e) => {
+        const b = e.currentTarget;
         if (!ta.value.trim()) return ta.focus();
-        e.currentTarget.disabled = true;
-        if (!(await fn(ta.value))) e.currentTarget.disabled = false;
-      } }, l),
+        b.disabled = true;
+        if (!(await fn(ta.value))) b.disabled = false;
+      } }, SEND_KEYS[i + 1] ? withKey(l, SEND_KEYS[i + 1]) : l),
     );
-    const box = el('div', { class: 'fr-editor' }, ta, el('div', { class: 'fr-editor-bar' }, saveBtn, others, el('button', { class: 'btn', onclick: () => redrawKeep() }, 'Cancel')));
+    const box = el('div', { class: 'fr-editor' }, ta, el('div', { class: 'fr-editor-bar' }, saveBtn, others, el('button', { class: 'btn', onclick: () => (redrawKeep(), detail.focus()) }, withKey('Cancel', 'esc'))));
     ta.addEventListener('keydown', (e) => {
       e.stopPropagation();
-      if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) e.preventDefault(), save();
-      else if (e.key === 'Escape') e.preventDefault(), redrawKeep(), detail.focus();
+      if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+        e.preventDefault();
+        const b = e.shiftKey ? others[0] : e.altKey ? others[1] : saveBtn;
+        if (b && !b.disabled) b === saveBtn ? save() : b.click();
+        else if (b?.title) atf.toast(b.title, true); // greyed: why
+      } else if (e.key === 'Escape') e.preventDefault(), redrawKeep(), detail.focus();
     });
     setTimeout(() => ta.focus(), 0);
     return box;
@@ -640,7 +649,7 @@ export default function mount(host, atf) {
     const comment = (t) => post('comment', { at, text: t });
     const ask = (t) => askAgent(t, { repo: at.repo, file: at.file, side, line, quote: at.quote, hunk: u.h.key }, target);
     td.closest('tr').after(
-      el('tr', { class: 'fr-below' }, el('td', { colspan: cols }, askFirst ? editor('', ask, 'Ask the agent', { more: [['Comment', comment]], placeholder: 'A question for the agent, or a comment (Markdown is fine). ⌘⏎ asks, esc cancels.' }) : editor('', comment, 'Comment', { more: [['Ask the agent', ask]], placeholder: 'A comment, or a question for the agent (Markdown is fine). ⌘⏎ comments, esc cancels.' }))),
+      el('tr', { class: 'fr-below' }, el('td', { colspan: cols }, askFirst ? editor('', ask, 'Ask the review agent', { more: [coordinatorButton(target), ['Comment', comment]], placeholder: 'A question, or a comment (Markdown is fine).' }) : editor('', comment, 'Comment', { more: [['Ask the review agent', ask], coordinatorButton(target)], placeholder: 'A comment, or a question (Markdown is fine).' }))),
     );
   }
 
@@ -660,6 +669,27 @@ export default function mount(host, atf) {
     if (a.started && a.session) atf.showTerminal(a.session);
     return true;
   }
+  /**
+   * The coordinator of the plan (ATF's, atf.askCoordinator): the question typed into its
+   * terminal, with where it was asked; it answers there. Not kept in the review: the review
+   * agent's answers are, the coordinator's are a conversation.
+   */
+  function coordinatorButton(target) {
+    const p = atf.currentPlan?.();
+    const tip = !atf.askCoordinator ? 'this atf-web cannot ask the coordinator' : !p?.coordinator ? p?.tip || 'the plan has no coordinator running here' : null;
+    return ['Ask the coordinator', (t) => askCoordinator(t, target), tip ? { disabled: true, title: tip } : { title: `type it into ${p.coordinator}, the coordinator of ${p.title}; it answers in its terminal` }];
+  }
+  async function askCoordinator(question, target) {
+    try {
+      const { text } = await atf.fetch('coordinator-text', { root: cur.root, question, target: target ?? null });
+      if (!atf.askCoordinator(text)) return false;
+      redrawKeep();
+      return true;
+    } catch (e) {
+      atf.toast(e.message, true);
+      return false;
+    }
+  }
   /** Its terminal, if it runs. */
   async function showAgent() {
     if (!cur) return;
@@ -672,9 +702,11 @@ export default function mount(host, atf) {
     }
   }
   /** A field to ask in, opened after `node`. */
-  function askField(node, at, target, label = 'Ask the agent') {
+  function askField(node, at, target, label = 'Ask the review agent') {
     detail.querySelector('.fr-ask-field')?.remove();
-    const box = el('div', { class: 'fr-ask-field' }, editor('', (t) => askAgent(t, at, target), label, { placeholder: 'A question for the agent (Markdown is fine). ⌘⏎ asks, esc cancels.' }));
+    // a follow-up goes to the review agent, who answered; a question, to either
+    const more = label === 'Ask the review agent' ? [coordinatorButton(target)] : [];
+    const box = el('div', { class: 'fr-ask-field' }, editor('', (t) => askAgent(t, at, target), label, { more, placeholder: 'A question (Markdown is fine).' }));
     node.after(box);
     return box;
   }
@@ -1072,7 +1104,7 @@ export default function mount(host, atf) {
     const f = id.startsWith('file:') ? M().files.find((x) => `file:${x.repo}/${x.file}` === id) : null;
     const qs = questionsWhere((q) => !q.prose && (q.entry === id || (gid && q.group === gid && !q.file && !q.callout && !q.entry)));
     const at = { entry: id, ...(gid ? { group: gid } : {}), ...(f ? { repo: f.repo, file: f.file } : {}) };
-    const btn = el('button', { class: 'btn fr-ask-btn', title: 'ask the agent about this (A on a hunk: about the hunk)', onclick: (e) => askField(e.currentTarget, at, { ...(gid ? { group: gid } : {}), ...(f ? { repo: f.repo, file: f.file } : {}), text: textOf(node) }) }, 'Ask the agent about this');
+    const btn = el('button', { class: 'btn fr-ask-btn', title: 'ask the review agent or the coordinator about this', onclick: (e) => askField(e.currentTarget, at, { ...(gid ? { group: gid } : {}), ...(f ? { repo: f.repo, file: f.file } : {}), text: textOf(node) }) }, 'Ask about this');
     return el('div', { dataset: { entry: id } }, node, el('div', { class: 'fr-entry-qa' }, qs.length ? el('h3', {}, 'Questions') : null, qs.map(qaView), btn));
   }
 

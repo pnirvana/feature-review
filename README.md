@@ -57,7 +57,11 @@ writes the same files as `fr`, so the two agree and you can switch between them.
   that line, the question shown under its paragraph (kept as `fr` keeps it, so each
   viewer shows it there). Or ask on a line number (click it: the field comments or
   asks), on a note (*ask*), on a whole entry (*Ask the agent about this* at its end), or
-  on the whole change (the Questions page).
+  on the whole change (the Questions page). Every such field also has *Ask the
+  coordinator*: the plan's ATF coordinator gets the question with where it was asked,
+  typed into its terminal, and answers there (not kept in the review; greyed when the
+  coordinator does not run in this atf-web). Each button shows its key: `⌘⏎` the first,
+  `⇧⌘⏎` the second, `⌥⌘⏎` the third, `esc` cancels.
   The question shows where it was asked, waiting, until the agent writes the answer into
   the annotations; then the answer is there, and *ask* on it starts a thread. Needs an
   atf-web with workspace sessions (`atf.sessions`, ATF docs/workspaces.md).

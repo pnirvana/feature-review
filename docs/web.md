@@ -84,6 +84,13 @@ asking on selected text: the same model as `fr`. A line of text is kept as `fr` 
 question under the paragraph that contains that text, so a question asked in either
 shows in place in both.
 
+Questions can also go to the plan's coordinator (2026-12-01): *Ask the coordinator* beside
+*Ask the review agent*, through ATF's `atf.askCoordinator` (no change to ATF). The
+coordinator made the plan, so it knows why things were split and decided as they were;
+the review agent knows the change and the annotations. The coordinator's answer stays in
+its terminal: it does not know fr's answer format, and a conversation with it is not
+part of the review.
+
 ## Asks of ATF
 
 What the workspace needs from ATF:

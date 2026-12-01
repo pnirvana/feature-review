@@ -9,7 +9,7 @@ import { STATE_DIR } from '../src/workspace.mjs';
 import crypto from 'node:crypto';
 import { update, setMarks, addComment, editComment, deleteComment, addQuestion, deleteQuestion, deleteExplanation, explanationId } from '../src/state.mjs';
 import { readAnnotations } from '../src/annotations.mjs';
-import { askSession, sessionFile } from '../src/agent.mjs';
+import { askSession, sessionFile, placeText } from '../src/agent.mjs';
 import { loadConfig } from '../src/config.mjs';
 import { recordFeedback, feedbackPath, VERDICTS } from '../src/feedback.mjs';
 
@@ -140,6 +140,27 @@ export default function routes(atf, { feedbackFile = null } = {}) {
       });
       const out = change(root, (st) => void addQuestion(st, id, askedAt(at), asked));
       return { ...out, id, agent: { name: r.name, session: r.id, started: r.started, definition: r.definition, model: r.model, kind: r.kind } };
+    },
+    /**
+     * POST coordinator-text {root, question, target}: the question as the plan's coordinator
+     * gets it (the page types it in: atf.askCoordinator), with where it was asked. → {text}
+     */
+    'POST coordinator-text': (q, { root, question, target } = {}) => {
+      const dir = reviewDir(root);
+      const asked = text(question).trim();
+      if (!asked) throw bad('the question is empty');
+      const t = targetOf(target);
+      return {
+        text: [
+          `[fr] A question from the reviewer of the feature in ${dir}, asked while reviewing it (feature review, the Review tab of atf-web). Answer here, in your terminal.`,
+          `The review: ${path.join(dir, '.feature-review', 'annotations.json')}.`,
+          '',
+          `Where: ${t ? placeText(t) : 'about the whole change'}`,
+          '',
+          'Question:',
+          asked,
+        ].join('\n'),
+      };
     },
     /**
      * GET peek?root&repo&file&side: a file of the change, whole, with its hunks in place

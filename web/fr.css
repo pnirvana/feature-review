@@ -217,3 +217,5 @@ td.fr-num[data-line]:hover { color: var(--accent); background: color-mix(in srgb
 .fr-detail { position: relative; }
 .fr-cur-line { position: absolute; left: 0; right: 0; pointer-events: none; z-index: 3; background: color-mix(in srgb, var(--accent) 12%, transparent); box-shadow: inset 3px 0 0 var(--accent); }
 .fr-quote { margin: 4px 0 6px; padding: 2px 10px; border-left: 3px solid var(--line); color: var(--subtext0); white-space: pre-wrap; font-size: 12.5px; max-height: 8em; overflow: auto; }
+.fr-key { margin-left: 8px; padding: 0 5px; font-family: var(--ui); font-size: 12.5px; letter-spacing: .5px; background: var(--surface0); border: 0; color: var(--subtext1, var(--fg)); }
+.fr-editor-bar .btn:disabled { opacity: .45; cursor: not-allowed; }

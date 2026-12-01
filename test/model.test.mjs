@@ -160,6 +160,19 @@ test('asking from atf-web: the agent started in a session with the first questio
   }
 });
 
+test('asking the coordinator: the question with where it was asked, nothing kept', async () => {
+  const known = { root: path.join(dir, '.atf'), dir };
+  const r = routes({ projects: () => [known], project: () => known, log: () => {} }, { feedbackFile: path.join(top, 'fb.jsonl') });
+  const before = readState(dir).questions.length;
+  const { text } = await r['POST coordinator-text']({}, { root: known.root, question: 'Who decided this?', target: { repo: 'gateway', file: 'src/A.java', line: { side: 'new', n: 3 }, quote: 'int a;' } });
+  assert.match(text, /^\[fr\] A question from the reviewer/);
+  assert.match(text, /Where: at gateway\/src\/A\.java:\+3[\s\S]*the line: int a;/);
+  assert.match(text, /Question:\nWho decided this\?$/);
+  assert.match((await r['POST coordinator-text']({}, { root: known.root, question: 'And overall?', target: null })).text, /Where: about the whole change/);
+  assert.throws(() => r['POST coordinator-text']({}, { root: known.root, question: ' ', target: null }), /empty/);
+  assert.equal(readState(dir).questions.length, before);
+});
+
 test('without workspace sessions (an older atf-web): asking says why, nothing kept', async () => {
   const known = { root: path.join(dir, '.atf'), dir };
   const r = routes({ projects: () => [known], project: () => known, log: () => {} }, { feedbackFile: path.join(top, 'fb.jsonl') });
