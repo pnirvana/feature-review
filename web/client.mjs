@@ -601,6 +601,8 @@ export default function mount(host, atf) {
   const MAC = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
   const SEND_KEYS = MAC ? ['⌘⏎', '⇧⌘⏎', '⌥⌘⏎'] : ['Ctrl+⏎', 'Ctrl+Shift+⏎', 'Ctrl+Alt+⏎'];
   const withKey = (label, k) => [label, el('kbd', { class: 'fr-key' }, k)];
+  /** Sent: the keys back to the review pane, where the cursor is (the field that had them is gone; a terminal shown may have taken them). */
+  const backToCursor = () => setTimeout(() => detail.isConnected && detail.focus({ preventScroll: true }), 150);
   /** A text field to write in: its buttons send it (each with its key), esc cancels. */
   function editor(text, onSave, label = 'Save', { more = [], placeholder = 'Your comment (Markdown is fine).' } = {}) {
     const ta = el('textarea', { class: 'fr-ta', rows: 3, placeholder });
@@ -610,6 +612,7 @@ export default function mount(host, atf) {
       saveBtn.disabled = true;
       const ok = await onSave(ta.value);
       if (!ok) saveBtn.disabled = false;
+      else backToCursor();
     };
     const saveBtn = el('button', { class: 'btn', onclick: save }, withKey(label, SEND_KEYS[0]));
     // more ways to send the same text (a line's field: comment, or ask)
@@ -619,6 +622,7 @@ export default function mount(host, atf) {
         if (!ta.value.trim()) return ta.focus();
         b.disabled = true;
         if (!(await fn(ta.value))) b.disabled = false;
+        else backToCursor();
       } }, SEND_KEYS[i + 1] ? withKey(l, SEND_KEYS[i + 1]) : l),
     );
     const box = el('div', { class: 'fr-editor' }, ta, el('div', { class: 'fr-editor-bar' }, saveBtn, others, el('button', { class: 'btn', onclick: () => (redrawKeep(), detail.focus()) }, withKey('Cancel', 'esc'))));
@@ -1478,12 +1482,18 @@ export default function mount(host, atf) {
   }
   detail.addEventListener('click', (e) => {
     const num = e.target.closest('td.fr-num[data-line]');
-    if (num) return commentOnLine(num);
+    // the cursor goes where the reader clicks: a line number too (its field opens there)
+    const y = e.clientY ? e.clientY - detail.getBoundingClientRect().top + detail.scrollTop : null;
+    if (num) {
+      const r = num.getBoundingClientRect();
+      setLine(lineAt(y ?? r.top + r.height / 2 - detail.getBoundingClientRect().top + detail.scrollTop), false);
+      return commentOnLine(num);
+    }
     if (e.target.closest('a, button, textarea, input, .fr-editor')) return;
     const h = e.target.closest('.fr-hunk[data-unit]');
     if (h) setCursor(h, false);
     // the line cursor: on the line clicked
-    setLine(lineAt(e.clientY - detail.getBoundingClientRect().top + detail.scrollTop), false);
+    setLine(lineAt(y), false);
   });
   const KEYS = [
     ['j k', 'next, previous item (in the list); the cursor a line down, up (in the detail; a click puts it on a line)'],
