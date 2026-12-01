@@ -79,6 +79,10 @@ writes the same files as `fr`, so the two agree and you can switch between them.
   `esc` closes. Links follow the same way: a click on a link (a finding, a change, a
   hunk id) or a cited place (dotted underline) peeks at it; ⌘-click on a link goes there
   at once.
+- **Back and forward:** ← → in the bar, `ctrl-o` `ctrl-i`, or the mouse's buttons: where
+  you were before a jump (an entry picked, a link followed, `⏎` in the peek, `n`, the
+  whole review switched), with its scroll and cursor; moving in the list and scrolling
+  are not jumps.
 - Keys while the list or the detail has the focus: `j` `k`, `J` `K` (the hunk cursor),
   `⏎` `h` (between the two), `v` `V` `n` `!` `A` `p` `o`, `w`, `s`, `r` (read again), `?`.
 

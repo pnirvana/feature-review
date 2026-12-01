@@ -110,7 +110,10 @@ export default function mount(host, atf) {
   ]);
   const btnNext = el('button', { class: 'btn', title: 'The next hunk not reviewed, in reading order (n)', onclick: () => nextUnreviewed() }, 'Next not reviewed');
   const btnReload = el('button', { class: 'btn', title: 'Read the change and the annotations again (r)', onclick: () => load(true) }, 'Reload');
-  const bar = el('div', { class: 'fr-bar' }, picker, title, status, el('span', { class: 'fr-grow' }), btnNext, btnLayout, btnWhole, btnReload);
+  // back and forward: where the reader was before a jump (an entry picked, a link, ⏎ in the peek, n)
+  const btnBack = el('button', { class: 'btn fr-nav', title: 'Back: where you were before the last jump (ctrl-o, the mouse’s back button)', disabled: true, onclick: () => navBack() }, '←');
+  const btnFwd = el('button', { class: 'btn fr-nav', title: 'Forward (ctrl-i, the mouse’s forward button)', disabled: true, onclick: () => navForward() }, '→');
+  const bar = el('div', { class: 'fr-bar' }, el('span', { class: 'fr-navs' }, btnBack, btnFwd), picker, title, status, el('span', { class: 'fr-grow' }), btnNext, btnLayout, btnWhole, btnReload);
   const explorer = el('nav', { class: 'fr-explorer', tabindex: '0' });
   const detail = el('main', { class: 'fr-detail', tabindex: '0' });
   const help = el('div', { class: 'fr-help', hidden: true });
@@ -149,6 +152,8 @@ export default function mount(host, atf) {
     cur = p ? { key: p.key, root: p.root, title: p.title } : null;
     data = null;
     stamp = null;
+    hist.back.length = hist.fwd.length = 0;
+    syncNav();
     const was = cur ? pos[cur.root] : null;
     sel = was?.sel || (cur && lastSel[cur.root]) || 'overview';
     whole = Boolean(was?.whole);
@@ -318,6 +323,7 @@ export default function mount(host, atf) {
   }
   peekPane.addEventListener('keydown', (e) => {
     if (e.target.closest('input, textarea')) return;
+    if (navKey(e)) return e.preventDefault(), e.stopPropagation();
     if (e.metaKey || e.ctrlKey || e.altKey || !peeked) return;
     const body = peekPane.querySelector('.fr-peek-body');
     const p = peeked;
@@ -557,9 +563,67 @@ export default function mount(host, atf) {
     select(first);
     if (/^s:(questions|comments|files)$/.test(id)) detail.scrollTop = 0;
   }
+  // ---------- back and forward ----------
+  // A jump (an entry picked, a link followed, ⏎ in the peek, n, the whole review switched)
+  // records the place it leaves: the entry, the whole review or not, the scroll, the cursor.
+  // Moving in the list (j k) and scrolling are not jumps. One list per review.
+  const hist = { back: [], fwd: [] };
+  const placeNow = () => ({ sel, whole, top: Math.round(detail.scrollTop), y: cursorY == null ? null : Math.round(cursorY) });
+  const samePlace = (a, b) => a && b && a.sel === b.sel && a.whole === b.whole && Math.abs(a.top - b.top) < 40;
+  function recordPlace() {
+    if (!data?.model || restoring) return;
+    const h = placeNow();
+    if (!samePlace(hist.back.at(-1), h)) hist.back.push(h);
+    if (hist.back.length > 100) hist.back.shift();
+    hist.fwd.length = 0;
+    syncNav();
+  }
+  function syncNav() {
+    btnBack.disabled = !hist.back.length;
+    btnFwd.disabled = !hist.fwd.length;
+  }
+  function goPlace(p) {
+    closePeek(false);
+    whole = Boolean(p.whole);
+    btnWhole.sync();
+    sel = itemExists(p.sel) ? p.sel : 'overview';
+    if (cur) (lastSel[cur.root] = sel), store.set('sel', lastSel);
+    spyQuiet = performance.now() + 500;
+    drawExplorer();
+    drawDetail(false);
+    detail.scrollTop = p.top ?? 0;
+    cursorY = p.y;
+    showCursor();
+    savePos();
+    detail.focus({ preventScroll: true });
+  }
+  function navBack() {
+    // (the place left now: the same as the last one recorded when nothing moved since)
+    let p = hist.back.pop();
+    if (p && samePlace(p, placeNow())) p = hist.back.pop() ?? p;
+    if (!p) return atf.toast('nothing to go back to');
+    hist.fwd.push(placeNow());
+    goPlace(p);
+    syncNav();
+  }
+  function navForward() {
+    const p = hist.fwd.pop();
+    if (!p) return atf.toast('nothing to go forward to');
+    hist.back.push(placeNow());
+    goPlace(p);
+    syncNav();
+  }
+  // the mouse's back and forward buttons, over the review
+  root.addEventListener('mouseup', (e) => {
+    if (e.button !== 3 && e.button !== 4) return;
+    e.preventDefault();
+    e.stopPropagation();
+    e.button === 3 ? navBack() : navForward();
+  });
   const itemExists = (id) => sections().some((s) => s.items.some((x) => x.id === id));
 
-  function select(id, { focusUnit = null, focusLine = null } = {}) {
+  function select(id, { focusUnit = null, focusLine = null, record = true } = {}) {
+    if (record) recordPlace();
     if (whole && !/^(group:|ungrouped|overview)/.test(id)) whole = false;
     const before = shownPage();
     sel = id;
@@ -1519,6 +1583,7 @@ export default function mount(host, atf) {
 
   // ---------- actions and keys ----------
   function toggleWhole() {
+    recordPlace();
     whole = !whole;
     savePos();
     btnWhole.sync();
@@ -1539,7 +1604,7 @@ export default function mount(host, atf) {
     if (!visible.length) return;
     const i = visible.indexOf(sel);
     const next = visible[Math.max(0, Math.min(visible.length - 1, i < 0 ? 0 : i + d))];
-    if (next !== sel) select(next);
+    if (next !== sel) select(next, { record: false });
   }
 
   // the hunk cursor in the detail: J K move it, v marks it, a click puts it there
@@ -1774,6 +1839,7 @@ export default function mount(host, atf) {
     ['v', 'the hunk reviewed, on to the next one not reviewed (again: not reviewed)'],
     ['V', 'everything shown reviewed (again: not)'],
     ['n', 'the next hunk not reviewed, in reading order'],
+    ['ctrl-o ctrl-i', 'back, forward: where you were before a jump (an entry picked, a link, ⏎ in the peek, n); also ← → and the mouse’s buttons'],
     ['!', 'feedback on the hunk: helped, missing, wrong'],
     ['A', 'ask the agent at the cursor: a line of code, a note, a line of text (shown under its paragraph)'],
     ['p', 'peek at what the cursor’s line points at (a line of code: its whole file); in the peek: n N or 1-9 another place, ⏎ go there, o editor, esc close. A link or a cited place: click it (⌘-click a link: go there)'],
@@ -1788,7 +1854,14 @@ export default function mount(host, atf) {
   ];
   help.append(el('div', { class: 'fr-help-box' }, el('h3', {}, 'Review keys'), el('table', {}, KEYS.map(([k, t]) => el('tr', {}, el('td', {}, el('kbd', {}, k)), el('td', {}, t)))), el('p', { class: 'meta' }, 'They work while the list or the detail has the focus.')));
   help.addEventListener('click', () => (help.hidden = true));
+  /** ctrl-o back, ctrl-i forward (as vim's jump list; [ ] are atf-web's). */
+  function navKey(e) {
+    if (!e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || (e.key !== 'o' && e.key !== 'i')) return false;
+    e.key === 'o' ? navBack() : navForward();
+    return true;
+  }
   function common(e) {
+    if (navKey(e)) return true;
     if (e.metaKey || e.ctrlKey || e.altKey) return false;
     switch (e.key) {
       case 'w':

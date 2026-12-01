@@ -242,3 +242,6 @@ td.fr-num[data-line]:hover { color: var(--accent); background: color-mix(in srgb
 .fr-peek-choice:hover { color: var(--fg); background: var(--hover); }
 .fr-peek-choice.fr-on { color: var(--fg); border-color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent); }
 .fr-peek-entry { padding: 10px 18px 30vh; }
+.fr-navs { display: inline-flex; gap: 2px; }
+.fr-nav { padding: 2px 9px; font-size: 14px; line-height: 1.2; }
+.fr-nav:disabled { opacity: .4; cursor: default; }
