@@ -52,7 +52,8 @@ writes the same files as `fr`, so the two agree and you can switch between them.
   in a session of atf-web's own, listed under Shells in its terminal panel. Ask about
   anything with the cursor, as in `fr`: it is on a line of the review pane (a line of
   code, or a line of text as the pane wraps it). `j` `k` move it, a click puts it on a
-  line, `A` asks there: on a line of code, that line; in a note, the note; on text,
+  line; picking an entry in the list, a link or `n` puts it on the first line of what is
+  shown (the entry, the hunk). `A` asks there: on a line of code, that line; in a note, the note; on text,
   that line, the question shown under its paragraph (kept as `fr` keeps it, so each
   viewer shows it there). Or ask on a line number (click it: the field comments or
   asks), on a note (*ask*), on a whole entry (*Ask the agent about this* at its end), or

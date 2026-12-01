@@ -419,16 +419,19 @@ export default function mount(host, atf) {
     drawExplorer();
     const page = shownPage();
     spyQuiet = performance.now() + 500; // the scroll below is ours, not the reader's
+    let at = null; // where the cursor goes: the entry's first line, or the hunk's
     if (page.startsWith('page:')) {
       // a page of several entries: drawn once, then scrolled to the one selected
       if (page !== before) drawDetail(false);
-      toMiddle(detail.querySelector(`[data-anchor="${CSS.escape(id)}"]`));
-    } else drawDetail();
+      at = detail.querySelector(`[data-anchor="${CSS.escape(id)}"]`);
+      toMiddle(at);
+    } else (drawDetail(), (at = detail.firstElementChild));
     if (focusUnit) {
       const h = detail.querySelector(`[data-unit="${CSS.escape(focusUnit)}"]`);
-      if (h) toMiddle(h), h.classList.add('fr-flash'), setTimeout(() => h.classList.remove('fr-flash'), 1200);
-      if (h?.matches('.fr-hunk')) (curUnit = focusUnit), showCursor();
+      if (h) toMiddle(h), h.classList.add('fr-flash'), setTimeout(() => h.classList.remove('fr-flash'), 1200), (at = h);
+      if (h?.matches('.fr-hunk')) curUnit = focusUnit;
     }
+    cursorTo(at);
   }
 
   // ---------- links between parts of the review ----------
@@ -1222,7 +1225,9 @@ export default function mount(host, atf) {
     whole = !whole;
     btnWhole.sync();
     drawDetail();
-    if (whole) toMiddle(detail.querySelector(`[data-anchor="${CSS.escape(sel)}"]`));
+    const at = whole ? detail.querySelector(`[data-anchor="${CSS.escape(sel)}"]`) : detail.firstElementChild;
+    if (whole) toMiddle(at);
+    cursorTo(at);
   }
   function toggleLayout() {
     layout = layout === 'split' ? 'unified' : 'split';
@@ -1271,6 +1276,15 @@ export default function mount(host, atf) {
       if (dd < d) (d = dd), (best = l);
     }
     return best;
+  }
+  /** The cursor on the first line of `node` (an entry, a hunk), as fr's cursor on what was jumped to. */
+  function cursorTo(node) {
+    if (!node?.isConnected) return showCursor();
+    const y = node.getBoundingClientRect().top - detail.getBoundingClientRect().top + detail.scrollTop;
+    const bottom = y + node.getBoundingClientRect().height;
+    const l = lines().find((x) => x.top >= y - 1 && x.top < bottom) ?? lineAt(y);
+    if (l) setLine(l, false);
+    else showCursor();
   }
   const cursorLine = () => (cursorY == null ? null : lineAt(cursorY));
   function drawLineCursor() {
