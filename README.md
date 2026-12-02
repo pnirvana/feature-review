@@ -90,6 +90,14 @@ writes the same files as `fr`, so the two agree and you can switch between them.
   all); `a` hides the notes in and around the code (their gutter marks stay); `h` the
   notes of the cursor's hunk (also *notes* on the hunk). Kept in this browser (not `h`).
   `←` goes to the list.
+- **Searching a hunk:** `/` in the review searches the code of the hunk under the cursor.
+  The field opens in that hunk's header (it stays at the top while the hunk scrolls), the
+  hunk outlined: the term, the matches counted and highlighted as you type, the cursor on
+  the current one. `↓` `↑` or `ctrl-j` `ctrl-k` the next, previous match (around within
+  the hunk), `⏎` keeps it (`ctrl-j` `ctrl-k` in the review then go on with that search),
+  `esc` goes back to where you were; a click elsewhere ends the search, the match
+  kept. While it is open, keys go to the field, not `j` `k`. (`/` in the list filters the
+  list.)
 - **Getting around the list:** over it, an index of its sections (a click: that section,
   its first entry open; the section at the top of the list is marked; a dot: open
   high-attention entries) and a filter (`/`: the entries whose text has it; `esc` clears

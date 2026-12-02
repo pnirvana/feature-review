@@ -308,3 +308,16 @@ tr.fr-above > td { padding: 0; }
 .fr-test-hint-name { font-weight: 600; color: var(--fg); }
 .fr-comment-change { margin-bottom: 2px; font-size: 13px; }
 .fr-comment-diff { margin: 6px 0; border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
+/* searching a hunk (/): the field in the hunk's header (it stays at the top), the hunk outlined, the matches highlighted */
+.fr-hunk.fr-searching { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.fr-hunk.fr-searching > .fr-hunk-head { flex-wrap: wrap; }
+.fr-find { flex-basis: 100%; display: flex; align-items: center; gap: 8px; margin: 4px -10px -4px; padding: 5px 10px; background: color-mix(in srgb, var(--accent) 12%, var(--surface0)); border-top: 1px solid var(--accent); }
+.fr-find[hidden] { display: none; }
+.fr-find-mode { font-size: 10.5px; font-weight: 700; letter-spacing: .5px; text-transform: uppercase; color: var(--accent); }
+.fr-find-input { flex: 0 1 280px; min-width: 120px; font: inherit; font-size: 12.5px; padding: 3px 7px; border: 1px solid var(--accent); border-radius: var(--radius); background: var(--bg); color: var(--fg); outline: none; }
+.fr-find-none .fr-find-input { border-color: var(--err, var(--red)); }
+.fr-find-count { min-width: 56px; font-size: 12px; }
+.fr-find-where { font-size: 12px; font-family: var(--mono); }
+.fr-find-keys { font-size: 11.5px; margin-left: auto; }
+::highlight(fr-find) { background-color: color-mix(in srgb, var(--yellow) 35%, transparent); color: var(--fg); }
+::highlight(fr-find-cur) { background-color: var(--peach, var(--yellow)); color: var(--bg); }

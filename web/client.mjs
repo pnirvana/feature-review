@@ -766,6 +766,144 @@ export default function mount(host, atf) {
     return false;
   }
 
+  // ---------- searching a hunk (/ in the review, as fr's /) ----------
+  // The code of the hunk under the cursor: the matches highlighted as one types, the
+  // cursor on the current one; ↓ ↑ the next, previous (around within the hunk); ⏎ keeps
+  // the match, esc goes back to where the cursor was.
+  const findInput = el('input', { class: 'fr-find-input', type: 'text', placeholder: 'search this hunk', spellcheck: 'false', 'aria-label': 'Search the hunk' });
+  const findWhere = el('span', { class: 'fr-find-where meta' });
+  const findCount = el('span', { class: 'fr-find-count meta' });
+  // (the buttons keep the focus in the field: leaving it ends the search)
+  const findBtn = (label, title, fn) => el('button', { class: 'fr-mini', title, onmousedown: (e) => e.preventDefault(), onclick: fn }, label);
+  const findBar = el(
+    'div',
+    { class: 'fr-find', hidden: true, role: 'search' },
+    el('span', { class: 'fr-find-mode' }, 'searching'),
+    findWhere,
+    findInput,
+    findCount,
+    findBtn('↑', 'previous match (↑, shift-⏎)', () => stepFind(-1)),
+    findBtn('↓', 'next match (↓)', () => stepFind(1)),
+    el('span', { class: 'fr-find-keys meta' }, 'ctrl-j ctrl-k · ⏎ keep · esc back'),
+    findBtn('×', 'back to where you were (esc)', () => closeFind(false)),
+  );
+  let find = null; // {hunk, matches: [{row, range, at}], i, back: {y, top}}
+  let lastFind = null; // the search last ended: {hunk, term, row, at} (ctrl-j ctrl-k go on with it)
+  const highlights = typeof CSS !== 'undefined' && CSS.highlights && typeof Highlight === 'function';
+  function openFind(h = cursorHunk()) {
+    if (!h) return atf.toast('no hunk here to search');
+    find = { hunk: h, matches: [], i: -1, back: { y: cursorY, top: detail.scrollTop } };
+    const u = unitMap.get(h.dataset.unit);
+    findWhere.textContent = `in ${u?.h?.id ?? u?.f?.file?.split('/').pop() ?? 'this hunk'}`;
+    findInput.value = '';
+    findCount.textContent = '';
+    findBar.classList.remove('fr-find-none');
+    // in the hunk's header (it stays at the top while the hunk scrolls): the term beside its code
+    h.querySelector('.fr-hunk-head')?.append(findBar);
+    h.classList.add('fr-searching');
+    findBar.hidden = false;
+    findInput.focus({ preventScroll: true });
+  }
+  /** The code of the hunk's lines (not their signs), as text nodes per cell. */
+  function codeCells(h) {
+    // (side by side, an unchanged line is on both sides: searched once, on the new side)
+    // (the hunk's own lines: not the code a note under them quotes)
+    const table = h.querySelector(':scope > .fr-table-wrap > table.fr-diff');
+    const cells = [...(table?.querySelectorAll(':scope > tr:not(.fr-below) > td.fr-code') ?? [])].filter((td) => !(td.classList.contains('fr-ctx') && td.nextElementSibling?.nextElementSibling?.classList.contains('fr-code')));
+    return cells.map((td) => {
+      const nodes = [];
+      const walk = document.createTreeWalker(td, NodeFilter.SHOW_TEXT, { acceptNode: (t) => (t.parentElement.closest('.fr-sign') ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT) });
+      for (let t; (t = walk.nextNode()); ) nodes.push(t);
+      return { row: td.closest('tr'), nodes };
+    });
+  }
+  function runFind() {
+    if (!find) return;
+    const q = findInput.value.toLowerCase();
+    find.matches = [];
+    if (q && find.hunk.isConnected) {
+      for (const { row, nodes } of codeCells(find.hunk)) {
+        const text = nodes.map((t) => t.data).join('').toLowerCase();
+        // where each offset of the cell's text is: its node and the offset in it
+        const at = (k) => {
+          for (const t of nodes) {
+            if (k <= t.data.length) return [t, k];
+            k -= t.data.length;
+          }
+          return [nodes.at(-1), nodes.at(-1).data.length];
+        };
+        for (let k = text.indexOf(q); k >= 0; k = text.indexOf(q, k + q.length)) {
+          const r = document.createRange();
+          r.setStart(...at(k));
+          r.setEnd(...at(k + q.length));
+          find.matches.push({ row, range: r, at: k });
+        }
+      }
+    }
+    // the first match at or after where the search began
+    const from = find.back.y ?? 0;
+    const i = find.matches.findIndex((m) => contentY(m.row) >= from - 2);
+    showFind(find.matches.length ? (i < 0 ? 0 : i) : -1);
+  }
+  const contentY = (node) => {
+    const r = node.getBoundingClientRect();
+    return r.top + r.height / 2 - detail.getBoundingClientRect().top + detail.scrollTop;
+  };
+  function showFind(i) {
+    find.i = i;
+    const n = find.matches.length;
+    findCount.textContent = findInput.value ? (n ? `${i + 1} of ${n}` : 'no match') : '';
+    findBar.classList.toggle('fr-find-none', Boolean(findInput.value) && !n);
+    if (highlights) {
+      CSS.highlights.set('fr-find', new Highlight(...find.matches.map((m) => m.range)));
+      if (i >= 0) CSS.highlights.set('fr-find-cur', new Highlight(find.matches[i].range));
+      else CSS.highlights.delete('fr-find-cur');
+    }
+    if (i >= 0) setLine(lineAt(contentY(find.matches[i].row)), true);
+  }
+  function stepFind(d) {
+    if (!find?.matches.length) return;
+    showFind((find.i + d + find.matches.length) % find.matches.length);
+    findInput.focus();
+  }
+  function closeFind(keep, refocus = true) {
+    if (!find) return;
+    const { back } = find;
+    const m = find.matches[find.i];
+    lastFind = findInput.value ? { hunk: find.hunk, term: findInput.value, row: m?.row ?? null, at: m?.at ?? null } : lastFind;
+    find = null;
+    findBar.hidden = true;
+    for (const x of detail.querySelectorAll('.fr-searching')) x.classList.remove('fr-searching');
+    if (highlights) CSS.highlights.delete('fr-find'), CSS.highlights.delete('fr-find-cur');
+    if (!keep) {
+      detail.scrollTop = back.top;
+      cursorY = back.y;
+      showCursor();
+    }
+    if (refocus) detail.focus({ preventScroll: true });
+  }
+  findInput.addEventListener('input', runFind);
+  // focus elsewhere (a click in the review, another pane): the search ends, the match kept
+  findInput.addEventListener('blur', () => setTimeout(() => find && !findBar.contains(document.activeElement) && closeFind(true, false), 0));
+  findInput.addEventListener('keydown', (e) => {
+    e.stopPropagation();
+    // ctrl-j ctrl-k: the next, the previous match (as ↓ ↑)
+    if (e.ctrlKey && !e.metaKey && !e.altKey && (e.key === 'j' || e.key === 'k')) return e.preventDefault(), stepFind(e.key === 'j' ? 1 : -1);
+    const k = { ArrowDown: () => stepFind(1), ArrowUp: () => stepFind(-1), Enter: () => (e.shiftKey ? stepFind(-1) : closeFind(true)), Escape: () => closeFind(false) }[e.key];
+    if (k) e.preventDefault(), k();
+  });
+  /** ctrl-j ctrl-k in the review, after a search: that search again, in its hunk, one match on. */
+  function againFind(d) {
+    const last = lastFind;
+    if (!last?.hunk.isConnected || !last.term) return atf.toast('no search to go on with: / searches the hunk under the cursor');
+    openFind(last.hunk);
+    findInput.value = last.term;
+    runFind();
+    // from the match kept: the one after (before) it
+    const i = find.matches.findIndex((m) => m.row === last.row && m.at === last.at);
+    if (i >= 0) showFind((i + d + find.matches.length) % find.matches.length);
+  }
+
   // ---------- back and forward ----------
   // A jump (an entry picked, a link followed, ⏎ in the peek, n, the whole review switched)
   // records the place it leaves: the entry, the whole review or not, the scroll, the cursor.
@@ -1886,6 +2024,7 @@ export default function mount(host, atf) {
       detail.replaceChildren(el('p', { class: 'meta err' }, `could not show this: ${e.message}`));
     }
     if (top) detail.scrollTop = 0;
+    if (find && !find.hunk.isConnected) closeFind(true);
     placeProse();
     draws++;
     showCursor();
@@ -2195,7 +2334,8 @@ export default function mount(host, atf) {
     ['click a line number', 'comment on that line'],
     ['⏎ / l', 'from the list into the detail'],
     ['J K · 1-9 (in the list)', 'the next, the previous section; the section with that number in the index above the list'],
-    ['/', 'filter the list (esc clears it, ⏎ or ↓ into the list)'],
+    ['/ (in the list)', 'filter the list (esc clears it, ⏎ or ↓ into the list)'],
+    ['/ (in the review)', 'search the code of the cursor’s hunk: ↓ ↑ or ctrl-j ctrl-k the next, previous match (the cursor on it), ⏎ keeps it, esc goes back; after ⏎, ctrl-j ctrl-k go on with it'],
     ['tab · shift-tab', 'the next, the previous pane: the list, the review, the peek (when open)'],
     ['←', 'back to the list'],
     ['f 1-5 · f 0', 'show or hide a kind of notes and marks: agent, fr, coverage, comments, questions; all (also: Layers in the bar)'],
@@ -2225,6 +2365,7 @@ export default function mount(host, atf) {
   root.addEventListener('keydown', cyclePanes, true);
   /** ctrl-o back, ctrl-i forward (as vim's jump list; [ ] are atf-web's). */
   function navKey(e) {
+    if (e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && (e.key === 'j' || e.key === 'k') && detail.contains(e.target)) return againFind(e.key === 'j' ? 1 : -1), true;
     if (!e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || (e.key !== 'o' && e.key !== 'i')) return false;
     e.key === 'o' ? navBack() : navForward();
     return true;
@@ -2297,7 +2438,7 @@ export default function mount(host, atf) {
       done = true;
       if (e.key === 'j' || e.key === 'ArrowDown') moveLine(1);
       else if (e.key === 'k' || e.key === 'ArrowUp') moveLine(-1);
-      else if (e.key === '/') filterInput.focus();
+      else if (e.key === '/') openFind();
       else if (e.key === 'J') hunkJump(1);
       else if (e.key === 'K') hunkJump(-1);
       else if (e.key === 'v') markCursor();
