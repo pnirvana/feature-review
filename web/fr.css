@@ -245,3 +245,21 @@ td.fr-num[data-line]:hover { color: var(--accent); background: color-mix(in srgb
 .fr-navs { display: inline-flex; gap: 2px; }
 .fr-nav { padding: 2px 9px; font-size: 14px; line-height: 1.2; }
 .fr-nav:disabled { opacity: .4; cursor: default; }
+/* layers hidden (f, a, h): notes, badges and gutter marks of that kind */
+.fr-hide-agent .fr-l-agent, .fr-hide-fr .fr-l-fr, .fr-hide-coverage .fr-l-coverage, .fr-hide-comments .fr-l-comments, .fr-hide-questions .fr-l-questions { display: none !important; }
+.fr-hide-agent tr.fr-below:has(> td > .fr-l-agent), .fr-hide-fr tr.fr-below:has(> td > .fr-l-fr), .fr-hide-coverage tr.fr-below:has(> td > .fr-l-coverage), .fr-hide-comments tr.fr-below:has(> td > .fr-l-comments), .fr-hide-questions tr.fr-below:has(> td > .fr-l-questions) { display: none; }
+.fr-hide-agent .fr-m-agent, .fr-hide-fr .fr-m-fr, .fr-hide-coverage .fr-m-coverage, .fr-hide-comments .fr-m-comment, .fr-hide-questions .fr-m-questions { border-right-color: transparent; }
+/* a: the notes in and around the code; h: those of one hunk (the gutter marks and comments stay) */
+.fr-hide-notes .fr-hunk :is(.fr-l-agent, .fr-l-fr, .fr-l-coverage):not(span), .fr-hunk.fr-notes-off :is(.fr-l-agent, .fr-l-fr, .fr-l-coverage, .fr-l-questions):not(span) { display: none !important; }
+.fr-hide-notes .fr-hunk tr.fr-below:has(> td > :is(.fr-l-agent, .fr-l-fr, .fr-l-coverage)), .fr-hunk.fr-notes-off tr.fr-below:has(> td > :is(.fr-l-agent, .fr-l-fr, .fr-l-coverage, .fr-l-questions)) { display: none; }
+.fr-notes-off .fr-notes-toggle { color: var(--accent); }
+/* Layers: a dropdown, like the plan picker */
+.fr-layers-btn { display: inline-flex; align-items: center; gap: 6px; background: var(--surface0); color: var(--fg); border: 1px solid var(--line); border-radius: var(--radius); padding: 3px 8px; font: inherit; font-size: 12.5px; cursor: pointer; }
+.fr-layers-btn:hover { background: var(--hover); }
+.fr-layers-btn[aria-expanded="true"] { border-color: var(--accent); }
+.fr-layers-btn.fr-on > span:first-child { color: var(--accent); }
+.fr-caret { font-size: 10px; line-height: 1; margin-left: 2px; color: var(--subtext1, var(--subtext0)); }
+.fr-layers-pop { width: 260px; }
+.fr-layer-row { display: flex; align-items: center; gap: 8px; padding: 4px 2px; cursor: pointer; }
+.fr-layer-sep { border-top: 1px solid var(--line); margin: 6px 0; }
+.fr-layer-tip { margin-top: 6px; }

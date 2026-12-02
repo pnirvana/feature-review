@@ -73,8 +73,8 @@ Each step is usable on its own.
 3. **Ask.** Questions on a line, a note or text, waiting and answered in place, as dialogues (the follow-ups in them);
    the ask agent's pane in atf-web's terminal panel; the peek popover; open in the editor
    (`atf.edit`).
-4. **The rest.** fr's notes and coverage as layers to show or hide, search (⌘K), the tasks
-   that changed a file.
+4. **The rest.** fr's notes and coverage as layers to show or hide (built: `f`, `a`, `h`,
+   *Layers*), search (⌘K), the tasks that changed a file.
 
 Built: steps 1 to 3 (README.md, "In the browser: atf-web"; `web/`, `src/model.mjs`).
 Comments and questions on a line start with the mouse (a line number); `fr` keeps its

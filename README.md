@@ -79,12 +79,17 @@ writes the same files as `fr`, so the two agree and you can switch between them.
   `esc` closes. Links follow the same way: a click on a link (a finding, a change, a
   hunk id) or a cited place (dotted underline) peeks at it; ⌘-click on a link goes there
   at once.
+- **Layers**, as in `fr`: *Layers* in the bar, or `f` then `1`-`5` shows or hides a kind
+  of notes and their gutter marks (agent, fr, coverage, comments, questions; `f` `0`
+  all); `a` hides the notes in and around the code (their gutter marks stay); `h` the
+  notes of the cursor's hunk (also *notes* on the hunk). Kept in this browser (not `h`).
+  `←` goes to the list.
 - **Back and forward:** ← → in the bar, `ctrl-o` `ctrl-i`, or the mouse's buttons: where
   you were before a jump (an entry picked, a link followed, `⏎` in the peek, `n`, the
   whole review switched), with its scroll and cursor; moving in the list and scrolling
   are not jumps.
 - Keys while the list or the detail has the focus: `j` `k`, `J` `K` (the hunk cursor),
-  `⏎` `h` (between the two), `v` `V` `n` `!` `A` `p` `o`, `w`, `s`, `r` (read again), `?`.
+  `⏎` `←` (between the two), `v` `V` `n` `!` `A` `p` `o`, `w`, `s`, `r` (read again), `?`.
 
 `install.sh` links `web/` to `~/.config/atf/workspaces/feature-review`; reload atf-web's
 page. After an update of `web/server.mjs` or `src/`, restart atf-web.

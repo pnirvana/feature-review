@@ -110,10 +110,11 @@ export default function mount(host, atf) {
   ]);
   const btnNext = el('button', { class: 'btn', title: 'The next hunk not reviewed, in reading order (n)', onclick: () => nextUnreviewed() }, 'Next not reviewed');
   const btnReload = el('button', { class: 'btn', title: 'Read the change and the annotations again (r)', onclick: () => load(true) }, 'Reload');
+  const layersSlot = el('span', { class: 'fr-layers-slot' }); // Layers (below, with the layers)
   // back and forward: where the reader was before a jump (an entry picked, a link, ⏎ in the peek, n)
   const btnBack = el('button', { class: 'btn fr-nav', title: 'Back: where you were before the last jump (ctrl-o, the mouse’s back button)', disabled: true, onclick: () => navBack() }, '←');
   const btnFwd = el('button', { class: 'btn fr-nav', title: 'Forward (ctrl-i, the mouse’s forward button)', disabled: true, onclick: () => navForward() }, '→');
-  const bar = el('div', { class: 'fr-bar' }, el('span', { class: 'fr-navs' }, btnBack, btnFwd), picker, title, status, el('span', { class: 'fr-grow' }), btnNext, btnLayout, btnWhole, btnReload);
+  const bar = el('div', { class: 'fr-bar' }, el('span', { class: 'fr-navs' }, btnBack, btnFwd), picker, title, status, el('span', { class: 'fr-grow' }), btnNext, layersSlot, btnLayout, btnWhole, btnReload);
   const explorer = el('nav', { class: 'fr-explorer', tabindex: '0' });
   const detail = el('main', { class: 'fr-detail', tabindex: '0' });
   const help = el('div', { class: 'fr-help', hidden: true });
@@ -563,6 +564,101 @@ export default function mount(host, atf) {
     select(first);
     if (/^s:(questions|comments|files)$/.test(id)) detail.scrollTop = 0;
   }
+  // ---------- layers: what is shown, as fr's f, a and h ----------
+  // f 1-5: a kind of notes and marks shown or hidden (agent, fr, coverage, comments,
+  // questions; 0 all); a: the notes in and around the code hidden, their marks in the gutter
+  // stay; h: the notes of the cursor's hunk. Kept in this browser (not h).
+  const LAYER_NAMES = [
+    ['agent', 'Agent', 'the agent’s notes: findings, callers to check, test intents'],
+    ['fr', 'fr', 'fr’s own checks: verified mechanical changes, tests paired with code, …'],
+    ['coverage', 'Coverage', 'test coverage of the changed lines'],
+    ['comments', 'Comments', 'your comments'],
+    ['questions', 'Questions', 'questions and answers'],
+  ];
+  const shown = { agent: true, fr: true, coverage: true, comments: true, questions: true, ...store.get('layers', {}) };
+  let notesHidden = Boolean(store.get('notesHidden', false));
+  const notesOff = new Set(); // hunks whose notes are hidden (h)
+  function applyLayers() {
+    for (const [k] of LAYER_NAMES) root.classList.toggle(`fr-hide-${k}`, !shown[k]);
+    root.classList.toggle('fr-hide-notes', notesHidden);
+    const off = LAYER_NAMES.filter(([k]) => !shown[k]).length + (notesHidden ? 1 : 0);
+    btnLayers.classList.toggle('fr-on', off > 0);
+    btnLayers.firstChild.textContent = off ? `Layers · ${off} hidden` : 'Layers';
+    btnLayers.title = off ? `${off} kind${off === 1 ? '' : 's'} of notes hidden: show or hide them (f 1-5, a, h)` : 'Show or hide kinds of notes (f 1-5, a, h)';
+    store.set('layers', shown);
+    store.set('notesHidden', notesHidden);
+    if (!layersPop.hidden) drawLayersPop();
+    linesKey = ''; // the lines changed: the cursor's list is read again
+    showCursor();
+  }
+  function toggleLayer(k) {
+    if (k === 'all') {
+      const on = !LAYER_NAMES.every(([x]) => shown[x]);
+      for (const [x] of LAYER_NAMES) shown[x] = on;
+    } else shown[k] = !shown[k];
+    applyLayers();
+    const name = k === 'all' ? 'everything' : LAYER_NAMES.find(([x]) => x === k)[1];
+    atf.toast(k === 'all' ? (shown.agent ? 'all layers shown' : 'all layers hidden') : `${name}: ${shown[k] ? 'shown' : 'hidden'}`);
+  }
+  function toggleNotes() {
+    notesHidden = !notesHidden;
+    applyLayers();
+    atf.toast(notesHidden ? 'notes in the code hidden (their marks stay): a shows them' : 'notes in the code shown');
+  }
+  function toggleHunkNotes(h) {
+    const u = h?.dataset.unit;
+    if (!u) return;
+    notesOff.has(u) ? notesOff.delete(u) : notesOff.add(u);
+    h.classList.toggle('fr-notes-off', notesOff.has(u));
+    const n = h.querySelectorAll('.fr-l-agent, .fr-l-fr, .fr-l-coverage, .fr-l-questions').length;
+    const t = h.querySelector('.fr-notes-toggle');
+    if (t) t.textContent = notesOff.has(u) ? `notes (${n} hidden)` : 'notes';
+    linesKey = '';
+    showCursor();
+  }
+  const layersPop = el('div', { class: 'fr-pop fr-layers-pop', hidden: true });
+  root.append(layersPop);
+  function drawLayersPop() {
+    const row = (on, label, key, tip, fn) => el('label', { class: 'fr-layer-row', title: tip }, el('input', { type: 'checkbox', checked: on, onchange: fn }), el('span', { class: 'fr-grow' }, label), el('kbd', { class: 'fr-key' }, key));
+    layersPop.replaceChildren(
+      el('div', { class: 'fr-pop-head meta' }, 'Show'),
+      ...LAYER_NAMES.map(([k, label, tip], i) => row(shown[k], label, `f ${i + 1}`, tip, () => toggleLayer(k))),
+      el('div', { class: 'fr-layer-sep' }),
+      row(!notesHidden, 'Notes in the code', 'a', 'the notes in and around the code (findings, fr’s notes, test intents); their marks in the gutter stay', () => toggleNotes()),
+      el('div', { class: 'meta fr-layer-tip' }, el('kbd', {}, 'h'), ' the notes of one hunk; ', el('kbd', {}, 'f 0'), ' all'),
+    );
+  }
+  const btnLayers = el('button', { class: 'btn fr-layers-btn', title: 'Show or hide kinds of notes (f 1-5, a, h)', onclick: (e) => {
+    e.stopPropagation();
+    if (!layersPop.hidden) return (layersPop.hidden = true), btnLayers.setAttribute('aria-expanded', 'false');
+    drawLayersPop();
+    btnLayers.setAttribute('aria-expanded', 'true');
+    const r = btnLayers.getBoundingClientRect();
+    const o = root.getBoundingClientRect();
+    layersPop.style.top = `${r.bottom - o.top + 6}px`;
+    layersPop.style.left = `${Math.max(8, r.right - o.left - 260)}px`;
+    layersPop.hidden = false;
+  } }, el('span', {}, 'Layers'), el('span', { class: 'fr-caret', 'aria-hidden': 'true' }, '▼'));
+  btnLayers.setAttribute('aria-haspopup', 'menu');
+  btnLayers.setAttribute('aria-expanded', 'false');
+  layersSlot.append(btnLayers);
+  document.addEventListener('click', (e) => { if (!layersPop.hidden && !layersPop.contains(e.target) && !btnLayers.contains(e.target)) (layersPop.hidden = true), btnLayers.setAttribute('aria-expanded', 'false'); });
+  // f, then a digit (as fr's f)
+  let fPending = 0;
+  function layerKey(e) {
+    if (e.metaKey || e.ctrlKey || e.altKey) return false;
+    if (fPending && performance.now() - fPending < 2000) {
+      fPending = 0;
+      const k = e.key === '0' ? 'all' : LAYER_NAMES[Number(e.key) - 1]?.[0];
+      if (k) return toggleLayer(k), true;
+      if (e.key === 'Escape') return true;
+    }
+    fPending = 0;
+    if (e.key === 'f') return (fPending = performance.now()), atf.toast('show or hide: 1 agent · 2 fr · 3 coverage · 4 comments · 5 questions · 0 all'), true;
+    if (e.key === 'a') return toggleNotes(), true;
+    return false;
+  }
+
   // ---------- back and forward ----------
   // A jump (an entry picked, a link followed, ⏎ in the peek, n, the whole review switched)
   // records the place it leaves: the entry, the whole review or not, the scroll, the cursor.
@@ -725,7 +821,11 @@ export default function mount(host, atf) {
   }
 
   // ---------- the code, with what is said about it ----------
-  const calloutClass = (c) => `fr-callout fr-from-${c.layer === 'questions' ? 'questions' : c.source} fr-level-${c.level}`;
+  /** The layer a note belongs to, as fr's f shows or hides it: agent, fr, coverage, comments, questions. */
+  const layerOf = (c) => (c.layer === 'questions' ? 'questions' : c.source === 'fr' ? (c.layer === 'coverage' ? 'coverage' : 'fr') : 'agent');
+  const COVERAGE_KINDS = new Set(['covered', 'not-covered', 'partly-covered', 'branch-not-taken', 'coverage-stale']);
+  const signalLayerOf = (s) => (COVERAGE_KINDS.has(s.kind) ? 'coverage' : 'fr');
+  const calloutClass = (c) => `fr-callout fr-from-${c.layer === 'questions' ? 'questions' : c.source} fr-level-${c.level} fr-l-${layerOf(c)}`;
   /** A note in the code, and the questions asked on it (with their answers) under it. */
   const calloutView = (c) => (c.anchor?.kind === 'explanation' ? [dialogueView({ i: c.anchor.i })] : [noteKeyed(calloutBox(c), c.key), ...qaUnder(c.key)]);
   /** A note marked with its key: A on a line of it asks on the note (askAtCursor). */
@@ -742,7 +842,7 @@ export default function mount(host, atf) {
     );
   }
   function commentView(c) {
-    const box = el('div', { class: 'fr-callout fr-from-comment', dataset: { comment: c.id } });
+    const box = el('div', { class: 'fr-callout fr-from-comment fr-l-comments', dataset: { comment: c.id } });
     const body = el('div', { class: 'fr-text' }, c.text);
     const edit = el('a', { class: 'fr-link fr-open', href: '#', onclick: (e) => (e.preventDefault(), body.replaceWith(editor(c.text, (t) => post('comment-edit', { id: c.id, text: t }), 'Save'))) }, 'edit');
     let armed = false;
@@ -1023,7 +1123,7 @@ export default function mount(host, atf) {
     foot.append(el('button', { class: 'btn', onclick: () => askField(foot, { callout: last }, { text: lastText.slice(0, 2000) }, 'Ask a follow-up') }, 'Ask a follow-up'));
     return el(
       'div',
-      { class: 'fr-callout fr-from-questions fr-dialogue fr-qa', dataset: { q: id, note: last } },
+      { class: 'fr-callout fr-from-questions fr-dialogue fr-qa fr-l-questions', dataset: { q: id, note: last } },
       el('div', { class: 'fr-callout-head' }, badge(pending ? 'question · waiting' : 'question', pending ? 'fr-b-medium' : '')),
       msgs,
       foot,
@@ -1136,7 +1236,8 @@ export default function mount(host, atf) {
       f.dirty ? el('span', { class: 'fr-dirty' }, '● uncommitted') : null,
       note ? el('span', { class: 'meta' }, note) : null,
       el('span', { class: 'fr-grow' }),
-      ...(h?.signals ?? []).filter((s) => !s.at).map((s) => el('span', { title: s.text }, badge(s.label, s.level === 'fact' ? 'fr-b-fact' : 'fr-b-fr'))),
+      ...(h?.signals ?? []).filter((s) => !s.at).map((s) => el('span', { class: `fr-l-${signalLayerOf(s)}`, title: s.text }, badge(s.label, s.level === 'fact' ? 'fr-b-fact' : 'fr-b-fr'))),
+      h ? el('button', { class: 'fr-mini fr-notes-toggle', title: 'hide the notes in this hunk, or show them (h)', onclick: (e) => (e.stopPropagation(), toggleHunkNotes(e.currentTarget.closest('.fr-hunk'))) }, 'notes') : null,
       h ? el('button', { class: 'fr-mini', title: 'the whole file, the change in place (p)', onclick: (e) => (e.stopPropagation(), peekHunk(f, h)) }, 'file') : null,
       el('button', { class: 'fr-mini', title: 'open it in your editor (o)', onclick: (e) => (e.stopPropagation(), editHunk(f, h)) }, 'edit'),
       fbButton(() => ({ about: 'hunk' })),
@@ -1171,16 +1272,16 @@ export default function mount(host, atf) {
       marked: (l) => {
         if (comments.some((c) => on(l, c.loc.side) === c.loc.line)) return 'fr-m-comment';
         const c = callouts.find((x) => on(l, x.side) != null && on(l, x.side) >= x.from && on(l, x.side) <= x.to);
-        return c ? `fr-m-${c.layer === 'questions' ? 'questions' : c.source}` : null;
+        return c ? `fr-m-${layerOf(c)}` : null;
       },
     });
     // notes whose line this view does not show: under the hunk, never lost
     const rest = [...callouts.filter((c) => !used.has(c.key)).map(calloutView), ...comments.filter((c) => !used.has(c.id)).map(commentView), ...lineQs.filter((q) => !used.has(q.id) && q.hunk === h.key).map(qaView)];
-    return el('div', { class: `fr-hunk ${marked(unit) ? 'fr-reviewed' : ''}`, dataset: { unit } }, head, el('div', { class: 'fr-table-wrap' }, table), rest, notesOf(unit));
+    return el('div', { class: `fr-hunk ${marked(unit) ? 'fr-reviewed' : ''} ${notesOff.has(unit) ? 'fr-notes-off' : ''}`, dataset: { unit } }, head, el('div', { class: 'fr-table-wrap' }, table), rest, notesOf(unit));
   }
   const notesOf = (unit) => {
     const ns = M().notes[unit] ?? [];
-    return ns.length ? el('div', { class: 'fr-notes' }, ns.map(noteView)) : null;
+    return ns.length ? el('div', { class: 'fr-notes fr-l-agent' }, ns.map(noteView)) : null;
   };
 
   /** What a citation points at: its hunks (the cited lines highlighted), or the cited code. */
@@ -1445,7 +1546,7 @@ export default function mount(host, atf) {
       'div',
       { class: 'fr-doc' },
       h2(f.file.split('/').pop(), el('span', { class: 'meta' }, `  ${f.repo}/${f.file.split('/').slice(0, -1).join('/')}`)),
-      el('div', { class: 'fr-meta' }, f.status !== 'M' ? badge(f.status === 'A' ? 'new' : f.status === 'D' ? 'deleted' : `renamed from ${f.old}`) : null, el('span', { class: 'fr-add-n' }, `+${f.add}`), el('span', { class: 'fr-del-n' }, `−${f.del}`), el('span', { class: 'meta' }, progressText(units)), ...f.signals.map((s) => el('span', { title: s.text }, badge(s.label, s.level === 'fact' ? 'fr-b-fact' : 'fr-b-fr'))), el('span', { class: 'fr-grow' }), el('button', { class: 'btn', onclick: (e) => e.currentTarget.closest('.fr-meta').after(editor('', (t) => post('comment', { at: { repo: f.repo, file: f.file, side: 'new', line: null }, text: t }), 'Comment')) }, 'Comment on the file'), markButton(units, 'File reviewed', 'V')),
+      el('div', { class: 'fr-meta' }, f.status !== 'M' ? badge(f.status === 'A' ? 'new' : f.status === 'D' ? 'deleted' : `renamed from ${f.old}`) : null, el('span', { class: 'fr-add-n' }, `+${f.add}`), el('span', { class: 'fr-del-n' }, `−${f.del}`), el('span', { class: 'meta' }, progressText(units)), ...f.signals.map((s) => el('span', { class: `fr-l-${signalLayerOf(s)}`, title: s.text }, badge(s.label, s.level === 'fact' ? 'fr-b-fact' : 'fr-b-fr'))), el('span', { class: 'fr-grow' }), el('button', { class: 'btn', onclick: (e) => e.currentTarget.closest('.fr-meta').after(editor('', (t) => post('comment', { at: { repo: f.repo, file: f.file, side: 'new', line: null }, text: t }), 'Comment')) }, 'Comment on the file'), markButton(units, 'File reviewed', 'V')),
       fileComments.map(commentView),
       units.map((u) => unitView(u)),
     );
@@ -1846,7 +1947,10 @@ export default function mount(host, atf) {
     ['o', 'open the hunk in your editor (atf-web’s terminal panel)'],
     ['click a line number', 'comment on that line'],
     ['⏎ / l', 'from the list into the detail'],
-    ['h', 'back to the list'],
+    ['←', 'back to the list'],
+    ['f 1-5 · f 0', 'show or hide a kind of notes and marks: agent, fr, coverage, comments, questions; all (also: Layers in the bar)'],
+    ['a', 'hide the notes in and around the code (their gutter marks stay); again: show them'],
+    ['h', 'hide the notes in the cursor’s hunk; again: show them'],
     ['w', 'the whole review ⇄ the selected item'],
     ['s', 'inline ⇄ side by side'],
     ['r', 'read the change and the annotations again'],
@@ -1862,6 +1966,7 @@ export default function mount(host, atf) {
   }
   function common(e) {
     if (navKey(e)) return true;
+    if (layerKey(e)) return true;
     if (e.metaKey || e.ctrlKey || e.altKey) return false;
     switch (e.key) {
       case 'w':
@@ -1923,7 +2028,8 @@ export default function mount(host, atf) {
         const b = cursorHunk()?.querySelector('.fr-hunk-head .fr-fb');
         if (b) openFeedback(b, { about: 'hunk' });
       }
-      else if (e.key === 'h' || e.key === 'ArrowLeft') explorer.focus();
+      else if (e.key === 'h') toggleHunkNotes(cursorHunk());
+      else if (e.key === 'ArrowLeft') explorer.focus();
       else done = false;
     }
     if (done) e.preventDefault(), e.stopPropagation();
@@ -1956,6 +2062,7 @@ export default function mount(host, atf) {
   });
   atf.key('w', 'Review: the whole review ⇄ the selected item', () => toggleWhole());
 
+  applyLayers();
   draw();
   refreshPlans();
   return {
