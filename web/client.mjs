@@ -474,11 +474,15 @@ export default function mount(host, atf) {
     if (a.rollout && typeof a.rollout === 'object') out.push({ id: 's:rollout', title: 'Rollout', items: [{ id: 'rollout', label: Array.isArray(a.rollout.order) ? a.rollout.order.join(' → ') : 'Rollout' }] });
     const waiting = new Set(m.state.waiting);
     const qs = [
-      ...m.state.questions.filter((q) => waiting.has(q.id) && !isFollowUp(q)).map((q) => ({ id: `asked:${q.id}`, label: firstLine(q.question), badges: [badge('waiting', 'fr-b-medium')] })),
+      ...m.state.questions.filter((q) => waiting.has(q.id) && !isFollowUp(q)).map((q) => ({ id: `asked:${q.id}`, label: firstLine(q.question), tip: `${q.question}\n\nasked ${askedWhere(q)}`, badges: [badge('waiting', 'fr-b-medium'), changeOfQuestion(q) ? badge(changeOfQuestion(q).short) : null] })),
       ...list(a, 'explanations')
         .map((e, i) => ({ e, i }))
         .filter(({ e }) => !isFollowUp(m.state.questions.find((q) => e?.asked && q.id === String(e.asked))))
-        .map(({ e, i }) => ({ id: `explanation:${i}`, label: firstLine(e?.question) || 'answer', badges: [] })),
+        .map(({ e, i }) => {
+          const q = m.state.questions.find((x) => e?.asked && x.id === String(e.asked));
+          const ch = q ? changeOfQuestion(q) : changeOfUnit(e?.ref?.$res?.units?.[0]);
+          return { id: `explanation:${i}`, label: firstLine(e?.question) || 'answer', tip: `${e?.question ?? ''}${q ? `\n\nasked ${askedWhere(q)}` : ''}`, badges: [ch ? badge(ch.short) : null] };
+        }),
     ];
     out.push({ id: 's:questions', title: 'Questions', items: qs });
     // the reviewer's comments, in reading order (by the hunk, then the line)
@@ -1143,12 +1147,8 @@ export default function mount(host, atf) {
     );
   }
   const qaView = (q, o) => dialogueView({ q }, o);
-  /** A question asked on a question or an answer of the reviewer's: shown in that dialogue. */
-  const isFollowUp = (q) => {
-    const m = /^(asked:|explain:(\d+))/.exec(q?.callout ?? '');
-    if (!m) return false;
-    return m[1] === 'asked:' || Boolean(list(A(), 'explanations')[+m[2]]?.asked);
-  };
+  /** A question asked on a question or on an answer (any: asked from here or already in the review): shown in that dialogue, not listed on its own. */
+  const isFollowUp = (q) => /^(asked:|explain:\d+)/.test(q?.callout ?? '');
   const qaUnder = (key) => questionsWhere((q) => q.callout === key).map(qaView);
 
   // the feedback key: helped, missing, wrong, on what is there (fr feedback reads it)
@@ -1551,13 +1551,49 @@ export default function mount(host, atf) {
   /** Where a question was asked, in words. */
   const askedWhere = (q) =>
     q?.ov ? `in fr's overview${q.ov.title ? `: ${q.ov.title}` : ''}` : q?.callout ? `on a note${q.file ? ` in ${q.repo}/${q.file}` : ''}` : q?.entry ? `on ${q.entry.split(':')[0]}` : q?.file ? `on ${q.repo}/${q.file}${q.line != null ? `:${q.side === 'old' ? '-' : ''}${q.line}` : ''}` : q?.group ? `on change ${q.group}` : 'about the whole change';
+  /** The entry a note's key belongs to (finding:2, test:0 of flag:0:1, explanation:3), if any. */
+  const entryOfNote = (key) => {
+    const m = /^(finding|ghost|test|flag|explain):(\d+)/.exec(key ?? '');
+    if (!m) return null;
+    return `${{ flag: 'test', explain: 'explanation' }[m[1]] ?? m[1]}:${m[2]}`;
+  };
+  /** The change a question is about: its hunk's, its group's, its entry's (a change). */
+  function changeOfQuestion(q) {
+    if (!q) return null;
+    const g = /^group:(\d+)$/.exec(q.entry ?? '');
+    if (g) return changeOfUnit(null, { gi: +g[1] });
+    return changeOfUnit(q.hunk) ?? (q.group ? changeOfUnit(null, { gid: q.group }) : null);
+  }
+  /** Where a question was asked, before its dialogue: its change, the place (a link there), the lines around a line. */
+  function askedContext(q) {
+    const ch = changeOfQuestion(q);
+    const line = q.loc?.line ?? q.line;
+    const u = q.hunk && unitMap.get(q.hunk) ? q.hunk : null;
+    const hid = u ? unitMap.get(u)?.h?.id : null;
+    const go = (fn) => (e) => (e.preventDefault(), fn());
+    let place;
+    if (q.callout && entryOfNote(q.callout) && itemExists(entryOfNote(q.callout))) place = ['on a note: ', el('a', { class: 'fr-link', href: '#', onclick: go(() => select(entryOfNote(q.callout))) }, sections().flatMap((x) => x.items).find((x) => x.id === entryOfNote(q.callout))?.label ?? q.callout)];
+    else if (q.entry && /^group:/.test(q.entry) && ch) place = [q.prose ? 'on a line of its text' : 'on the change'];
+    else if (q.entry && itemExists(q.entry)) place = ['on ', el('a', { class: 'fr-link', href: '#', onclick: go(() => select(q.entry)) }, sections().flatMap((x) => x.items).find((x) => x.id === q.entry)?.label ?? q.entry)];
+    else if (q.file && line != null) {
+      const gi = u ? M().groups.findIndex((g) => g.units.includes(u)) : -1;
+      place = ['on ', el('a', { class: 'fr-link fr-where', href: '#', title: 'show it in its change', onclick: go(() => (u ? select(gi >= 0 ? `group:${gi}` : `file:${q.repo}/${q.file}`, { focusUnit: u, focusLine: { side: q.side === 'old' ? 'old' : 'new', line } }) : select(`file:${q.repo}/${q.file}`))) }, `${q.repo}/${q.file}:${q.side === 'old' ? '-' : ''}${line}`), hid ? el('span', { class: 'meta' }, `  ${hid}`) : null];
+    } else place = [askedWhere(q)];
+    return [
+      ch ? el('div', { class: 'fr-comment-change' }, el('span', { class: 'meta' }, 'in '), ch.gi >= 0 ? el('a', { class: 'fr-link', href: '#', title: 'open this change', onclick: go(() => select(`group:${ch.gi}`)) }, ch.label) : el('span', {}, ch.label)) : null,
+      el('div', { class: 'fr-meta' }, el('span', { class: 'meta' }, `asked ${typeof place[0] === 'string' ? place.shift().trim() : ''}`), ...place, q.loc?.outdated ? badge('outdated: its line is gone', 'fr-b-medium') : null),
+      q.file && line != null ? commentExcerpt(q, line) : null,
+    ];
+  }
+
   function explanationView(i) {
     const e = list(A(), 'explanations')[i] ?? {};
     const q = M().state.questions.find((x) => x.answer === i);
     // asked from the review: the question, its answer and its thread, as it shows in place
     const about = e.ref ? [el('h3', {}, 'About'), refBlock(resOf(e.ref), e.ref)] : null;
-    if (q) return el('div', { class: 'fr-doc fr-question-page' }, el('p', { class: 'meta' }, `asked ${askedWhere(q)}`), qaView(q), about);
-    return el('div', { class: 'fr-doc fr-question-page' }, el('p', { class: 'meta' }, 'answered in the review (the annotations), not asked from this page'), dialogueView({ i }), about);
+    if (q) return el('div', { class: 'fr-doc fr-question-page' }, askedContext(q), qaView(q), about);
+    const ch = changeOfUnit(e?.ref?.$res?.units?.[0]);
+    return el('div', { class: 'fr-doc fr-question-page' }, ch ? el('div', { class: 'fr-comment-change' }, el('span', { class: 'meta' }, 'in '), ch.gi >= 0 ? el('a', { class: 'fr-link', href: '#', onclick: (ev) => (ev.preventDefault(), select(`group:${ch.gi}`)) }, ch.label) : el('span', {}, ch.label)) : null, el('p', { class: 'meta' }, 'answered in the review (the annotations), not asked from this page'), dialogueView({ i }), about);
   }
 
   /** The comments, in reading order: by their hunk's place in the review, then the line. */
@@ -1570,16 +1606,25 @@ export default function mount(host, atf) {
     return [...m.state.comments].sort((a, b) => rank(a) - rank(b) || (a.loc?.line ?? a.line ?? 0) - (b.loc?.line ?? b.line ?? 0));
   }
   /** The change (group) a comment's hunk is in: {gi, short, label}; null for none (not explained) or gone. */
-  function changeOfComment(c) {
+  const changeOfComment = (c) => changeOfUnit(c.hunk);
+  /** The change a hunk is in (as changeOfComment); also by a group's id or index. */
+  function changeOfUnit(unit, { gid = null, gi: index = null } = {}) {
     const m = M();
-    const u = c.hunk && unitMap.get(c.hunk) ? c.hunk : null;
+    if (index != null || gid != null) {
+      const gi = index ?? m.groups.findIndex((g) => g.gid === gid);
+      const g = m.groups[gi];
+      if (!g) return null;
+      const ag = list(A(), 'groups')[g.i] ?? {};
+      return { gi, short: `change ${gi + 1}`, label: `${gi + 1}. ${ag.title ?? g.gid}` };
+    }
+    const u = unit && unitMap.get(unit) ? unit : null;
     if (!u) return null;
     const gi = m.groups.findIndex((g) => g.units.includes(u));
     if (gi < 0) return m.groups.length ? { gi: -1, short: 'not explained', label: 'Not explained (in no change)' } : null;
     const ag = list(A(), 'groups')[m.groups[gi].i] ?? {};
     return { gi, short: `change ${gi + 1}`, label: `${gi + 1}. ${ag.title ?? m.groups[gi].gid}` };
   }
-  /** The lines of a hunk around a comment's line (a few either side), as a small diff. */
+  /** The lines of a hunk around a comment's (or a question's) line (a few either side), as a small diff. */
   function commentExcerpt(c, line) {
     const u = c.hunk && unitMap.get(c.hunk);
     if (!u?.h || line == null || c.loc?.outdated) return null;
@@ -1631,7 +1676,7 @@ export default function mount(host, atf) {
 
   function askedView(id) {
     const q = M().state.questions.find((x) => x.id === id) ?? { id, question: '' };
-    return el('div', { class: 'fr-doc fr-question-page' }, el('p', { class: 'meta' }, `asked ${askedWhere(q)}`), qaView(q));
+    return el('div', { class: 'fr-doc fr-question-page' }, askedContext(q), qaView(q));
   }
 
   /** An entry's page, then the questions asked on it and a way to ask. */
