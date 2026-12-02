@@ -159,6 +159,36 @@ test('comments: kept at their line, moved with it, or outdated', async () => {
   assert.equal(locate({ ...c, file: 'gone.java' }, ws), null);
 });
 
+test('fr comment: the agent writes a Markdown comment at a line of the diff, a file, or a question\'s place', async () => {
+  const d = makeSample(fs.mkdtempSync(path.join(os.tmpdir(), 'fr-comment-')));
+  scratch.push(path.dirname(d));
+  const ws = await loadWorkspace(d);
+  const f = fileOf(ws, 'refund-service', 'RefundService.java');
+  const line = f.hunks[0].lines.find(([t, s]) => t === '+' && s.includes('seen.contains'));
+  const fr = (args, input) => execFileSync(process.execPath, [path.resolve('bin/fr.mjs'), 'comment', d, ...args], { input, stdio: ['pipe', 'pipe', 'pipe'] }).toString();
+  const out = fr(['--at', `refund-service/${f.file}:${line[3]}`], '## Ask for a test\n\n- the second refund\n- `seen` after a restart\n');
+  assert.match(out, new RegExp(`^comment [0-9a-f]{8} on refund-service/${f.file}:\\+${line[3]}`));
+  let c = readState(d).comments.at(-1);
+  assert.deepEqual([c.by, c.md, c.side, c.line, c.quote, c.hunk], ['agent', true, 'new', line[3], line[1], f.hunks[0].key]);
+  assert.match(c.text, /^## Ask for a test/);
+  // rendered as Markdown under its line
+  const rows = text(buildRows(await loadWorkspace(d), readState(d), { width: 100, layout: 'unified', tint: false }));
+  assert.match(rows, /comment · written by the agent/);
+  assert.match(rows, /│ +• the second refund/);
+  // the whole file; a line not in the diff is refused, saying which are
+  fr(['--at', `refund-service/${f.file}`, '--text', 'On the file.']);
+  assert.equal(readState(d).comments.at(-1).line, null);
+  assert.throws(() => fr(['--at', `refund-service/${f.file}:9999`, '--text', 'x']), /not a line of the diff \(its new lines: /);
+  assert.throws(() => fr(['--at', 'nowhere/x.java', '--text', 'x']), /no worktree's name/);
+  // where a question was asked
+  update(d, (st) => st.questions.push({ id: 'q-1', repo: 'refund-service', file: f.file, side: 'new', line: line[3], quote: line[1], question: 'why?' }));
+  fr(['--question', 'q-1', '--text', 'From the answer.']);
+  c = readState(d).comments.at(-1);
+  assert.deepEqual([c.line, c.text], [line[3], 'From the answer.']);
+  update(d, (st) => st.questions.push({ id: 'q-2', question: 'on text', prose: 'a paragraph' }));
+  assert.throws(() => fr(['--question', 'q-2', '--text', 'x']), /not on code: name the place with --at/);
+});
+
 test('rows: reviewed hunks fold away, comments sit below their line', async () => {
   const ws = await loadWorkspace(dir);
   const f = fileOf(ws, 'refund-service', 'RefundService.java');

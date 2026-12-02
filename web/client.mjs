@@ -1097,7 +1097,7 @@ export default function mount(host, atf) {
   }
   function commentView(c) {
     const box = el('div', { class: 'fr-callout fr-from-comment fr-l-comments', dataset: { comment: c.id } });
-    const body = el('div', { class: 'fr-text' }, c.text);
+    const body = c.md ? md(c.text) : el('div', { class: 'fr-text' }, c.text); // the agent's: Markdown (fr comment)
     const edit = el('a', { class: 'fr-link fr-open', href: '#', onclick: (e) => (e.preventDefault(), body.replaceWith(editor(c.text, (t) => post('comment-edit', { id: c.id, text: t }), 'Save'))) }, 'edit');
     let armed = false;
     const del = el('a', { class: 'fr-link fr-open', href: '#', title: 'delete the comment (click twice)' }, 'delete');
@@ -1106,7 +1106,7 @@ export default function mount(host, atf) {
       if (!armed) return (armed = true), (del.textContent = 'delete? click again'), setTimeout(() => ((armed = false), (del.textContent = 'delete')), 3000);
       post('comment-delete', { id: c.id });
     });
-    box.append(el('div', { class: 'fr-callout-head' }, badge('comment'), c.loc?.outdated ? el('span', { class: 'meta' }, ' outdated: its line is gone') : c.loc?.moved ? el('span', { class: 'meta' }, ' its line moved') : null, el('span', { class: 'fr-grow' }), edit, del), body);
+    box.append(el('div', { class: 'fr-callout-head' }, badge('comment'), c.by === 'agent' ? el('span', { class: 'meta' }, ' written by the agent') : null, c.loc?.outdated ? el('span', { class: 'meta' }, ' outdated: its line is gone') : c.loc?.moved ? el('span', { class: 'meta' }, ' its line moved') : null, el('span', { class: 'fr-grow' }), edit, del), body);
     return box;
   }
 

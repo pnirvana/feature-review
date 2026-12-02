@@ -64,3 +64,30 @@ Write the file safely, since fr reloads it as soon as it changes: read it again 
 before writing, append to `explanations` (create the list if missing), write the whole
 file to a temporary file in `.feature-review/`, then rename it over `annotations.json`.
 Run `fr check <dir>`: no new errors. Do not run `--stamp`, and leave `written` alone.
+
+## A review comment, when the reviewer asks for one
+
+The reviewer's comments are what they will send back to the change's authors. When they
+ask you to make an answer, or part of one, a comment ("put that in a comment", "add it as
+a review comment"), write it with `fr comment`. Never edit `state.json` yourself: fr and
+the reviewer write it too.
+
+```sh
+fr comment <dir> --at <repo>/<file>:<line> <<'EOF'
+<the comment, in Markdown>
+EOF
+```
+
+- **Where:** `--at` as you cite: `repo/file:12` a line on the new side, `repo/file:-9` a
+  removed line (at the base), `repo/file` the whole file. `--question <q-…>` puts it
+  where that question was asked (or at the start of its answer's `ref`). The line must
+  be one of the diff's, so the comment shows under it; fr says which are when it is not.
+  A question asked on text has no line: ask the reviewer where, or take the line your
+  answer is about.
+- **What:** written as the reviewer's comment to the authors, not as your answer to the
+  reviewer: what is wrong or asked for, why, and the evidence (citations, a figure in a
+  ` ```diagram ` fence). Markdown: headings, lists, code spans, fences. Only what the
+  reviewer asked for; leave out what they did not take.
+- fr prints the comment's id and place; say in your pane where you put it. fr marks it
+  as written by you; the reviewer can edit or delete it. One comment per place: several
+  places, several comments.

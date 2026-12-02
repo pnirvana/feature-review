@@ -106,13 +106,16 @@ const ago = (ts) => {
 
 function commentRows(c, loc, width, base) {
   const ind = '    ';
-  const head = [[ind + '┌ ', 'magenta'], ['comment', 'magenta bold'], [` · ${ago(c.edited ?? c.at)}${c.edited ? ' (edited)' : ''}`, 'dim']];
+  const head = [[ind + '┌ ', 'magenta'], ['comment', 'magenta bold'], [`${c.by === 'agent' ? ' · written by the agent' : ''} · ${ago(c.edited ?? c.at)}${c.edited ? ' (edited)' : ''}`, 'dim']];
   if (loc?.outdated) head.push([`  outdated: was at ${c.side === 'old' ? '-' : '+'}${c.line}${c.quote ? ` “${c.quote.trim().slice(0, 50)}”` : ''}`, 'yellow']);
   if (loc?.moved) head.push(['  (moved with its line)', 'dim']);
   if (loc?.gone) head.push([`  ${c.repo}/${c.file}${c.line != null ? `:${c.line}` : ''} is no longer in the change`, 'yellow']);
   const rows = [{ segs: head, ...base }];
-  for (const para of String(c.text).split('\n'))
-    for (const r of wrapSegs([[para, '']], Math.max(10, width - ind.length - 2))) rows.push({ segs: [[ind + '│ ', 'magenta'], ...r], ...base });
+  // the agent's comments are Markdown (fr comment), the reviewer's plain text
+  if (c.md) for (const r of mdRows(c.text, width - ind.length - 2, base)) rows.push({ ...r, segs: [[ind + '│ ', 'magenta'], ...r.segs] });
+  else
+    for (const para of String(c.text).split('\n'))
+      for (const r of wrapSegs([[para, '']], Math.max(10, width - ind.length - 2))) rows.push({ segs: [[ind + '│ ', 'magenta'], ...r], ...base });
   rows.push({ segs: [[ind + '└', 'magenta']], ...base });
   return rows;
 }

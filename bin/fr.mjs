@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { loadWorkspace } from '../src/workspace.mjs';
-import { readState, withoutDeleted } from '../src/state.mjs';
+import { readState, withoutDeleted, update, addComment, commentPlace, questionPlace } from '../src/state.mjs';
 import { buildRows, highlightFiles } from '../src/rows.mjs';
 import { annotationsPath, readAnnotations, checkAnnotations, unitIds, hunkRange, stamp } from '../src/annotations.mjs';
 import { fit, plain } from '../src/md/term.mjs';
@@ -18,6 +18,8 @@ const USAGE = `usage: fr [dir] [options]          the viewer (or --print)
        fr check [dir] [--stamp]     check the annotation file
        fr config [init]             the settings in effect; init writes the settings file
        fr feedback [--since 2w] [--json]  what the feedback key (!) recorded, by kind
+       fr comment [dir] --at <repo>/<file>[:<line>] | --question <q-id>  [--text T]
+                                    a review comment, in Markdown, from the text or stdin
 
 <dir> (default: the current directory) is a parent directory with one git worktree
 per service, or a single worktree. Each worktree is compared from its merge base with
@@ -42,6 +44,10 @@ options:
   --highlight M     auto | bat | builtin | none (default auto: bat if installed)
                     (these three override the settings file)
   --since T         with feedback: only entries since T (2w, 10d, 36h or a date)
+  --at P            with comment: where, as fr cites: repo/file:12 (the new side), :-9 (a
+                    removed line, at the base), or repo/file (the whole file)
+  --question ID     with comment: where the reviewer asked that question (q-…)
+  --text T          with comment: the comment (Markdown); else read from stdin
   --json            with hunks, check and feedback: JSON output
   -h, --help        this help
 
@@ -62,6 +68,9 @@ try {
       json: { type: 'boolean' },
       stamp: { type: 'boolean' },
       since: { type: 'string' },
+      at: { type: 'string' },
+      question: { type: 'string' },
+      text: { type: 'string' },
       help: { type: 'boolean', short: 'h' },
     },
   });
@@ -75,7 +84,7 @@ if (o.help) {
   process.exit(0);
 }
 const pos = [...args.positionals];
-const cmd = ['hunks', 'check', 'config', 'feedback'].includes(pos[0]) ? pos.shift() : 'view';
+const cmd = ['hunks', 'check', 'config', 'feedback', 'comment'].includes(pos[0]) ? pos.shift() : 'view';
 let cfg;
 try {
   cfg = loadConfig({ flags: { layout: o.layout, lens: o.lens, highlight: o.highlight } });
@@ -179,6 +188,33 @@ function feedback() {
   console.log(feedbackReport(es, { bad, file }));
 }
 
+/**
+ * fr comment: a review comment, as the reviewer's, written by the agent the reviewer asked
+ * to (kept in the review state, marked as the agent's, its text Markdown).
+ */
+async function comment() {
+  if (!o.at === !o.question) throw new Error('comment: give --at <repo>/<file>[:<line>] or --question <q-id>');
+  const text = o.text ?? (process.stdin.isTTY ? '' : fs.readFileSync(0, 'utf8'));
+  if (!text.trim()) throw new Error('comment: the comment is empty (--text, or the text on stdin)');
+  if (text.length > 20000) throw new Error('comment: at most 20000 characters');
+  const ws = await loadWorkspace(dir);
+  let want;
+  if (o.question) {
+    const { ann } = readAnnotations(ws.root);
+    want = questionPlace(readState(ws.root), ann, o.question);
+    if (!want) throw new Error(`comment: question ${o.question} was asked on text or on the whole change, not on code: name the place with --at`);
+  } else {
+    const repo = ws.repos.map((r) => r.name).filter((n) => o.at.startsWith(`${n}/`)).sort((a, b) => b.length - a.length)[0];
+    if (!repo) throw new Error(`comment: --at ${o.at}: starts with no worktree's name (${ws.repos.map((r) => r.name).join(', ')})`);
+    const m = o.at.slice(repo.length + 1).match(/^(.+?)(?::([+-]?)(\d+))?$/);
+    want = { repo, file: m[1], side: m[2] === '-' ? 'old' : 'new', line: m[3] ? +m[3] : null };
+  }
+  const at = commentPlace(ws, want);
+  let c;
+  update(ws.root, (st) => (c = addComment(st, { ...at, by: 'agent', md: true }, text.trim())));
+  console.log(`comment ${c.id} on ${at.repo}/${at.file}${at.line != null ? `:${at.side === 'old' ? '-' : '+'}${at.line}` : ''}`);
+}
+
 async function view() {
   const askTerminal = configureTheme(set);
   const lensWanted = o.lens ?? (cfg.sources['viewer.lens'] === 'default' ? null : set['viewer.lens']);
@@ -211,7 +247,7 @@ async function view() {
 }
 
 try {
-  await { hunks, check, config, feedback, view }[cmd]();
+  await { hunks, check, config, feedback, comment, view }[cmd]();
 } catch (e) {
   console.error(`fr: ${e.message}`);
   process.exit(1);

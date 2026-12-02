@@ -52,6 +52,48 @@ export function addComment(st, at, text) {
   return c;
 }
 
+/**
+ * Where a comment goes, from what an agent names (fr comment): {repo, file, side, line} →
+ * the place a comment keeps ({repo, file, side, line, quote, hunk}; line null: the file).
+ * A line must be one of the diff's, so the comment shows under it; throws, saying what
+ * would do, otherwise.
+ */
+export function commentPlace(ws, { repo, file, side = 'new', line = null }) {
+  const r = ws.repos.find((x) => x.name === repo);
+  if (!r) throw new Error(`no worktree "${repo}" in the feature (${ws.repos.map((x) => x.name).join(', ')})`);
+  const f = r.files.find((x) => x.file === file || x.old === file);
+  if (!f) throw new Error(`${repo}/${file} is not in the change (fr hunks lists its files)`);
+  if (line == null) return { repo, file: f.file, side: null, line: null, quote: null, hunk: null };
+  const on = (l) => (side === 'old' ? l[2] : l[3]);
+  for (const h of f.hunks) {
+    const l = h.lines.find((x) => on(x) === line);
+    if (l) return { repo, file: f.file, side, line, quote: l[1], hunk: h.key };
+  }
+  const ranges = f.hunks.map((h) => {
+    const ns = h.lines.map(on).filter((n) => n != null);
+    return ns.length ? `${ns[0]}-${ns.at(-1)}` : null;
+  });
+  throw new Error(`${repo}/${f.file}:${side === 'old' ? '-' : ''}${line} is not a line of the diff (its ${side} lines: ${ranges.filter(Boolean).join(', ') || 'none'}); comment on one of them, or on the file (no line)`);
+}
+
+/**
+ * Where a question was asked, as fr comment's place (--question): its line, else the lines
+ * its answer is about (the explanation's ref), else null (asked on text or on the whole
+ * change: a comment then needs a place named).
+ */
+export function questionPlace(st, ann, id) {
+  const q = (st.questions ?? []).find((x) => x.id === id);
+  const e = (Array.isArray(ann?.explanations) ? ann.explanations : []).find((x) => x?.asked && String(x.asked) === id);
+  if (!q && !e) throw new Error(`no question ${id} (its id is in the prompt fr sent: q-…)`);
+  if (q?.file) return { repo: q.repo, file: q.file, side: q.side === 'old' ? 'old' : 'new', line: q.line ?? null };
+  const ref = e?.ref;
+  if (ref?.repo && ref?.file) {
+    const m = String(ref.lines ?? '').match(/^\s*(\d+)/);
+    return { repo: ref.repo, file: ref.file, side: ref.side === 'old' ? 'old' : 'new', line: m ? +m[1] : null };
+  }
+  return null;
+}
+
 export function editComment(st, id, text) {
   const c = st.comments.find((x) => x.id === id);
   if (c) (c.text = text), (c.edited = new Date().toISOString());

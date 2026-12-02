@@ -164,6 +164,19 @@ deletion is kept in the review state, not in the agent's file (the agent rewrite
 would bring the answer back): fr shows it nowhere again, `--print` included. Its instructions: `references/answering.md` in the
 skill. `A` needs herdr; outside it, it says so.
 
+**An answer as a review comment.** Ask the agent in its pane ("put that in a comment on
+this line", "add the second point as a review comment"): it writes the comment with
+`fr comment`, in Markdown, at the line (or file) you name, or where you asked the
+question. It shows as your other comments do, rendered, marked "written by the agent",
+and you can edit or delete it.
+
+```sh
+fr comment <dir> --at <repo>/<file>:<line> <<'EOF'      # :-9 a removed line; no :line the file
+## Markdown
+EOF
+fr comment <dir> --question q-… --text '…'             # where that question was asked
+```
+
 **Which model.** The definition pins none, so the agent uses Pi's default, and the
 flash on starting it says which. Set `agent.model` (e.g. `"anthropic/claude-sonnet-5-5"`)
 for the ask agent alone, or uncomment `model:` and `thinking:` in a copy of the

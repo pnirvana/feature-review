@@ -131,6 +131,7 @@ export function questionPrompt({ root, question, target, first, id = null }) {
         `Read ${ANSWERING} first: how to answer, and when and how to add an answer to ${path.join(root, '.feature-review', 'annotations.json')}.`,
         `Where the reviewer's cursor is now: ${cursorFile(root)} (updated as they move).`,
         `fr is \`fr\`, or \`node ${FR_BIN}\` where that is not on your PATH.`,
+        'When the reviewer asks you to make something a review comment: `fr comment` (Markdown), as that file says.',
         '',
       ]
     : ['[fr] A question from the reviewer.', ''];

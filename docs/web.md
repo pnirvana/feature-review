@@ -72,7 +72,8 @@ Each step is usable on its own.
    not reviewed.
 3. **Ask.** Questions on a line, a note or text, waiting and answered in place, as dialogues (the follow-ups in them);
    the ask agent's pane in atf-web's terminal panel; the peek popover; open in the editor
-   (`atf.edit`).
+   (`atf.edit`). The agent turns an answer into a review comment when asked (`fr comment`,
+   Markdown, shown rendered and marked as written by the agent).
 4. **The rest.** fr's notes and coverage as layers to show or hide (built: `f`, `a`, `h`,
    *Layers*), search (⌘K), the tasks that changed a file.
 
