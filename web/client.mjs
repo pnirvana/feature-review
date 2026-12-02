@@ -1512,8 +1512,8 @@ export default function mount(host, atf) {
     const hints = testsOf(h.key).map((n) => ({ n, m: methodOf(n, h.key) })).filter((x) => x.m);
     const hinted = new Set();
     const table = hunkTable(atf, f, h, {
-      // a new or deleted file has one side only: inline, as fr shows it (side by side, half the width is empty)
-      layout: f.status === 'A' || f.status === 'D' ? 'unified' : layout,
+      // (a new or deleted file too: one layout for every file, not one that changes under the reader)
+      layout,
       focus,
       cover: coverOf(f),
       above: (l) => hints.filter(({ n, m }) => !hinted.has(n.i) && on(l, m.side) === m.line && hinted.add(n.i)).map(({ n }) => testHint(n)),
