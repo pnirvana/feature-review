@@ -127,7 +127,11 @@ export default function mount(host, atf) {
   const explorer = el('nav', { class: 'fr-explorer', tabindex: '0' });
   const detail = el('main', { class: 'fr-detail', tabindex: '0' });
   const help = el('div', { class: 'fr-help', hidden: true });
-  const root = el('div', { class: 'fr-root' }, bar, el('div', { class: 'fr-panes' }, explorer, detail), help);
+  // over the explorer: an index of its sections (a click: there) and a filter (/)
+  const secIndex = el('div', { class: 'fr-sec-index', role: 'navigation', 'aria-label': 'Sections' });
+  const filterInput = el('input', { class: 'fr-filter', type: 'search', placeholder: 'Filter the list  /', 'aria-label': 'Filter the list', spellcheck: 'false' });
+  const side = el('div', { class: 'fr-side' }, secIndex, el('div', { class: 'fr-filter-row' }, filterInput), explorer);
+  const root = el('div', { class: 'fr-root' }, bar, el('div', { class: 'fr-panes' }, side, detail), help);
   host.append(root);
 
   atf.context(() => (cur ? { plan: cur.key } : {}));
@@ -518,10 +522,80 @@ export default function mount(host, atf) {
   }
 
   let visible = []; // the item ids in the explorer, in order (for j / k)
+  // the filter: entries whose text has it (their label, what is beside it, their tooltip)
+  let filterText = '';
+  function filtered(secs) {
+    const q = filterText.trim().toLowerCase();
+    if (!q) return secs;
+    const hit = (x) => [x.label, x.sub, x.tip, typeof x.label === 'string' ? '' : x.label?.textContent].filter(Boolean).join(' ').toLowerCase().includes(q);
+    return secs
+      .map((s) => {
+        // the headings (a service, a kind) only over entries that match
+        const items = [];
+        const pending = [];
+        for (const x of s.items) {
+          if (x.head) {
+            while (pending.length && (pending.at(-1).level ?? 2) >= (x.level ?? 2)) pending.pop();
+            pending.push(x);
+          } else if (x.id && (hit(x) || s.title.toLowerCase().includes(q))) {
+            items.push(...pending.splice(0), x);
+          }
+        }
+        return { ...s, items };
+      })
+      .filter((s) => s.items.some((x) => x.id));
+  }
+  const SHORT = { 's:overview': 'Overview', 's:design': 'Design', 's:groups': 'Changes', 's:tocheck': 'To check', 's:rollout': 'Rollout', 's:questions': 'Questions', 's:comments': 'Comments', 's:files': 'Files', 's:fine': 'Fine', 's:check': 'Check' };
+  /** The index over the explorer: each section, its count, a dot for open high-attention entries; 1-9 in the list. */
+  function drawIndex(secs) {
+    secIndex.replaceChildren(
+      ...secs.map((s, n) => {
+        const items = s.items.filter((x) => x.id);
+        const high = items.some((x) => x.attn === 'high' && !(x.units?.length && x.done === x.units.length));
+        return el(
+          'button',
+          { class: 'fr-idx', dataset: { sec: s.id }, title: `${s.title}: ${items.length} ${items.length === 1 ? 'entry' : 'entries'}${n < 9 ? ` (${n + 1} in the list)` : ''}`, onclick: () => goSection(s.id, true) },
+          high ? el('span', { class: 'fr-idx-dot', 'aria-hidden': 'true' }) : null,
+          SHORT[s.id] ?? s.title,
+          /^s:(overview|rollout|check)$/.test(s.id) ? null : el('span', { class: 'fr-idx-n' }, String(items.length)),
+        );
+      }),
+    );
+    markIndex();
+  }
+  /** The section at the top of the explorer: marked in the index. */
+  function markIndex() {
+    const top = explorer.getBoundingClientRect().top + 4;
+    let at = null;
+    for (const sec of explorer.querySelectorAll('section[data-sec]')) if (sec.getBoundingClientRect().top <= top) at = sec.dataset.sec;
+    at ??= explorer.querySelector('section[data-sec]')?.dataset.sec;
+    for (const b of secIndex.querySelectorAll('.fr-idx')) b.classList.toggle('fr-on', b.dataset.sec === at);
+  }
+  explorer.addEventListener('scroll', () => requestAnimationFrame(markIndex), { passive: true });
+  /** A section: its first entry selected, the section at the top of the list; from the index (a click): the keys to the review, as a section's title does. */
+  function goSection(id, click = false) {
+    const sec = filtered(sections()).find((x) => x.id === id);
+    const first = sec?.items.find((x) => x.id)?.id;
+    if (!first) return;
+    if (click) openSection(id, first), toPane();
+    else select(first, { record: false });
+    const el2 = explorer.querySelector(`section[data-sec="${CSS.escape(id)}"]`);
+    if (el2) explorer.scrollTop = el2.getBoundingClientRect().top - explorer.getBoundingClientRect().top + explorer.scrollTop;
+    markIndex();
+  }
+  /** J K in the list: the next, the previous section. */
+  function moveSection(d) {
+    const secs = filtered(sections());
+    const i = secs.findIndex((s) => s.items.some((x) => x.id === sel));
+    const next = secs[Math.max(0, Math.min(secs.length - 1, (i < 0 ? 0 : i) + d))];
+    if (next) goSection(next.id);
+  }
+
   function drawExplorer() {
-    const secs = sections();
+    const secs = filtered(sections());
     visible = [];
     explorer.replaceChildren(
+      ...(filterText.trim() && !secs.length ? [el('p', { class: 'meta fr-pad' }, `nothing matches “${filterText.trim()}”`)] : []),
       ...secs.map((s) => {
         const items = s.items.filter((x) => x.id);
         const withUnits = items.filter((x) => x.units?.length);
@@ -531,14 +605,14 @@ export default function mount(host, atf) {
         const first = items[0]?.id;
         const head = el(
           'div',
-          { class: 'fr-sec-head', title: first ? (/^s:(questions|comments|files)$/.test(s.id) ? `all of ${s.title.toLowerCase()} on one page` : `the first of ${s.title.toLowerCase()}`) : '', onclick: () => first && openSection(s.id, first) },
+          { class: 'fr-sec-head', title: first ? (/^s:(questions|comments|files)$/.test(s.id) ? `all of ${s.title.toLowerCase()} on one page` : `the first of ${s.title.toLowerCase()}`) : '', onclick: () => first && (openSection(s.id, first), toPane()) },
           el('span', { class: 'fr-sec-title' }, s.title),
           nHigh ? el('span', { class: 'fr-attn-n fr-attn-n-high', title: `${nHigh} not reviewed yet that need a careful read` }, `${nHigh} high`) : null,
           el('span', { class: 'fr-sec-count meta' }, withUnits.length && (s.count || withUnits.length === items.length) ? `${done}/${withUnits.length} ✓` : String(items.length)),
         );
         return el(
           'section',
-          { class: 'fr-sec' },
+          { class: 'fr-sec', dataset: { sec: s.id } },
           head,
           s.items.map((x) => {
             if (x.head) return x.level === 1 ? el('div', { class: 'fr-repo-head' }, el('span', { class: 'fr-repo-name' }, x.head), el('span', { class: 'meta' }, `${x.done}/${x.n} ✓`)) : el('div', { class: 'fr-kind-head' }, x.head);
@@ -546,7 +620,7 @@ export default function mount(host, atf) {
             const state = x.units?.length ? (x.done === x.units.length ? 'fr-st-done' : x.done ? 'fr-st-part' : 'fr-st-todo') : '';
             return el(
               'div',
-              { class: `fr-item ${x.file ? `fr-item-file fr-file-${x.file}` : ''} ${x.id === sel ? 'fr-sel' : ''} ${state} ${x.attn ? `fr-attn-${x.attn}` : ''}`, dataset: { id: x.id }, title: x.tip ?? x.label, onclick: () => select(x.id) },
+              { class: `fr-item ${x.file ? `fr-item-file fr-file-${x.file}` : ''} ${x.id === sel ? 'fr-sel' : ''} ${state} ${x.attn ? `fr-attn-${x.attn}` : ''}`, dataset: { id: x.id }, title: x.tip ?? x.label, onclick: () => (select(x.id), toPane()) },
               el('span', { class: 'fr-mark', ...(state ? { title: state === 'fr-st-done' ? 'reviewed: click for not reviewed' : 'click: all of it reviewed', onclick: (e) => (e.stopPropagation(), setMarked(x.units, state !== 'fr-st-done')) } : {}) }, state === 'fr-st-done' ? '✓' : state === 'fr-st-part' ? '◐' : state ? '○' : ''),
               el('span', { class: 'fr-label' }, x.label, x.sub ? el('span', { class: 'fr-item-sub meta' }, ` ${x.sub}`) : null),
               // a file: its status as one letter, as git says it (A new, D deleted, R renamed)
@@ -558,6 +632,7 @@ export default function mount(host, atf) {
         );
       }),
     );
+    drawIndex(secs);
     centerSelected();
   }
   /** The selected entry in the middle of the list (as near as the entries above it allow). */
@@ -2119,6 +2194,9 @@ export default function mount(host, atf) {
     ['o', 'open the hunk in your editor (atf-web’s terminal panel)'],
     ['click a line number', 'comment on that line'],
     ['⏎ / l', 'from the list into the detail'],
+    ['J K · 1-9 (in the list)', 'the next, the previous section; the section with that number in the index above the list'],
+    ['/', 'filter the list (esc clears it, ⏎ or ↓ into the list)'],
+    ['tab · shift-tab', 'the next, the previous pane: the list, the review, the peek (when open)'],
     ['←', 'back to the list'],
     ['f 1-5 · f 0', 'show or hide a kind of notes and marks: agent, fr, coverage, comments, questions; all (also: Layers in the bar)'],
     ['a', 'hide the notes in and around the code (their gutter marks stay); again: show them'],
@@ -2130,6 +2208,21 @@ export default function mount(host, atf) {
   ];
   help.append(el('div', { class: 'fr-help-box' }, el('h3', {}, 'Review keys'), el('table', {}, KEYS.map(([k, t]) => el('tr', {}, el('td', {}, el('kbd', {}, k)), el('td', {}, t)))), el('p', { class: 'meta' }, 'They work while the list or the detail has the focus.')));
   help.addEventListener('click', () => (help.hidden = true));
+  /** An entry picked with the mouse: the keys to the review pane (J K v p … at once). With j k in the list they stay there. */
+  const toPane = () => detail.focus({ preventScroll: true });
+  // Tab, shift-Tab: between the panes (the list, the review, the peek when open), not
+  // through every button; in a text field, Tab stays the field's
+  function cyclePanes(e) {
+    if (e.key !== 'Tab' || e.metaKey || e.ctrlKey || e.altKey || e.target.closest('input, textarea, select')) return false;
+    const panes = [explorer, detail, ...(peekPane.hidden ? [] : [peekPane])];
+    const at = panes.findIndex((p) => p.contains(document.activeElement));
+    const next = panes[(Math.max(0, at) + (e.shiftKey ? -1 : 1) + panes.length) % panes.length];
+    e.preventDefault();
+    e.stopPropagation();
+    next.focus({ preventScroll: true });
+    return true;
+  }
+  root.addEventListener('keydown', cyclePanes, true);
   /** ctrl-o back, ctrl-i forward (as vim's jump list; [ ] are atf-web's). */
   function navKey(e) {
     if (!e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || (e.key !== 'o' && e.key !== 'i')) return false;
@@ -2162,8 +2255,31 @@ export default function mount(host, atf) {
     }
     return false;
   }
+  filterInput.addEventListener('input', () => {
+    filterText = filterInput.value;
+    drawExplorer();
+    explorer.scrollTop = 0;
+  });
+  filterInput.addEventListener('keydown', (e) => {
+    e.stopPropagation();
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      if (filterInput.value) (filterInput.value = ''), (filterText = ''), drawExplorer();
+      explorer.focus();
+    } else if (e.key === 'Enter' || e.key === 'ArrowDown') {
+      // to the list, on the first entry that matches
+      e.preventDefault();
+      if (visible.length && !visible.includes(sel)) select(visible[0], { record: false });
+      explorer.focus();
+    }
+  });
   explorer.addEventListener('keydown', (e) => {
     if (e.target !== explorer) return;
+    if (!e.metaKey && !e.ctrlKey && !e.altKey) {
+      // J K: sections; 1-9: that section of the index; /: the filter
+      const sec = e.key === 'J' ? () => moveSection(1) : e.key === 'K' ? () => moveSection(-1) : /^[1-9]$/.test(e.key) && !(fPending && performance.now() - fPending < 2000) ? () => { const s2 = filtered(sections())[Number(e.key) - 1]; if (s2) goSection(s2.id); } : e.key === '/' ? () => filterInput.focus() : null;
+      if (sec) return e.preventDefault(), e.stopPropagation(), sec();
+    }
     let done = common(e);
     if (!done && !e.metaKey && !e.ctrlKey && !e.altKey) {
       done = true;
@@ -2181,6 +2297,7 @@ export default function mount(host, atf) {
       done = true;
       if (e.key === 'j' || e.key === 'ArrowDown') moveLine(1);
       else if (e.key === 'k' || e.key === 'ArrowUp') moveLine(-1);
+      else if (e.key === '/') filterInput.focus();
       else if (e.key === 'J') hunkJump(1);
       else if (e.key === 'K') hunkJump(-1);
       else if (e.key === 'v') markCursor();

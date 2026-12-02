@@ -90,6 +90,14 @@ writes the same files as `fr`, so the two agree and you can switch between them.
   all); `a` hides the notes in and around the code (their gutter marks stay); `h` the
   notes of the cursor's hunk (also *notes* on the hunk). Kept in this browser (not `h`).
   `←` goes to the list.
+- **Getting around the list:** over it, an index of its sections (a click: that section,
+  its first entry open; the section at the top of the list is marked; a dot: open
+  high-attention entries) and a filter (`/`: the entries whose text has it; `esc` clears
+  it, `⏎` or `↓` into the list). In the list, `J` `K` go to the next or previous section,
+  `1`-`9` to that section of the index.
+- **Focus:** picking an entry with the mouse gives the review pane the keys (`J` `K` `v`
+  `p` work at once; `j` `k` in the list keep them there). `Tab` and `⇧Tab` go from pane to
+  pane (the list, the review, the peek when open), not through every button.
 - **Back and forward:** ← → in the bar, `ctrl-o` `ctrl-i`, or the mouse's buttons: where
   you were before a jump (an entry picked, a link followed, `⏎` in the peek, `n`, the
   whole review switched), with its scroll and cursor; moving in the list and scrolling
