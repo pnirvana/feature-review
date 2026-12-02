@@ -209,7 +209,9 @@ Terms come from the code (§13: the code is the single source of truth).
 
 A flag that cites changed lines (`refs`) is shown in the diff under them; the others stay
 with the test's intent, which is shown above the test's code. Cite the test method's lines
-in `ref` (not its hunk): the viewer then also marks that method with the test's intent.
+in `ref` (not its hunk): the viewer then also marks that method with the test's intent
+(cited by its hunk, the viewer looks for the method by the test's `name`, which finds it
+only when the name is the one in the code).
 
 Flag kinds: `name-vs-assertion`, `loosened`, `expected-changed-with-code`, `removed`,
 `disabled`, `timeout-raised`, `mocks-unit-under-test`, `catch-all`, `snapshot-regenerated`.

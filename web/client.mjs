@@ -3,7 +3,7 @@
 // or the whole review as one document. The data is fr's own (web/server.mjs →
 // src/model.mjs); the same files as the terminal viewer, so the two agree.
 import { el, hunkTable, codeTable } from './diff.mjs';
-import { linesOf, lineText, lineElement, norm } from './lines.mjs';
+import { linesOf, lineText, lineElement, norm, methodLine } from './lines.mjs';
 import { markdownField } from './mdedit.mjs';
 
 const NAME = 'feature-review';
@@ -1509,10 +1509,11 @@ export default function mount(host, atf) {
     const at = (c) => ({ side: c.place?.side ?? c.side, line: c.place?.line ?? c.to });
     const on = (l, side) => (side === 'old' ? l.old : l.new);
     // over a test's method: which test it is
-    const hints = testsOf(h.key).map((n) => ({ n, m: methodOf(n) })).filter((x) => x.m);
+    const hints = testsOf(h.key).map((n) => ({ n, m: methodOf(n, h.key) })).filter((x) => x.m);
     const hinted = new Set();
     const table = hunkTable(atf, f, h, {
-      layout,
+      // a new or deleted file has one side only: inline, as fr shows it (side by side, half the width is empty)
+      layout: f.status === 'A' || f.status === 'D' ? 'unified' : layout,
       focus,
       cover: coverOf(f),
       above: (l) => hints.filter(({ n, m }) => !hinted.has(n.i) && on(l, m.side) === m.line && hinted.add(n.i)).map(({ n }) => testHint(n)),
@@ -1573,10 +1574,19 @@ export default function mount(host, atf) {
   };
   /** The tests a hunk holds (their intents), read before its code. */
   const testsOf = (unit) => (M().notes[unit] ?? []).filter((n) => n.kind === 'test');
-  /** A test cited by its lines (its method), not by the whole hunk: where its hint goes. */
-  const methodOf = (n) => {
+  /**
+   * Where a test's hint goes: the first line it cites (its method), or, cited by its hunk,
+   * its method found in the hunk by the test's name (web/lines.mjs); null: in the box only.
+   */
+  const methodOf = (n, unit = null) => {
     const t = list(A(), 'tests')[n.i];
-    return t?.ref && !t.ref.hunk && n.res?.ok && n.res.from != null ? { side: n.res.side, line: n.res.from } : null;
+    if (!t?.ref || !n.res?.ok) return null;
+    if (!t.ref.hunk && n.res.from != null) return { side: n.res.side, line: n.res.from };
+    const u = unitMap.get(unit ?? n.res.units?.[0]);
+    if (!u?.h) return null;
+    const side = u.f.status === 'D' ? 'old' : 'new';
+    const line = methodLine(u.h.lines, t.name, side);
+    return line != null ? { side, line } : null;
   };
   /** The test intents of a hunk, one box over its diff: what each test should show, what it asserts, its flags. */
   function testIntentsView(unit) {
@@ -1589,7 +1599,7 @@ export default function mount(host, atf) {
       el('div', { class: 'fr-tests-head' }, badge(ns.length === 1 ? 'test intent' : `test intents · ${ns.length}`), el('span', { class: 'meta' }, ' what the tests here should show, before their code')),
       ns.map((n) => {
         const t = list(a, 'tests')[n.i] ?? {};
-        const m = methodOf(n);
+        const m = methodOf(n, unit);
         // the flags that cite no changed line (those that do are in the diff, under it)
         const flags = list(t, 'flags').filter((f) => !list(f, 'refs').length);
         const box = el(

@@ -81,7 +81,7 @@
 .fr-b-role { background: color-mix(in srgb, var(--lavender) 20%, transparent); color: var(--lavender); }
 
 /* detail */
-.fr-doc { max-width: 1400px; padding: 14px 0 8px; }
+.fr-doc { padding: 14px 0 8px; }
 .fr-page-head { margin-top: 28px; color: var(--subtext0); font-size: 15px; }
 .fr-whole-doc > [data-anchor] + [data-anchor] > .fr-doc, .fr-whole-doc > .fr-doc + .fr-doc { border-top: 1px solid var(--line); margin-top: 28px; padding-top: 20px; }
 .fr-h2 { font-size: 18px; margin: 4px 0 8px; line-height: 1.35; }
@@ -125,7 +125,10 @@
 /* the diff */
 .fr-table-wrap { overflow-x: auto; }
 .fr-diff { border-collapse: collapse; width: 100%; font: 12.5px/1.55 var(--mono); table-layout: fixed; }
-.fr-unified col, .fr-diff td.fr-num { width: 4.2em; }
+.fr-diff col.fr-col-num { width: 4.2em; }
+.fr-split col.fr-col-num { width: 3.6em; }
+.fr-has-cov col.fr-col-new { width: 5.4em; } /* the new side's numbers: room for the coverage dot */
+.fr-split.fr-has-cov col.fr-col-new { width: 4.8em; }
 .fr-diff td { padding: 0; vertical-align: top; }
 .fr-num { color: var(--fg-dim); text-align: right; padding: 0 8px 0 4px !important; user-select: none; border-right: 3px solid transparent; white-space: nowrap; }
 .fr-code { white-space: pre-wrap; overflow-wrap: anywhere; padding-right: 10px !important; }
@@ -136,7 +139,6 @@
 .fr-del .fr-sign { color: var(--red); }
 .fr-empty { background: color-mix(in srgb, var(--surface0) 45%, transparent); }
 .fr-focus { box-shadow: inset 3px 0 0 var(--accent); }
-.fr-split td.fr-num { width: 3.6em; }
 .fr-split td.fr-code:nth-child(2) { border-right: 1px solid var(--line); }
 .fr-m-agent { border-right-color: var(--teal); }
 .fr-m-fr { border-right-color: var(--blue); }
@@ -358,8 +360,6 @@ tr.fr-above > td { padding: 0; }
 .fr-md-rich pre:hover::before { color: var(--accent); }
 
 /* coverage of an added line (JaCoCo), right after its number, as fr shows it */
-.fr-has-cov td.fr-num { width: 5.4em; }
-.fr-split.fr-has-cov td.fr-num { width: 4.8em; }
 .fr-cov { display: inline-block; width: 1.1em; margin-left: 3px; text-align: center; font-size: 13px; line-height: 1; cursor: help; }
 .fr-cov-covered { color: var(--green); }
 .fr-cov-partly { color: var(--yellow); }

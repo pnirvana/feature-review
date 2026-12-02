@@ -238,3 +238,22 @@ test('coverage in the model: each changed file its lines (JaCoCo), each service 
   assert.equal(m.files.find((x) => x.repo === 'gateway' && /\.java$/.test(x.file)).coverage, null);
   fs.rmSync(path.dirname(d), { recursive: true, force: true });
 });
+
+test('a test cited by its hunk: its method found in the hunk by the test’s name', async () => {
+  const { methodLine } = await import('../web/lines.mjs');
+  const hunk = (src) => src.split('\n').map((s, i) => ['+', s, null, i + 1]);
+  const spock = hunk("class KeySpec extends Specification {\n    def 'a key is required'() {\n        expect: true\n    }\n    def \"a blank key is refused\"() {\n    }\n}");
+  assert.equal(methodLine(spock, 'a key is required'), 2);
+  assert.equal(methodLine(spock, 'A blank key is refused'), 5);
+  assert.equal(methodLine(spock, 'something else entirely'), null);
+  const junit = hunk('class RefundTest {\n    @Test\n    @DisplayName("books a refund once per key")\n    void once() {}\n\n    @Test\n    void refundTwiceIsBookedOnce() {}\n    @Test\n    void test_partial_refund() {}\n}');
+  assert.equal(methodLine(junit, 'books a refund once per key'), 2); // over its annotations
+  assert.equal(methodLine(junit, 'refund twice is booked once'), 6); // the identifier, camelCase
+  assert.equal(methodLine(junit, 'partial refund'), 8); // test_ and snake_case
+  assert.equal(methodLine(junit, 'RefundTest#refundTwiceIsBookedOnce()'), 6); // named by the method
+  assert.equal(methodLine(hunk('void setUp() {\n  service.refund(1);\n}\nvoid refund() {}'), 'refund'), 4); // not the call
+  // a line removed is not where the method is now; the old side for a deleted file
+  const mixed = [['-', "    def 'gone'() {", 4, null], [' ', '    def x() {', 5, 4]];
+  assert.equal(methodLine(mixed, 'gone'), null);
+  assert.equal(methodLine(mixed, 'gone', 'old'), 4);
+});

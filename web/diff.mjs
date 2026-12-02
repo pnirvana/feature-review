@@ -90,7 +90,14 @@ export function hunkTable(atf, f, hunk, { layout = 'unified', below = () => [], 
   const lines = highlighted(atf, f.file, hunk);
   const split = layout === 'split';
   const cols = split ? 4 : 3;
-  const table = el('table', { class: `fr-diff ${split ? 'fr-split' : 'fr-unified'} ${cover ? 'fr-has-cov' : ''}` });
+  // the columns' widths said once: a table of fixed layout takes them from its first row,
+  // and that row may be a note across all of them (a test's hint over its first line)
+  const col = (c) => el('col', { class: c });
+  const table = el(
+    'table',
+    { class: `fr-diff ${split ? 'fr-split' : 'fr-unified'} ${cover ? 'fr-has-cov' : ''}` },
+    el('colgroup', {}, split ? [col('fr-col-num'), col('fr-col-code'), col('fr-col-num fr-col-new'), col('fr-col-code')] : [col('fr-col-num'), col('fr-col-num fr-col-new'), col('fr-col-code')]),
+  );
   // the coverage of an added line (cover(l) → {state, title}): a dot right after its number, as fr's
   const dot = (l, side) => {
     if (!cover || side !== 'new') return null;
@@ -132,13 +139,16 @@ export function hunkTable(atf, f, hunk, { layout = 'unified', below = () => [], 
     const add = [];
     while (i < lines.length && lines[i].t === '-') del.push(lines[i++]);
     while (i < lines.length && lines[i].t === '+') add.push(lines[i++]);
-    before([...del, ...add]);
+    // what goes over or under a line goes at its own row, not the run's (a test's hint over
+    // its method in a block of added lines; a finding under a line in the middle of it)
     for (let k = 0; k < Math.max(del.length, add.length); k++) {
       const d = del[k];
       const a = add[k];
+      const both = [d, a].filter(Boolean);
+      before(both);
       table.append(el('tr', {}, num(d?.old, d, 'old'), code(d), num(a?.new, a, 'new'), code(a)));
+      after(table, both);
     }
-    after(table, [...del, ...add]);
   }
   return table;
 }
@@ -149,6 +159,7 @@ export function codeTable(atf, lines, file, { focus = null } = {}) {
   return el(
     'table',
     { class: 'fr-diff fr-unified fr-cited' },
+    el('colgroup', {}, el('col', { class: 'fr-col-num' }), el('col', { class: 'fr-col-code' })),
     lines.map((l, i) => el('tr', {}, el('td', { class: 'fr-num' }, String(l.n)), el('td', { class: `fr-code fr-ctx ${focus && l.n >= focus.from && l.n <= focus.to ? 'fr-focus' : ''}` }, nodes[i]))),
   );
 }

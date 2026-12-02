@@ -96,9 +96,11 @@ writes the same files as `fr`, so the two agree and you can switch between them.
   at once.
 - **Test intents** come before the test's code: one box above the hunk lists each test
   there, what it should show, what it asserts, and its flags that cite no line (those that
-  do are under their line). A test cited by its method's lines (not the whole hunk) also
-  has a hint over that method in the diff: its name, what it should show and what it
-  asserts; a click goes to its intent.
+  do are under their line). Each test also has a hint over its method in the diff: its
+  name, what it should show and what it asserts; a click goes to its intent. The method
+  is the first line the test cites, or, cited by its whole hunk, the method found there by
+  the test's name (Spock's `def 'name'()`, `@DisplayName("name")`, `nameInCamelCase()`,
+  `test_name_in_snake_case`, `Class#method`); none found: the box only.
 - **Layers**, as in `fr`: *Layers* in the bar, or `f` then `1`-`5` shows or hides a kind
   of notes and their gutter marks (agent, fr, coverage, comments, questions; `f` `0`
   all); `a` hides the notes in and around the code (their gutter marks stay); `h` the
