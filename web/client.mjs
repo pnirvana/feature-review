@@ -90,7 +90,16 @@ export default function mount(host, atf) {
   }
 
   // ---------- frame ----------
-  const picker = el('select', { class: 'fr-picker', title: 'The plan whose review is shown (its project folder)', onchange: () => choose(picker.value) });
+  // the plan picker: the browser's own list, under a face of ours (one line, cut off with …, ▼)
+  const picker = el('select', { class: 'fr-picker-select', 'aria-label': 'The plan whose review is shown', onchange: () => (syncPicker(), choose(picker.value)) });
+  const pickerLabel = el('span', { class: 'fr-picker-label' });
+  const pickerBox = el('span', { class: 'fr-picker' }, pickerLabel, el('span', { class: 'fr-caret', 'aria-hidden': 'true' }, '▼'), picker);
+  function syncPicker() {
+    const o = picker.selectedOptions[0];
+    pickerLabel.textContent = o?.textContent ?? 'no open plan';
+    const chosen = plans.find((p) => p.key === picker.value);
+    pickerBox.title = chosen ? `${chosen.title}${chosen.project?.dir ? `\n${chosen.project.dir}` : ''}\n\nThe plan whose review is shown (its project folder)` : 'The plan whose review is shown (its project folder)';
+  }
   const title = el('span', { class: 'fr-title' });
   const status = el('span', { class: 'fr-status meta' });
   // two-way switches: the side that is on is highlighted
@@ -114,7 +123,7 @@ export default function mount(host, atf) {
   // back and forward: where the reader was before a jump (an entry picked, a link, ⏎ in the peek, n)
   const btnBack = el('button', { class: 'btn fr-nav', title: 'Back: where you were before the last jump (ctrl-o, the mouse’s back button)', disabled: true, onclick: () => navBack() }, '←');
   const btnFwd = el('button', { class: 'btn fr-nav', title: 'Forward (ctrl-i, the mouse’s forward button)', disabled: true, onclick: () => navForward() }, '→');
-  const bar = el('div', { class: 'fr-bar' }, el('span', { class: 'fr-navs' }, btnBack, btnFwd), picker, title, status, el('span', { class: 'fr-grow' }), btnNext, layersSlot, btnLayout, btnWhole, btnReload);
+  const bar = el('div', { class: 'fr-bar' }, el('span', { class: 'fr-navs' }, btnBack, btnFwd), pickerBox, title, status, el('span', { class: 'fr-grow' }), btnNext, layersSlot, btnLayout, btnWhole, btnReload);
   const explorer = el('nav', { class: 'fr-explorer', tabindex: '0' });
   const detail = el('main', { class: 'fr-detail', tabindex: '0' });
   const help = el('div', { class: 'fr-help', hidden: true });
@@ -144,6 +153,7 @@ export default function mount(host, atf) {
       ...plans.map((p) => el('option', { value: p.key, disabled: !p.review, title: p.project?.dir ?? '' }, `${p.title}${p.review ? '' : ' (no review)'}`)),
     );
     if (pick) picker.value = pick;
+    syncPicker();
     if ((pick ?? null) !== (cur?.key ?? null)) await choose(pick);
     else if (!cur) draw();
   }

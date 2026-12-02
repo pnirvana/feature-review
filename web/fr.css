@@ -7,7 +7,16 @@
 .fr-seg-btn + .fr-seg-btn { border-left: 1px solid var(--line); }
 .fr-seg-btn:hover { background: var(--hover); color: var(--fg); }
 .fr-seg-btn.fr-on { background: var(--sel); color: var(--fg); font-weight: 600; cursor: default; }
-.fr-picker { max-width: 280px; background: var(--surface0); color: var(--fg); border: 1px solid var(--line); border-radius: var(--radius); padding: 3px 6px; font: inherit; }
+/* the plan picker: one line (a long title cut off, whole in its tooltip), the browser's list on click */
+.fr-picker { position: relative; flex: 0 1 auto; display: inline-flex; align-items: center; gap: 6px; min-width: 110px; max-width: 300px; background: var(--surface0); color: var(--fg); border: 1px solid var(--line); border-radius: var(--radius); padding: 3px 8px; font-size: 12.5px; cursor: pointer; }
+.fr-picker:hover { background: var(--hover); }
+.fr-picker:focus-within { border-color: var(--accent); }
+.fr-picker-label { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.fr-picker-select { position: absolute; inset: 0; width: 100%; opacity: 0; cursor: pointer; font: inherit; }
+/* the bar: its buttons keep their size; the picker and the review's name give way */
+.fr-bar > :not(.fr-picker, .fr-title, .fr-status, .fr-grow) { flex-shrink: 0; }
+.fr-bar .fr-title { flex: 0 1 auto; min-width: 0; }
+.fr-bar .fr-status { flex: 0 1 auto; min-width: 0; }
 .fr-title { font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .fr-status { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .fr-status.err { color: var(--err); }
