@@ -840,10 +840,8 @@ export default function mount(host, atf) {
         }
       }
     }
-    // the first match at or after where the search began
-    const from = find.back.y ?? 0;
-    const i = find.matches.findIndex((m) => contentY(m.row) >= from - 2);
-    showFind(find.matches.length ? (i < 0 ? 0 : i) : -1);
+    // the first match: the search's pointer on it (the cursor stays until ⏎)
+    showFind(find.matches.length ? 0 : -1);
   }
   const contentY = (node) => {
     const r = node.getBoundingClientRect();
@@ -859,13 +857,20 @@ export default function mount(host, atf) {
       if (i >= 0) CSS.highlights.set('fr-find-cur', new Highlight(find.matches[i].range));
       else CSS.highlights.delete('fr-find-cur');
     }
-    if (i >= 0) setLine(lineAt(contentY(find.matches[i].row)), true);
+    // the match in view; the cursor does not move (⏎ puts it there)
+    if (i >= 0) {
+      const row = find.matches[i].row;
+      const y = contentY(row);
+      const head = find.hunk.querySelector('.fr-hunk-head')?.offsetHeight ?? 0;
+      if (y < detail.scrollTop + head + 30 || y > detail.scrollTop + detail.clientHeight - 30) detail.scrollTop = Math.max(0, y - detail.clientHeight / 2);
+    }
   }
   function stepFind(d) {
     if (!find?.matches.length) return;
     showFind((find.i + d + find.matches.length) % find.matches.length);
     findInput.focus();
   }
+  /** keep: true (⏎) the cursor on the match; false (esc) back to where it was; 'leave' (focus went elsewhere) as it is. */
   function closeFind(keep, refocus = true) {
     if (!find) return;
     const { back } = find;
@@ -875,16 +880,20 @@ export default function mount(host, atf) {
     findBar.hidden = true;
     for (const x of detail.querySelectorAll('.fr-searching')) x.classList.remove('fr-searching');
     if (highlights) CSS.highlights.delete('fr-find'), CSS.highlights.delete('fr-find-cur');
-    if (!keep) {
+    if (keep === false) {
       detail.scrollTop = back.top;
       cursorY = back.y;
       showCursor();
+    } else if (keep === true && m?.row.isConnected) {
+      // (after the bar has left the header: the lines below it moved up)
+      linesKey = '';
+      setLine(lineAt(contentY(m.row)), true);
     }
     if (refocus) detail.focus({ preventScroll: true });
   }
   findInput.addEventListener('input', runFind);
-  // focus elsewhere (a click in the review, another pane): the search ends, the match kept
-  findInput.addEventListener('blur', () => setTimeout(() => find && !findBar.contains(document.activeElement) && closeFind(true, false), 0));
+  // focus elsewhere (a click in the review, another pane): the search ends, the cursor where that put it
+  findInput.addEventListener('blur', () => setTimeout(() => find && !findBar.contains(document.activeElement) && closeFind('leave', false), 0));
   findInput.addEventListener('keydown', (e) => {
     e.stopPropagation();
     // ctrl-j ctrl-k: the next, the previous match (as ↓ ↑)
@@ -2024,7 +2033,7 @@ export default function mount(host, atf) {
       detail.replaceChildren(el('p', { class: 'meta err' }, `could not show this: ${e.message}`));
     }
     if (top) detail.scrollTop = 0;
-    if (find && !find.hunk.isConnected) closeFind(true);
+    if (find && !find.hunk.isConnected) closeFind('leave', false);
     placeProse();
     draws++;
     showCursor();
@@ -2335,7 +2344,7 @@ export default function mount(host, atf) {
     ['⏎ / l', 'from the list into the detail'],
     ['J K · 1-9 (in the list)', 'the next, the previous section; the section with that number in the index above the list'],
     ['/ (in the list)', 'filter the list (esc clears it, ⏎ or ↓ into the list)'],
-    ['/ (in the review)', 'search the code of the cursor’s hunk: ↓ ↑ or ctrl-j ctrl-k the next, previous match (the cursor on it), ⏎ keeps it, esc goes back; after ⏎, ctrl-j ctrl-k go on with it'],
+    ['/ (in the review)', 'search the code of the cursor’s hunk, from its first match: ↓ ↑ or ctrl-j ctrl-k the next, previous match, ⏎ puts the cursor on it, esc leaves the cursor where it was; after ⏎, ctrl-j ctrl-k go on with it'],
     ['tab · shift-tab', 'the next, the previous pane: the list, the review, the peek (when open)'],
     ['←', 'back to the list'],
     ['f 1-5 · f 0', 'show or hide a kind of notes and marks: agent, fr, coverage, comments, questions; all (also: Layers in the bar)'],

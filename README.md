@@ -92,11 +92,10 @@ writes the same files as `fr`, so the two agree and you can switch between them.
   `←` goes to the list.
 - **Searching a hunk:** `/` in the review searches the code of the hunk under the cursor.
   The field opens in that hunk's header (it stays at the top while the hunk scrolls), the
-  hunk outlined: the term, the matches counted and highlighted as you type, the cursor on
-  the current one. `↓` `↑` or `ctrl-j` `ctrl-k` the next, previous match (around within
-  the hunk), `⏎` keeps it (`ctrl-j` `ctrl-k` in the review then go on with that search),
-  `esc` goes back to where you were; a click elsewhere ends the search, the match
-  kept. While it is open, keys go to the field, not `j` `k`. (`/` in the list filters the
+  hunk outlined: the term, the matches counted and highlighted as you type, the search on the
+  first one (the cursor stays where it is until `⏎`). `↓` `↑` or `ctrl-j` `ctrl-k` the next, previous match (around within
+  the hunk), `⏎` puts the cursor on it (`ctrl-j` `ctrl-k` in the review then go on with that
+  search), `esc` ends the search, the cursor where it was; a click elsewhere ends it too. While it is open, keys go to the field, not `j` `k`. (`/` in the list filters the
   list.)
 - **Getting around the list:** over it, an index of its sections (a click: that section,
   its first entry open; the section at the top of the list is marked; a dot: open

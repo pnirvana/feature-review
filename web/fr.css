@@ -109,7 +109,7 @@
 /* parts and hunks */
 .fr-part { margin: 18px 0 0; }
 .fr-part-head { display: flex; align-items: center; gap: 8px; margin: 0 0 6px; }
-.fr-hunk { margin: 8px 0 14px; border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; background: var(--bg); }
+.fr-hunk { margin: 8px 0 14px; border: 1px solid var(--line); border-radius: var(--radius); overflow: clip; background: var(--bg); }
 .fr-hunk.fr-flash { outline: 2px solid var(--accent); }
 .fr-hunk.fr-reviewed .fr-hunk-head { background: color-mix(in srgb, var(--green) 10%, var(--surface0)); }
 .fr-hunk-head { display: flex; align-items: center; gap: 10px; padding: 4px 10px; background: var(--surface0); font-size: 12.5px; position: sticky; top: 0; z-index: 1; }
@@ -317,7 +317,8 @@ tr.fr-above > td { padding: 0; }
 .fr-find-input { flex: 0 1 280px; min-width: 120px; font: inherit; font-size: 12.5px; padding: 3px 7px; border: 1px solid var(--accent); border-radius: var(--radius); background: var(--bg); color: var(--fg); outline: none; }
 .fr-find-none .fr-find-input { border-color: var(--err, var(--red)); }
 .fr-find-count { min-width: 56px; font-size: 12px; }
-.fr-find-where { font-size: 12px; font-family: var(--mono); }
-.fr-find-keys { font-size: 11.5px; margin-left: auto; }
+.fr-find-where { font-size: 12px; font-family: var(--mono); white-space: nowrap; }
+.fr-find-keys { font-size: 11.5px; margin-left: auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fr-find-mode, .fr-find-count, .fr-find .fr-mini { white-space: nowrap; flex-shrink: 0; }
 ::highlight(fr-find) { background-color: color-mix(in srgb, var(--yellow) 35%, transparent); color: var(--fg); }
 ::highlight(fr-find-cur) { background-color: var(--peach, var(--yellow)); color: var(--bg); }
