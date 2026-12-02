@@ -69,7 +69,9 @@ Each step is usable on its own.
    side, highlighted, findings and notes under their lines; Markdown; links; the whole
    review; `fr check`'s errors and staleness shown.
 2. **Review.** Marking reviewed (a hunk, a file, a group), comments, feedback (`!`), next
-   not reviewed.
+   not reviewed. Comments and questions are written in a Markdown field (`web/mdedit.mjs`):
+   formatted as they will read, or their source (`⌘/`); no editor library, the browser's
+   contenteditable with atf's renderer one way and a serializer back to Markdown the other.
 3. **Ask.** Questions on a line, a note or text, waiting and answered in place, as dialogues (the follow-ups in them);
    the ask agent's pane in atf-web's terminal panel; the peek popover; open in the editor
    (`atf.edit`). The agent turns an answer into a review comment when asked (`fr comment`,

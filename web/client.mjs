@@ -4,6 +4,7 @@
 // src/model.mjs); the same files as the terminal viewer, so the two agree.
 import { el, hunkTable, codeTable } from './diff.mjs';
 import { linesOf, lineText, lineElement, norm } from './lines.mjs';
+import { markdownField } from './mdedit.mjs';
 
 const NAME = 'feature-review';
 const css = () => {
@@ -337,7 +338,7 @@ export default function mount(host, atf) {
     if (back) (was?.isConnected ? was : detail).focus({ preventScroll: true });
   }
   peekPane.addEventListener('keydown', (e) => {
-    if (e.target.closest('input, textarea')) return;
+    if (e.target.closest('input, textarea, [contenteditable]')) return;
     if (navKey(e)) return e.preventDefault(), e.stopPropagation();
     if (e.metaKey || e.ctrlKey || e.altKey || !peeked) return;
     const body = peekPane.querySelector('.fr-peek-body');
@@ -1179,10 +1180,13 @@ export default function mount(host, atf) {
   const withKey = (label, k) => [label, el('kbd', { class: 'fr-key' }, k)];
   /** Sent: the keys back to the review pane, where the cursor is (the field that had them is gone; a terminal shown may have taken them). */
   const backToCursor = () => setTimeout(() => detail.isConnected && detail.focus({ preventScroll: true }), 150);
-  /** A text field to write in: its buttons send it (each with its key), esc cancels. */
-  function editor(text, onSave, label = 'Save', { more = [], placeholder = 'Your comment (Markdown is fine).' } = {}) {
-    const ta = el('textarea', { class: 'fr-ta', rows: 3, placeholder });
-    ta.value = text ?? '';
+  /**
+   * A field to write in, Markdown (web/mdedit.mjs: formatted as it will read, or its
+   * source): its buttons send it (each with its key), esc cancels.
+   */
+  function editor(text, onSave, label = 'Save', { more = [], placeholder = 'Your comment.' } = {}) {
+    const field = markdownField({ el, render: (t) => atf.render.markdown(t), text: text ?? '', placeholder });
+    const ta = { get value() { return field.value(); }, focus: () => field.focus() };
     const save = async () => {
       if (!ta.value.trim()) return ta.focus();
       saveBtn.disabled = true;
@@ -1201,8 +1205,8 @@ export default function mount(host, atf) {
         else backToCursor();
       } }, SEND_KEYS[i + 1] ? withKey(l, SEND_KEYS[i + 1]) : l),
     );
-    const box = el('div', { class: 'fr-editor' }, ta, el('div', { class: 'fr-editor-bar' }, saveBtn, others, el('button', { class: 'btn', onclick: () => (redrawKeep(), detail.focus()) }, withKey('Cancel', 'esc'))));
-    ta.addEventListener('keydown', (e) => {
+    const box = el('div', { class: 'fr-editor' }, field.box, el('div', { class: 'fr-editor-bar' }, saveBtn, others, el('button', { class: 'btn', onclick: () => (redrawKeep(), detail.focus()) }, withKey('Cancel', 'esc'))));
+    box.addEventListener('keydown', (e) => {
       e.stopPropagation();
       if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
         e.preventDefault();
@@ -1229,7 +1233,7 @@ export default function mount(host, atf) {
     const comment = (t) => post('comment', { at, text: t });
     const ask = (t) => askAgent(t, { repo: at.repo, file: at.file, side, line, quote: at.quote, hunk: u.h.key }, target);
     td.closest('tr').after(
-      el('tr', { class: 'fr-below' }, el('td', { colspan: cols }, askFirst ? editor('', ask, 'Ask the review agent', { more: [coordinatorButton(target), ['Comment', comment]], placeholder: 'A question, or a comment (Markdown is fine).' }) : editor('', comment, 'Comment', { more: [['Ask the review agent', ask], coordinatorButton(target)], placeholder: 'A comment, or a question (Markdown is fine).' }))),
+      el('tr', { class: 'fr-below' }, el('td', { colspan: cols }, askFirst ? editor('', ask, 'Ask the review agent', { more: [coordinatorButton(target), ['Comment', comment]], placeholder: 'A question, or a comment.' }) : editor('', comment, 'Comment', { more: [['Ask the review agent', ask], coordinatorButton(target)], placeholder: 'A comment, or a question.' }))),
     );
   }
 
@@ -1286,7 +1290,7 @@ export default function mount(host, atf) {
     detail.querySelector('.fr-ask-field')?.remove();
     // a follow-up goes to the review agent, who answered; a question, to either
     const more = label === 'Ask the review agent' ? [coordinatorButton(target)] : [];
-    const box = el('div', { class: 'fr-ask-field' }, editor('', (t) => askAgent(t, at, target), label, { more, placeholder: 'A question (Markdown is fine).' }));
+    const box = el('div', { class: 'fr-ask-field' }, editor('', (t) => askAgent(t, at, target), label, { more, placeholder: 'A question.' }));
     node.after(box);
     return box;
   }
@@ -1350,7 +1354,7 @@ export default function mount(host, atf) {
           [el('span', { class: 'meta' }, when(x.at)), el('span', { class: 'fr-grow' }), deleteLink(e ? 'this question and its answer' : 'this question', e ? 'answer-delete' : 'question-delete', e ? e.$id : x.id)],
           // asked on a line of text (or, earlier, on text selected), shown elsewhere than under it: that text
           msgs.length === 0 && !inPlace && x.line == null ? quote(x.prose || x.quote) : null,
-          el('div', { class: 'fr-msg-body fr-msg-text' }, x.question),
+          el('div', { class: 'fr-msg-body fr-msg-text' }, md(x.question ?? '')), // written in the Markdown field
         ),
       );
       if (e) msgs.push(answer(e));
@@ -1367,7 +1371,7 @@ export default function mount(host, atf) {
     else {
       const e = exps[start.i] ?? {};
       id = `explain:${start.i}`;
-      msgs.push(msg('Question', 'fr-msg-you', [el('span', { class: 'fr-grow' }), e.$id ? deleteLink('this question and its answer', 'answer-delete', e.$id) : null], el('div', { class: 'fr-msg-body fr-msg-text' }, e.question ?? '')));
+      msgs.push(msg('Question', 'fr-msg-you', [el('span', { class: 'fr-grow' }), e.$id ? deleteLink('this question and its answer', 'answer-delete', e.$id) : null], el('div', { class: 'fr-msg-body fr-msg-text' }, md(e.question ?? ''))));
       msgs.push(answer(e));
       last = id;
       lastText = `${e.question ?? ''}\n\nthe answer:\n${e.answer ?? ''}`;
@@ -2341,6 +2345,7 @@ export default function mount(host, atf) {
     ['p', 'peek at what the cursor’s line points at (a line of code: its whole file); in the peek: n N or 1-9 another place, ⏎ go there, o editor, esc close. A link or a cited place: click it (⌘-click a link: go there)'],
     ['o', 'open the hunk in your editor (atf-web’s terminal panel)'],
     ['click a line number', 'comment on that line'],
+    ['in a comment or question', 'Markdown, formatted as you write: # - 1. > ``` at a line’s start, **bold** *italic* `code` [text](url) as you close them; ⌘B ⌘I ⌘E code ⌘K link ⇧⌘X struck ⇧⌘8 list ⇧⌘7 numbered ⇧⌘9 quote ⌥⌘1-3 heading (⌥⌘0 text) ⇧⌘E code block (its language: the field in the toolbar, or click its label), ↑ ↓ out of a code block or table to a new line before or after it, tab indents a list item; ⌘/ the Markdown source ⇄ formatted'],
     ['⏎ / l', 'from the list into the detail'],
     ['J K · 1-9 (in the list)', 'the next, the previous section; the section with that number in the index above the list'],
     ['/ (in the list)', 'filter the list (esc clears it, ⏎ or ↓ into the list)'],
@@ -2362,7 +2367,7 @@ export default function mount(host, atf) {
   // Tab, shift-Tab: between the panes (the list, the review, the peek when open), not
   // through every button; in a text field, Tab stays the field's
   function cyclePanes(e) {
-    if (e.key !== 'Tab' || e.metaKey || e.ctrlKey || e.altKey || e.target.closest('input, textarea, select')) return false;
+    if (e.key !== 'Tab' || e.metaKey || e.ctrlKey || e.altKey || e.target.closest('input, textarea, select, [contenteditable]')) return false;
     const panes = [explorer, detail, ...(peekPane.hidden ? [] : [peekPane])];
     const at = panes.findIndex((p) => p.contains(document.activeElement));
     const next = panes[(Math.max(0, at) + (e.shiftKey ? -1 : 1) + panes.length) % panes.length];
@@ -2441,7 +2446,7 @@ export default function mount(host, atf) {
     if (done) e.preventDefault(), e.stopPropagation();
   });
   detail.addEventListener('keydown', (e) => {
-    if (e.target.closest('input, textarea, select')) return;
+    if (e.target.closest('input, textarea, select, [contenteditable]')) return;
     let done = common(e);
     if (!done && !e.metaKey && !e.ctrlKey && !e.altKey) {
       done = true;

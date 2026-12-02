@@ -122,11 +122,12 @@ export default function routes(atf, { feedbackFile = null } = {}) {
     'POST comment': (q, { root, at, text: t } = {}) => {
       const a = at ?? {};
       const where = { repo: str(a.repo, 'repo'), file: str(a.file, 'file'), side: a.side === 'old' ? 'old' : 'new', line: Number.isInteger(a.line) ? a.line : null, quote: typeof a.quote === 'string' ? a.quote : null, hunk: typeof a.hunk === 'string' ? a.hunk : null };
-      return change(root, (st) => ({ comment: addComment(st, where, text(t)) }));
+      // written in the Markdown field: Markdown, shown rendered (fr too)
+      return change(root, (st) => ({ comment: addComment(st, { ...where, md: true }, text(t)) }));
     },
     /** POST comment-edit {root, id, text}. */
     'POST comment-edit': (q, { root, id, text: t } = {}) => change(root, (st) => {
-      if (!editComment(st, str(id, 'id'), text(t))) throw bad('no such comment');
+      if (!editComment(st, str(id, 'id'), text(t), true)) throw bad('no such comment');
     }),
     /** POST comment-delete {root, id}. */
     'POST comment-delete': (q, { root, id } = {}) => change(root, (st) => deleteComment(st, str(id, 'id'))),

@@ -48,7 +48,17 @@ writes the same files as `fr`, so the two agree and you can switch between them.
   hunk under the cursor (`J` `K` move it, a click puts it there) and goes on to the next
   one not reviewed; `n` (or *Next not reviewed*) goes there in reading order, across
   groups. **Comments:** click a line number; a file's view has *Comment on the file*;
-  each comment can be edited or deleted. **Feedback:** the `!` on a note, a hunk or a
+  each comment can be edited or deleted. A comment (and a question) is Markdown, written
+  formatted as it will read: a toolbar (bold, italic, struck, code, link, heading, lists,
+  quote, code block) with its keys (`?` lists them), and Markdown typed in it formats as
+  you go (`## ` a heading, `- ` a list, `> ` a quote, ```` ``` ```` a code block,
+  `**bold**`, `` `code` ``, `[text](url)`); pasted Markdown comes in formatted, pasted code as a code block with its lines as they were. The
+  toolbar lights what is on where the caret is. A code block is highlighted as you write
+  in it, in its language (```` ```java ````, or the *language* field the toolbar shows in a
+  code block; its label in the corner opens it too); `↑` on its first line or `↓` on its
+  last adds a line before or after it to write on. *Markdown*
+  (`⌘/`) switches to its source and back; the field remembers which you used. Comments
+  written there are kept as Markdown, and `fr` shows them rendered too. **Feedback:** the `!` on a note, a hunk or a
   group (or `!` on the cursor's hunk): helped, missing or wrong, into the log `fr
   feedback` reads.
 - **Asking the agent:** the same agent as `fr`'s `A` (`agent.*` in `fr config`), run

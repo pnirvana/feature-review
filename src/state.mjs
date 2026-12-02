@@ -94,9 +94,10 @@ export function questionPlace(st, ann, id) {
   return null;
 }
 
-export function editComment(st, id, text) {
+/** md: the new text is Markdown (written in the web's Markdown field); else it stays as it was. */
+export function editComment(st, id, text, md = false) {
   const c = st.comments.find((x) => x.id === id);
-  if (c) (c.text = text), (c.edited = new Date().toISOString());
+  if (c) (c.text = text), (c.edited = new Date().toISOString()), md && (c.md = true);
   return c;
 }
 

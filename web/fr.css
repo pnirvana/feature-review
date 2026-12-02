@@ -247,7 +247,8 @@ td.fr-num[data-line]:hover { color: var(--accent); background: color-mix(in srgb
 .fr-who { font-weight: 600; }
 .fr-msg-you .fr-who { color: var(--mauve); }
 .fr-msg-agent .fr-who { color: var(--teal, var(--green)); }
-.fr-msg-text { white-space: pre-wrap; font-weight: 500; }
+.fr-msg-text { font-weight: 500; }
+.fr-msg-text .md > :first-child { margin-top: 0; } .fr-msg-text .md > :last-child { margin-bottom: 0; }
 .fr-msg-body > :first-child { margin-top: 0; }
 .fr-msg-body > :last-child { margin-bottom: 0; }
 .fr-msg-about { margin-top: 4px; }
@@ -322,3 +323,36 @@ tr.fr-above > td { padding: 0; }
 .fr-find-mode, .fr-find-count, .fr-find .fr-mini { white-space: nowrap; flex-shrink: 0; }
 ::highlight(fr-find) { background-color: color-mix(in srgb, var(--yellow) 35%, transparent); color: var(--fg); }
 ::highlight(fr-find-cur) { background-color: var(--peach, var(--yellow)); color: var(--bg); }
+
+/* the Markdown field (web/mdedit.mjs): formatted as it will read, or its source */
+.fr-md { border: 1px solid var(--accent); border-radius: var(--radius); background: var(--bg); }
+.fr-md-bar { display: flex; align-items: center; gap: 2px; padding: 3px 4px; border-bottom: 1px solid var(--line); }
+.fr-md-tools { display: flex; flex-wrap: wrap; gap: 2px; }
+.fr-md-tools.fr-md-off { opacity: .35; pointer-events: none; }
+.fr-md-tool, .fr-md-mode { font: inherit; font-size: 12px; min-width: 26px; padding: 1px 6px; border: 1px solid transparent; border-radius: var(--radius); background: transparent; color: var(--subtext0); cursor: pointer; }
+.fr-md-tool:hover, .fr-md-mode:hover { color: var(--fg); background: var(--hover); border-color: var(--line); }
+.fr-md-b { font-weight: 800; } .fr-md-i { font-style: italic; font-family: serif; } .fr-md-s { text-decoration: line-through; }
+.fr-md-mode { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.fr-md-rich { position: relative; max-width: none; min-height: 64px; max-height: 50vh; overflow: auto; padding: 4px 10px; outline: none; font-size: 13.5px; cursor: text; }
+.fr-md-rich > :first-child { margin-top: .2em; } .fr-md-rich > :last-child { margin-bottom: .2em; }
+.fr-md-rich.fr-md-empty::before { content: attr(data-placeholder); position: absolute; left: 10px; top: 6px; color: var(--fg-dim); pointer-events: none; }
+.fr-md-rich a { color: var(--blue); text-decoration: underline; cursor: text; }
+.fr-md .fr-md-src { border: 0; border-radius: 0 0 var(--radius) var(--radius); font-family: var(--mono); font-size: 12.5px; min-height: 90px; display: block; }
+.fr-md .fr-md-src:focus { outline: none; }
+.fr-md [hidden] { display: none !important; }
+/* what is on at the caret: lit in the toolbar */
+.fr-md-tool.fr-md-on { color: var(--fg); background: color-mix(in srgb, var(--accent) 28%, transparent); border-color: color-mix(in srgb, var(--accent) 60%, transparent); }
+/* a code block while writing: monospaced, labelled, marked while the caret is in it */
+.fr-md-rich pre { position: relative; font: 12.5px/1.55 var(--mono); white-space: pre-wrap; padding-top: 18px; }
+.fr-md-rich pre::before, .fr-md-rich pre[data-lang]::before { position: absolute; top: 2px; right: 8px; float: none; font: 600 10.5px/1.4 var(--ui); letter-spacing: .04em; text-transform: uppercase; color: var(--fg-dim); pointer-events: none; }
+.fr-md-rich pre::before { content: 'code'; }
+.fr-md-rich pre[data-lang]::before { content: 'code · ' attr(data-lang); }
+.fr-md-rich pre.fr-md-here { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.fr-md-rich pre.fr-md-here::before { color: var(--accent); }
+.fr-md-rich code { font-family: var(--mono); }
+/* a code block's language, in the toolbar while the caret is in one */
+.fr-md-lang { display: inline-flex; align-items: center; gap: 5px; margin-left: 8px; padding-left: 8px; border-left: 1px solid var(--line); font-size: 11.5px; color: var(--fg-dim); }
+.fr-md-lang-input { width: 110px; font: 12px var(--mono); padding: 1px 6px; background: var(--surface0); color: var(--fg); border: 1px solid var(--line); border-radius: var(--radius); }
+.fr-md-lang-input:focus { outline: none; border-color: var(--accent); }
+.fr-md-rich pre::before { cursor: pointer; pointer-events: auto; }
+.fr-md-rich pre:hover::before { color: var(--accent); }

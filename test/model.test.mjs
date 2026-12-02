@@ -92,6 +92,7 @@ test('the server part writes what fr writes: marks, comments, feedback; nothing 
   const l = h.lines.find(([t]) => t !== '-');
   const { comment } = await r['POST comment']({}, { root: known.root, at: { repo: f.repo, file: f.file, side: 'new', line: l[3], quote: l[1], hunk: h.key }, text: 'here?' });
   assert.equal(readState(dir).comments.find((c) => c.id === comment.id).text, 'here?');
+  assert.equal(readState(dir).comments.find((c) => c.id === comment.id).md, true); // written in the Markdown field
   await r['POST comment-edit']({}, { root: known.root, id: comment.id, text: 'here!' });
   assert.equal(readState(dir).comments.find((c) => c.id === comment.id).text, 'here!');
   await r['POST comment-delete']({}, { root: known.root, id: comment.id });
@@ -206,4 +207,14 @@ test('without workspace sessions (an older atf-web): asking says why, nothing ke
   const before = readState(dir).questions.length;
   await assert.rejects(async () => r['POST ask']({}, { root: known.root, question: 'x?', at: {}, target: null }), /workspace sessions/);
   assert.equal(readState(dir).questions.length, before);
+});
+
+test('the Markdown field: pasted code is told from prose and Markdown', async () => {
+  const { looksLikeCode } = await import('../web/mdedit.mjs');
+  assert.equal(looksLikeCode('public int add(int a, int b) {\n    return a + b;\n}'), true);
+  assert.equal(looksLikeCode('replicas: 3\nresources:\n  limits:\n    cpu: 1'), true);
+  assert.equal(looksLikeCode('one line();'), false);
+  assert.equal(looksLikeCode('A sentence that wraps\nonto a second line.'), false);
+  assert.equal(looksLikeCode('- a list;\n- of things;'), false);
+  assert.equal(looksLikeCode('```java\nint x;\n```'), false); // Markdown: formatted as such
 });
