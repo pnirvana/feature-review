@@ -1258,7 +1258,7 @@ export default function mount(host, atf) {
     );
     if (!h) {
       const what = f.binary ? 'a binary file' : f.status === 'R' ? `renamed from ${f.old}` : f.status === 'D' ? 'deleted' : 'no lines changed';
-      return el('div', { class: `fr-hunk ${marked(unit) ? 'fr-reviewed' : ''}`, dataset: { unit } }, head, testIntentsView(unit), el('div', { class: 'fr-whole meta' }, what), notesOf(unit));
+      return withIntents(unit, el('div', { class: `fr-hunk ${marked(unit) ? 'fr-reviewed' : ''}`, dataset: { unit } }, head, el('div', { class: 'fr-whole meta' }, what), notesOf(unit)));
     }
     const callouts = m.callouts[h.key] ?? [];
     const comments = m.state.comments.filter((c) => c.repo === f.repo && c.file === f.file && c.loc && c.loc.line != null);
@@ -1294,7 +1294,7 @@ export default function mount(host, atf) {
     });
     // notes whose line this view does not show: under the hunk, never lost
     const rest = [...callouts.filter((c) => !used.has(c.key)).map(calloutView), ...comments.filter((c) => !used.has(c.id)).map(commentView), ...lineQs.filter((q) => !used.has(q.id) && q.hunk === h.key).map(qaView)];
-    return el('div', { class: `fr-hunk ${marked(unit) ? 'fr-reviewed' : ''} ${notesOff.has(unit) ? 'fr-notes-off' : ''}`, dataset: { unit } }, head, testIntentsView(unit), el('div', { class: 'fr-table-wrap' }, table), rest, notesOf(unit));
+    return withIntents(unit, el('div', { class: `fr-hunk ${marked(unit) ? 'fr-reviewed' : ''} ${notesOff.has(unit) ? 'fr-notes-off' : ''}`, dataset: { unit } }, head, el('div', { class: 'fr-table-wrap' }, table), rest, notesOf(unit)));
   }
   const notesOf = (unit) => {
     const ns = (M().notes[unit] ?? []).filter((n) => n.kind !== 'test');
@@ -1342,23 +1342,28 @@ export default function mount(host, atf) {
       }),
     );
   }
-  /** The hint over a test's method in the diff: which test it is, what it should show. */
+  /** A hunk with its tests' intents over it (outside its card: its header stays with its code). */
+  function withIntents(unit, hunk) {
+    const box = testIntentsView(unit);
+    return box ? el('div', { class: 'fr-unit' }, box, hunk) : hunk;
+  }
+  /** The hint over a test's method in the diff: which test it is, what it should show, what it asserts. */
   function testHint(n) {
     const t = list(A(), 'tests')[n.i] ?? {};
     return el(
       'div',
       { class: 'fr-test-hint fr-l-agent', title: 'this test’s intent: above the diff', onclick: (e) => {
-        const box = e.currentTarget.closest('.fr-hunk')?.querySelector(`.fr-test[data-test="${n.i}"]`);
+        const box = e.currentTarget.closest('.fr-unit')?.querySelector(`.fr-test[data-test="${n.i}"]`);
         if (box) box.scrollIntoView({ block: 'center', behavior: 'smooth' }), box.classList.add('fr-flash'), setTimeout(() => box.classList.remove('fr-flash'), 1200);
       } },
-      el('span', { class: 'fr-test-hint-k' }, 'test'),
-      el('span', { class: 'fr-test-hint-name' }, t.name ?? ''),
-      t.behaviour ? el('span', { class: 'fr-test-hint-should' }, ` — ${String(t.behaviour).replace(/\s+/g, ' ')}`) : null,
+      el('div', { class: 'fr-test-hint-head' }, el('span', { class: 'fr-test-hint-k' }, 'test'), el('span', { class: 'fr-test-hint-name' }, t.name ?? '')),
+      t.behaviour ? el('div', { class: 'fr-test-hint-row' }, el('span', { class: 'fr-test-k' }, 'should'), el('span', {}, String(t.behaviour).replace(/\s+/g, ' '))) : null,
+      t.asserts ? el('div', { class: 'fr-test-hint-row' }, el('span', { class: 'fr-test-k' }, 'asserts'), el('span', {}, String(t.asserts).replace(/\s+/g, ' '))) : null,
     );
   }
   /** From a test's intent to its method's line in the diff. */
   function toTestLine(from, m) {
-    const row = from.closest('.fr-hunk')?.querySelector(`td.fr-num[data-side="${m.side}"][data-line="${m.line}"]`)?.closest('tr');
+    const row = from.closest('.fr-unit')?.querySelector(`td.fr-num[data-side="${m.side}"][data-line="${m.line}"]`)?.closest('tr');
     if (!row) return;
     row.scrollIntoView({ block: 'center', behavior: 'smooth' });
     row.classList.add('fr-flash');
