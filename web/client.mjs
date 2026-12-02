@@ -569,6 +569,21 @@ export default function mount(host, atf) {
     const want = explorer.scrollTop + (r.top - box.top) - (explorer.clientHeight - r.height) / 2;
     explorer.scrollTop = Math.max(0, want);
   }
+  /**
+   * A jump within the page (from a test's intent to its method, and back): there in the
+   * middle of the pane, the cursor on its first line, the keys in the pane, and recorded
+   * (back returns). Picking an entry, a link, ⏎ in the peek, n do the same through select.
+   */
+  function jumpTo(node) {
+    if (!node?.isConnected) return;
+    recordPlace();
+    // (the cursor where the content has it: the smooth scroll does not change that)
+    cursorTo(node);
+    detail.focus({ preventScroll: true });
+    node.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    node.classList.add('fr-flash');
+    setTimeout(() => node.classList.remove('fr-flash'), 1200);
+  }
   /** Where the reader looks: the start of `node` at the middle of the review pane (or as near as the page above allows). */
   function toMiddle(node) {
     if (!node) return;
@@ -1328,7 +1343,7 @@ export default function mount(host, atf) {
             'div',
             { class: 'fr-test-head' },
             el('span', { class: 'fr-test-name' }, t.name ?? where(n.res, t.ref)),
-            m ? el('span', { class: 'fr-link fr-test-at meta', title: 'its method, in the diff below', onclick: (e) => toTestLine(e.currentTarget, m) }, `line ${m.line}`) : null,
+            m ? el('span', { class: 'fr-link fr-test-at meta', title: 'its method, in the diff below', onclick: (e) => (e.stopPropagation(), toTestLine(e.currentTarget, m)) }, `line ${m.line}`) : null,
             el('span', { class: 'fr-grow' }),
             openLink(`test:${n.i}`),
             askLink((x) => askOnNote(x, `test:${n.i}`)),
@@ -1353,8 +1368,8 @@ export default function mount(host, atf) {
     return el(
       'div',
       { class: 'fr-test-hint fr-l-agent', title: 'this test’s intent: above the diff', onclick: (e) => {
-        const box = e.currentTarget.closest('.fr-unit')?.querySelector(`.fr-test[data-test="${n.i}"]`);
-        if (box) box.scrollIntoView({ block: 'center', behavior: 'smooth' }), box.classList.add('fr-flash'), setTimeout(() => box.classList.remove('fr-flash'), 1200);
+        e.stopPropagation(); // (the pane's click would put the cursor back here)
+        jumpTo(e.currentTarget.closest('.fr-unit')?.querySelector(`.fr-test[data-test="${n.i}"]`));
       } },
       el('div', { class: 'fr-test-hint-head' }, el('span', { class: 'fr-test-hint-k' }, 'test'), el('span', { class: 'fr-test-hint-name' }, t.name ?? '')),
       t.behaviour ? el('div', { class: 'fr-test-hint-row' }, el('span', { class: 'fr-test-k' }, 'should'), el('span', {}, String(t.behaviour).replace(/\s+/g, ' '))) : null,
@@ -1364,10 +1379,7 @@ export default function mount(host, atf) {
   /** From a test's intent to its method's line in the diff. */
   function toTestLine(from, m) {
     const row = from.closest('.fr-unit')?.querySelector(`td.fr-num[data-side="${m.side}"][data-line="${m.line}"]`)?.closest('tr');
-    if (!row) return;
-    row.scrollIntoView({ block: 'center', behavior: 'smooth' });
-    row.classList.add('fr-flash');
-    setTimeout(() => row.classList.remove('fr-flash'), 1200);
+    jumpTo(row);
   }
 
   /** What a citation points at: its hunks (the cited lines highlighted), or the cited code. */
