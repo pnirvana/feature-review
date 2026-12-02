@@ -356,3 +356,11 @@ tr.fr-above > td { padding: 0; }
 .fr-md-lang-input:focus { outline: none; border-color: var(--accent); }
 .fr-md-rich pre::before { cursor: pointer; pointer-events: auto; }
 .fr-md-rich pre:hover::before { color: var(--accent); }
+
+/* coverage of an added line (JaCoCo), right after its number, as fr shows it */
+.fr-has-cov td.fr-num { width: 5.4em; }
+.fr-split.fr-has-cov td.fr-num { width: 4.8em; }
+.fr-cov { display: inline-block; width: 1.1em; margin-left: 3px; text-align: center; font-size: 13px; line-height: 1; cursor: help; }
+.fr-cov-covered { color: var(--green); }
+.fr-cov-partly { color: var(--yellow); }
+.fr-cov-missed { color: var(--red); font-weight: 700; }

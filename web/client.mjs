@@ -718,7 +718,7 @@ export default function mount(host, atf) {
     if (!u) return;
     notesOff.has(u) ? notesOff.delete(u) : notesOff.add(u);
     h.classList.toggle('fr-notes-off', notesOff.has(u));
-    const n = h.querySelectorAll('.fr-l-agent, .fr-l-fr, .fr-l-coverage, .fr-l-questions').length;
+    const n = h.querySelectorAll('.fr-l-agent, .fr-l-fr, .fr-l-coverage:not(.fr-cov), .fr-l-questions').length;
     const t = h.querySelector('.fr-notes-toggle');
     if (t) t.textContent = notesOff.has(u) ? `notes (${n} hidden)` : 'notes';
     linesKey = '';
@@ -1514,6 +1514,7 @@ export default function mount(host, atf) {
     const table = hunkTable(atf, f, h, {
       layout,
       focus,
+      cover: coverOf(f),
       above: (l) => hints.filter(({ n, m }) => !hinted.has(n.i) && on(l, m.side) === m.line && hinted.add(n.i)).map(({ n }) => testHint(n)),
       below: (l) => {
         const out = [];
@@ -1537,6 +1538,35 @@ export default function mount(host, atf) {
     const rest = [...callouts.filter((c) => !used.has(c.key)).map(calloutView), ...comments.filter((c) => !used.has(c.id)).map(commentView), ...lineQs.filter((q) => !used.has(q.id) && q.hunk === h.key).map(qaView)];
     return withIntents(unit, el('div', { class: `fr-hunk ${marked(unit) ? 'fr-reviewed' : ''} ${notesOff.has(unit) ? 'fr-notes-off' : ''}`, dataset: { unit } }, head, el('div', { class: 'fr-table-wrap' }, table), rest, notesOf(unit)));
   }
+  /**
+   * The coverage dot of an added line (JaCoCo, as fr shows it): null when the file has no
+   * report, or the report is older than the file (its lines may have moved: fr says so).
+   */
+  const coverOf = (f) => {
+    const c = f.coverage;
+    if (!c || c.stale) return null;
+    return (l) => {
+      const state = c.lines[l.new];
+      if (!state) return null;
+      const b = c.branches[l.new];
+      const title =
+        state === 'covered' ? 'covered: a test runs this line (JaCoCo)'
+        : state === 'partly' ? `partly covered: ${b ? `${b.missed} of ${b.missed + b.taken} branches` : 'some branches'} not taken by any test (JaCoCo)`
+        : 'not covered: no test runs this line (JaCoCo)';
+      return { state, title };
+    };
+  };
+  /** Where a JVM file's coverage comes from (its service's JaCoCo reports, as fr's service heading says), or that there is none. */
+  const coverageNote = (f) => {
+    const r = M().repos.find((x) => x.name === f.repo)?.coverage;
+    // (a test is not what coverage measures)
+    if (!r || !/\.(java|kt|groovy|scala)$/.test(f.file) || /(^|\/)src\/(test|it|integrationTest)\/|(Test|Tests|Spec|IT)\.\w+$/.test(f.file)) return null;
+    if (!r.reports) return el('span', { class: 'meta fr-l-coverage', title: 'no JaCoCo report in this service: build it with JaCoCo to see which changed lines a test runs' }, 'no coverage report');
+    const h = Math.max(0, Date.now() - r.newest) / 3600000;
+    const age = h < 1 ? `${Math.round(h * 60)}m` : h < 48 ? `${Math.round(h)}h` : `${Math.round(h / 24)}d`;
+    const legend = '● a test runs the line · ◐ some of its branches not · ○ no test runs it';
+    return el('span', { class: 'meta fr-l-coverage', title: `JaCoCo, ${r.reports} report${r.reports === 1 ? '' : 's'} in ${f.repo}, the newest ${age} old\n${legend}` }, `coverage ${age} old`);
+  };
   const notesOf = (unit) => {
     const ns = (M().notes[unit] ?? []).filter((n) => n.kind !== 'test');
     return ns.length ? el('div', { class: 'fr-notes fr-l-agent' }, ns.map(noteView)) : null;
@@ -1944,7 +1974,7 @@ export default function mount(host, atf) {
       'div',
       { class: 'fr-doc' },
       h2(f.file.split('/').pop(), el('span', { class: 'meta' }, `  ${f.repo}/${f.file.split('/').slice(0, -1).join('/')}`)),
-      el('div', { class: 'fr-meta' }, f.status !== 'M' ? badge(f.status === 'A' ? 'new' : f.status === 'D' ? 'deleted' : `renamed from ${f.old}`) : null, el('span', { class: 'fr-add-n' }, `+${f.add}`), el('span', { class: 'fr-del-n' }, `−${f.del}`), el('span', { class: 'meta' }, progressText(units)), ...f.signals.map((s) => el('span', { class: `fr-l-${signalLayerOf(s)}`, title: s.text }, badge(s.label, s.level === 'fact' ? 'fr-b-fact' : 'fr-b-fr'))), el('span', { class: 'fr-grow' }), el('button', { class: 'btn', onclick: (e) => e.currentTarget.closest('.fr-meta').after(editor('', (t) => post('comment', { at: { repo: f.repo, file: f.file, side: 'new', line: null }, text: t }), 'Comment')) }, 'Comment on the file'), markButton(units, 'File reviewed', 'V')),
+      el('div', { class: 'fr-meta' }, f.status !== 'M' ? badge(f.status === 'A' ? 'new' : f.status === 'D' ? 'deleted' : `renamed from ${f.old}`) : null, el('span', { class: 'fr-add-n' }, `+${f.add}`), el('span', { class: 'fr-del-n' }, `−${f.del}`), el('span', { class: 'meta' }, progressText(units)), ...f.signals.map((s) => el('span', { class: `fr-l-${signalLayerOf(s)}`, title: s.text }, badge(s.label, s.level === 'fact' ? 'fr-b-fact' : 'fr-b-fr'))), coverageNote(f), el('span', { class: 'fr-grow' }), el('button', { class: 'btn', onclick: (e) => e.currentTarget.closest('.fr-meta').after(editor('', (t) => post('comment', { at: { repo: f.repo, file: f.file, side: 'new', line: null }, text: t }), 'Comment')) }, 'Comment on the file'), markButton(units, 'File reviewed', 'V')),
       fileComments.map(commentView),
       units.map((u) => unitView(u)),
     );

@@ -60,7 +60,7 @@ export async function loadReview(dir) {
 /**
  * - repos: [{name, error?, branch, base, baseRef, head, dirty}]
  * - files: in reading order per repository: [{fid, repo, file, old, status, binary?, add,
- *   del, dirty, key, signals, hunks: [{key, id (gateway:H3), header, oldStart, newStart,
+ *   del, dirty, key, signals, coverage (of its changed lines: JaCoCo), hunks: [{key, id (gateway:H3), header, oldStart, newStart,
  *   lines: [[t, s, old, new]], signals, mechanical}]}]
  * - groups: [{i (in ann.groups), gid, units, parts: [{i, res}], verified}]; ungrouped: [unit]
  * - order: the units in reading order ([{unit, fid, group}]): "next not reviewed"
@@ -72,6 +72,16 @@ export async function loadReview(dir) {
  * - state: {marks: [unit], comments: [{…, loc}], questions, waiting: [id]}
  * - check: {errors, warnings, stale, annError}
  */
+/** A file's coverage (JaCoCo, src/coverage.mjs) as JSON: {stale, lines: {n: covered|partly|missed}, branches: {n: {missed, taken}}} | null. */
+const coverageOf = (c) => (c ? { stale: Boolean(c.stale), lines: Object.fromEntries(c.lines ?? []), branches: Object.fromEntries(c.branches ?? []) } : null);
+
+/** A service's coverage reports, for its files: {reports, newest} (none: JVM code changed and no report), or null (no JVM code). */
+function reportsOf(ws, r) {
+  if (!r.files.some((f) => /\.(java|kt|groovy|scala)$/.test(f.file))) return null;
+  const reps = ws.signals?.reports?.get(r.name) ?? [];
+  return { reports: reps.length, newest: reps.length ? Math.max(...reps.map((x) => x.mtime)) : null };
+}
+
 export function toModel(ws, st, checked, annError = null) {
   const ids = new Map(unitIds(ws).map((u) => [u.unit, u.id]));
   const sig = ws.signals ?? { units: new Map(), files: new Map(), mechanical: new Set() };
@@ -89,6 +99,7 @@ export function toModel(ws, st, checked, annError = null) {
       key: f.key,
       id: f.hunks.length ? null : ids.get(f.key),
       signals: sig.files.get(fid(f)) ?? [],
+      coverage: coverageOf(sig.coverage?.get(fid(f))),
       hunks: f.hunks.map((h) => ({
         key: h.key,
         id: ids.get(h.key),
@@ -137,7 +148,7 @@ export function toModel(ws, st, checked, annError = null) {
     name: ws.name,
     root: ws.root,
     single: Boolean(ws.single),
-    repos: ws.repos.map((r) => ({ name: r.name, path: path.relative(ws.root, r.dir) || '.', ...(r.error ? { error: r.error } : {}), branch: r.branch ?? null, base: r.base ?? null, baseRef: r.baseRef ?? null, head: r.head ?? null, dirty: r.dirty ?? 0 })),
+    repos: ws.repos.map((r) => ({ name: r.name, path: path.relative(ws.root, r.dir) || '.', ...(r.error ? { error: r.error } : {}), branch: r.branch ?? null, base: r.base ?? null, baseRef: r.baseRef ?? null, head: r.head ?? null, dirty: r.dirty ?? 0, coverage: reportsOf(ws, r) })),
     files,
     groups,
     ungrouped,

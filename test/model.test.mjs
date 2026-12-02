@@ -218,3 +218,23 @@ test('the Markdown field: pasted code is told from prose and Markdown', async ()
   assert.equal(looksLikeCode('- a list;\n- of things;'), false);
   assert.equal(looksLikeCode('```java\nint x;\n```'), false); // Markdown: formatted as such
 });
+
+test('coverage in the model: each changed file its lines (JaCoCo), each service its reports', async () => {
+  const d = makeSample(fs.mkdtempSync(path.join(os.tmpdir(), 'fr-cov-model-')));
+  const report = path.join(d, 'refund-service', 'target/site/jacoco/jacoco.xml');
+  fs.mkdirSync(path.dirname(report), { recursive: true });
+  fs.writeFileSync(report, '<?xml version="1.0"?><report name="r"><package name="shop/refund"><sourcefile name="RefundService.java"><line nr="4" mi="0" ci="3" mb="0" cb="0"/><line nr="5" mi="0" ci="4" mb="1" cb="1"/><line nr="7" mi="3" ci="0" mb="0" cb="0"/></sourcefile></package></report>');
+  const later = new Date(Date.now() + 60_000);
+  fs.utimesSync(report, later, later); // newer than the file: trusted
+  const m = await reviewModel(d);
+  const f = m.files.find((x) => x.file.endsWith('refund/RefundService.java'));
+  assert.equal(f.coverage.stale, false);
+  const added = f.hunks.flatMap((h) => h.lines).filter(([t]) => t === '+').map(([, , , n]) => n);
+  assert.ok(added.every((n) => n in f.coverage.lines), 'every added line has its state');
+  assert.ok(Object.values(f.coverage.lines).some((s) => s === 'partly'));
+  assert.deepEqual(Object.values(f.coverage.branches)[0], { missed: 1, taken: 1 });
+  assert.equal(m.repos.find((r) => r.name === 'refund-service').coverage.reports, 1);
+  assert.equal(m.repos.find((r) => r.name === 'gateway').coverage.reports, 0); // JVM code changed, no report
+  assert.equal(m.files.find((x) => x.repo === 'gateway' && /\.java$/.test(x.file)).coverage, null);
+  fs.rmSync(path.dirname(d), { recursive: true, force: true });
+});

@@ -41,7 +41,11 @@ writes the same files as `fr`, so the two agree and you can switch between them.
   **Whole review** (`w`) shows every change in reading order as one document; the list
   follows where you are. (The page calls the annotation file's `groups` *changes*.)
 - Diffs inline or side by side (`s`), highlighted, the notes under their lines and those
-  lines marked in the gutter. Links between parts of the review and hunk ids
+  lines marked in the gutter. **Coverage**, as in `fr`: a dot right after the number of an
+  added line, from the service's JaCoCo reports (● a test runs it, ◐ some of its branches
+  not, ○ none; hover for the branches), none when the report is older than the file (the
+  hunk says so); a file's page says how old the reports are, or that there are none. `f`
+  `3` (or *Layers*) hides them. Links between parts of the review and hunk ids
   (`gateway:H3`) select that part.
 - **Reviewing**, into the same `state.json` as `fr`: each hunk has a *Reviewed* switch, a
   group or file one for all of it (and the ○ beside an entry in the list). `v` marks the

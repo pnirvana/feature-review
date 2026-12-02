@@ -77,7 +77,7 @@ Each step is usable on its own.
    (`atf.edit`). The agent turns an answer into a review comment when asked (`fr comment`,
    Markdown, shown rendered and marked as written by the agent).
 4. **The rest.** fr's notes and coverage as layers to show or hide (built: `f`, `a`, `h`,
-   *Layers*), search (⌘K), the tasks that changed a file.
+   *Layers*; the coverage dots of added lines, as `fr`'s gutter), search (⌘K), the tasks that changed a file.
 
 Built: steps 1 to 3 (README.md, "In the browser: atf-web"; `web/`, `src/model.mjs`).
 Comments and questions on a line start with the mouse (a line number); `fr` keeps its

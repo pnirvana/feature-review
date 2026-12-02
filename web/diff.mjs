@@ -75,6 +75,9 @@ function highlighted(atf, file, hunk) {
   return lines;
 }
 
+/** fr's coverage dots: a test runs the line; some of its branches not; none. */
+const COVER_DOT = { covered: '●', partly: '◐', missed: '○' };
+
 const lineOn = (l, side) => (side === 'old' ? l.old : l.new);
 
 /**
@@ -83,15 +86,22 @@ const lineOn = (l, side) => (side === 'old' ? l.old : l.new);
  * its method), marked(l) → class or null (a gutter mark), focus: {side, from, to} (lines to
  * show highlighted).
  */
-export function hunkTable(atf, f, hunk, { layout = 'unified', below = () => [], above = () => [], marked = () => null, focus = null } = {}) {
+export function hunkTable(atf, f, hunk, { layout = 'unified', below = () => [], above = () => [], marked = () => null, cover = null, focus = null } = {}) {
   const lines = highlighted(atf, f.file, hunk);
   const split = layout === 'split';
   const cols = split ? 4 : 3;
-  const table = el('table', { class: `fr-diff ${split ? 'fr-split' : 'fr-unified'}` });
+  const table = el('table', { class: `fr-diff ${split ? 'fr-split' : 'fr-unified'} ${cover ? 'fr-has-cov' : ''}` });
+  // the coverage of an added line (cover(l) → {state, title}): a dot right after its number, as fr's
+  const dot = (l, side) => {
+    if (!cover || side !== 'new') return null;
+    const c = l?.t === '+' ? cover(l) : null;
+    // (an empty one where none: the numbers stay in one column)
+    return c ? el('span', { class: `fr-cov fr-cov-${c.state} fr-l-coverage`, title: c.title }, COVER_DOT[c.state]) : el('span', { class: 'fr-cov' });
+  };
   const focused = (l) => focus && (lineOn(l, focus.side) ?? -1) >= focus.from && lineOn(l, focus.side) <= focus.to;
   const cls = (l) => [l.t === '+' ? 'fr-add' : l.t === '-' ? 'fr-del' : 'fr-ctx', focused(l) ? 'fr-focus' : ''].join(' ');
   // a line number: clicking it comments on that line (side and line in its dataset)
-  const num = (n, l, side) => el('td', { class: `fr-num ${l ? marked(l) || '' : ''}`, ...(n == null ? {} : { dataset: { side, line: n }, title: 'comment on this line' }) }, n == null ? '' : String(n));
+  const num = (n, l, side) => el('td', { class: `fr-num ${l ? marked(l) || '' : ''}`, ...(n == null ? {} : { dataset: { side, line: n }, title: 'comment on this line' }) }, n == null ? '' : String(n), n == null ? null : dot(l, side));
   // (a line shown on both sides needs its own copy of the highlighted text)
   const code = (l, copy = false) => el('td', { class: `fr-code ${l ? cls(l) : 'fr-empty'}` }, l ? [el('span', { class: 'fr-sign' }, l.t === ' ' ? ' ' : l.t), l.node ? (copy ? l.node.cloneNode(true) : l.node) : l.s] : '');
   const after = (rows, ls) => {
