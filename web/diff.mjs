@@ -79,10 +79,11 @@ const lineOn = (l, side) => (side === 'old' ? l.old : l.new);
 
 /**
  * A hunk as a table. opts: layout ('unified'|'split'), below(l) → [Node] (what goes under
- * line l: callouts, comments), marked(l) → class or null (a gutter mark), focus: {side,
- * from, to} (lines to show highlighted).
+ * line l: callouts, comments), above(l) → [Node] (what goes over it: a test's intent over
+ * its method), marked(l) → class or null (a gutter mark), focus: {side, from, to} (lines to
+ * show highlighted).
  */
-export function hunkTable(atf, f, hunk, { layout = 'unified', below = () => [], marked = () => null, focus = null } = {}) {
+export function hunkTable(atf, f, hunk, { layout = 'unified', below = () => [], above = () => [], marked = () => null, focus = null } = {}) {
   const lines = highlighted(atf, f.file, hunk);
   const split = layout === 'split';
   const cols = split ? 4 : 3;
@@ -96,8 +97,12 @@ export function hunkTable(atf, f, hunk, { layout = 'unified', below = () => [], 
   const after = (rows, ls) => {
     for (const l of ls) for (const n of below(l)) table.append(el('tr', { class: 'fr-below' }, el('td', { colspan: cols }, n)));
   };
+  const before = (ls) => {
+    for (const l of ls) for (const n of above(l)) table.append(el('tr', { class: 'fr-below fr-above' }, el('td', { colspan: cols }, n)));
+  };
   if (!split) {
     for (const l of lines) {
+      before([l]);
       table.append(el('tr', { dataset: { old: l.old ?? '', new: l.new ?? '' } }, num(l.old, l, 'old'), num(l.new, l, 'new'), code(l)));
       after(table, [l]);
     }
@@ -107,6 +112,7 @@ export function hunkTable(atf, f, hunk, { layout = 'unified', below = () => [], 
   for (let i = 0; i < lines.length; ) {
     const l = lines[i];
     if (l.t === ' ') {
+      before([l]);
       table.append(el('tr', { dataset: { old: l.old, new: l.new } }, num(l.old, l, 'old'), code(l, true), num(l.new, l, 'new'), code(l)));
       after(table, [l]);
       i++;
@@ -116,6 +122,7 @@ export function hunkTable(atf, f, hunk, { layout = 'unified', below = () => [], 
     const add = [];
     while (i < lines.length && lines[i].t === '-') del.push(lines[i++]);
     while (i < lines.length && lines[i].t === '+') add.push(lines[i++]);
+    before([...del, ...add]);
     for (let k = 0; k < Math.max(del.length, add.length); k++) {
       const d = del[k];
       const a = add[k];

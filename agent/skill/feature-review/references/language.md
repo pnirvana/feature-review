@@ -32,7 +32,11 @@ reference. Writes: `names`, `tests`, and findings for names that lie about behav
 
 ## Tests
 
-1. Every new or changed test is a `tests` entry, with its name as written.
+1. Every new or changed test is a `tests` entry, with its name as written. Cite the
+   test method's own lines in `ref` (`"lines": "6-13"`, from its declaration to its
+   end), not its hunk: fr shows the intent over that method, where the reviewer reads
+   it. Cite the hunk only for a test that has no method of its own (a data file, a
+   snapshot).
 2. Does the name state a requirement (a subject, a condition, an expected outcome)?
    `testValidate2` and "should work" do not. Say so in `behaviour`.
 3. Does the body match the name? Read the assertions; write what they really check in

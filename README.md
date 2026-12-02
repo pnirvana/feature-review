@@ -79,6 +79,11 @@ writes the same files as `fr`, so the two agree and you can switch between them.
   `esc` closes. Links follow the same way: a click on a link (a finding, a change, a
   hunk id) or a cited place (dotted underline) peeks at it; ⌘-click on a link goes there
   at once.
+- **Test intents** come before the test's code: one box over the hunk lists each test there,
+  what it should show, what it asserts, and its flags that cite no line (those that do
+  are under their line). A test cited by its method's lines (not the whole hunk) also has
+  a hint over that method in the diff: its name and what it should show; a click goes to
+  its intent.
 - **Layers**, as in `fr`: *Layers* in the bar, or `f` then `1`-`5` shows or hides a kind
   of notes and their gutter marks (agent, fr, coverage, comments, questions; `f` `0`
   all); `a` hides the notes in and around the code (their gutter marks stay); `h` the

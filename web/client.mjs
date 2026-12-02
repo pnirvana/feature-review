@@ -1255,7 +1255,7 @@ export default function mount(host, atf) {
     );
     if (!h) {
       const what = f.binary ? 'a binary file' : f.status === 'R' ? `renamed from ${f.old}` : f.status === 'D' ? 'deleted' : 'no lines changed';
-      return el('div', { class: `fr-hunk ${marked(unit) ? 'fr-reviewed' : ''}`, dataset: { unit } }, head, el('div', { class: 'fr-whole meta' }, what), notesOf(unit));
+      return el('div', { class: `fr-hunk ${marked(unit) ? 'fr-reviewed' : ''}`, dataset: { unit } }, head, testIntentsView(unit), el('div', { class: 'fr-whole meta' }, what), notesOf(unit));
     }
     const callouts = m.callouts[h.key] ?? [];
     const comments = m.state.comments.filter((c) => c.repo === f.repo && c.file === f.file && c.loc && c.loc.line != null);
@@ -1264,9 +1264,13 @@ export default function mount(host, atf) {
     const used = new Set();
     const at = (c) => ({ side: c.place?.side ?? c.side, line: c.place?.line ?? c.to });
     const on = (l, side) => (side === 'old' ? l.old : l.new);
+    // over a test's method: which test it is
+    const hints = testsOf(h.key).map((n) => ({ n, m: methodOf(n) })).filter((x) => x.m);
+    const hinted = new Set();
     const table = hunkTable(atf, f, h, {
       layout,
       focus,
+      above: (l) => hints.filter(({ n, m }) => !hinted.has(n.i) && on(l, m.side) === m.line && hinted.add(n.i)).map(({ n }) => testHint(n)),
       below: (l) => {
         const out = [];
         for (const c of callouts) {
@@ -1287,12 +1291,76 @@ export default function mount(host, atf) {
     });
     // notes whose line this view does not show: under the hunk, never lost
     const rest = [...callouts.filter((c) => !used.has(c.key)).map(calloutView), ...comments.filter((c) => !used.has(c.id)).map(commentView), ...lineQs.filter((q) => !used.has(q.id) && q.hunk === h.key).map(qaView)];
-    return el('div', { class: `fr-hunk ${marked(unit) ? 'fr-reviewed' : ''} ${notesOff.has(unit) ? 'fr-notes-off' : ''}`, dataset: { unit } }, head, el('div', { class: 'fr-table-wrap' }, table), rest, notesOf(unit));
+    return el('div', { class: `fr-hunk ${marked(unit) ? 'fr-reviewed' : ''} ${notesOff.has(unit) ? 'fr-notes-off' : ''}`, dataset: { unit } }, head, testIntentsView(unit), el('div', { class: 'fr-table-wrap' }, table), rest, notesOf(unit));
   }
   const notesOf = (unit) => {
-    const ns = M().notes[unit] ?? [];
+    const ns = (M().notes[unit] ?? []).filter((n) => n.kind !== 'test');
     return ns.length ? el('div', { class: 'fr-notes fr-l-agent' }, ns.map(noteView)) : null;
   };
+  /** The tests a hunk holds (their intents), read before its code. */
+  const testsOf = (unit) => (M().notes[unit] ?? []).filter((n) => n.kind === 'test');
+  /** A test cited by its lines (its method), not by the whole hunk: where its hint goes. */
+  const methodOf = (n) => {
+    const t = list(A(), 'tests')[n.i];
+    return t?.ref && !t.ref.hunk && n.res?.ok && n.res.from != null ? { side: n.res.side, line: n.res.from } : null;
+  };
+  /** The test intents of a hunk, one box over its diff: what each test should show, what it asserts, its flags. */
+  function testIntentsView(unit) {
+    const ns = testsOf(unit);
+    if (!ns.length) return null;
+    const a = A();
+    return el(
+      'div',
+      { class: 'fr-tests fr-l-agent' },
+      el('div', { class: 'fr-tests-head' }, badge(ns.length === 1 ? 'test intent' : `test intents · ${ns.length}`), el('span', { class: 'meta' }, ' what the tests here should show, before their code')),
+      ns.map((n) => {
+        const t = list(a, 'tests')[n.i] ?? {};
+        const m = methodOf(n);
+        // the flags that cite no changed line (those that do are in the diff, under it)
+        const flags = list(t, 'flags').filter((f) => !list(f, 'refs').length);
+        const box = el(
+          'div',
+          { class: 'fr-test', dataset: { test: String(n.i) } },
+          el(
+            'div',
+            { class: 'fr-test-head' },
+            el('span', { class: 'fr-test-name' }, t.name ?? where(n.res, t.ref)),
+            m ? el('span', { class: 'fr-link fr-test-at meta', title: 'its method, in the diff below', onclick: (e) => toTestLine(e.currentTarget, m) }, `line ${m.line}`) : null,
+            el('span', { class: 'fr-grow' }),
+            openLink(`test:${n.i}`),
+            askLink((x) => askOnNote(x, `test:${n.i}`)),
+            fbButton(() => ({ about: 'agent:test' })),
+          ),
+          t.behaviour ? el('div', { class: 'fr-test-should' }, el('span', { class: 'fr-test-k meta' }, 'should'), md(t.behaviour)) : null,
+          t.asserts ? el('div', { class: 'fr-test-asserts' }, el('span', { class: 'fr-test-k meta' }, 'asserts'), md(t.asserts)) : null,
+          flags.length ? el('div', { class: 'fr-test-flags' }, flags.map((f) => el('div', { class: 'fr-test-flag' }, badge(String(f.kind ?? 'flag').replace(/[-_]/g, ' '), 'fr-b-medium'), f.note ? md(f.note) : null))) : null,
+        );
+        return [noteKeyed(box, `test:${n.i}`), ...qaUnder(`test:${n.i}`)];
+      }),
+    );
+  }
+  /** The hint over a test's method in the diff: which test it is, what it should show. */
+  function testHint(n) {
+    const t = list(A(), 'tests')[n.i] ?? {};
+    return el(
+      'div',
+      { class: 'fr-test-hint fr-l-agent', title: 'this test’s intent: above the diff', onclick: (e) => {
+        const box = e.currentTarget.closest('.fr-hunk')?.querySelector(`.fr-test[data-test="${n.i}"]`);
+        if (box) box.scrollIntoView({ block: 'center', behavior: 'smooth' }), box.classList.add('fr-flash'), setTimeout(() => box.classList.remove('fr-flash'), 1200);
+      } },
+      el('span', { class: 'fr-test-hint-k' }, 'test'),
+      el('span', { class: 'fr-test-hint-name' }, t.name ?? ''),
+      t.behaviour ? el('span', { class: 'fr-test-hint-should' }, ` — ${String(t.behaviour).replace(/\s+/g, ' ')}`) : null,
+    );
+  }
+  /** From a test's intent to its method's line in the diff. */
+  function toTestLine(from, m) {
+    const row = from.closest('.fr-hunk')?.querySelector(`td.fr-num[data-side="${m.side}"][data-line="${m.line}"]`)?.closest('tr');
+    if (!row) return;
+    row.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    row.classList.add('fr-flash');
+    setTimeout(() => row.classList.remove('fr-flash'), 1200);
+  }
 
   /** What a citation points at: its hunks (the cited lines highlighted), or the cited code. */
   function refBlock(res, raw = null, { units = true } = {}) {
