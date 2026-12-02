@@ -291,3 +291,5 @@ tr.fr-above > td { padding: 0; }
 .fr-test-hint-k { text-transform: uppercase; letter-spacing: .5px; font-size: 10.5px; font-weight: 700; color: var(--teal); }
 .fr-test-hint-name { font-weight: 600; color: var(--fg); }
 .fr-test-hint-should { overflow: hidden; text-overflow: ellipsis; }
+.fr-comment-change { margin-bottom: 2px; font-size: 13px; }
+.fr-comment-diff { margin: 6px 0; border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }

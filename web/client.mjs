@@ -482,7 +482,10 @@ export default function mount(host, atf) {
     ];
     out.push({ id: 's:questions', title: 'Questions', items: qs });
     // the reviewer's comments, in reading order (by the hunk, then the line)
-    out.push({ id: 's:comments', title: 'Comments', items: commentsInOrder().map((c) => ({ id: `comment:${c.id}`, label: firstLine(c.text), sub: `${c.file.split('/').pop()}${c.loc?.line != null ? `:${c.loc.line}` : c.line != null ? `:${c.line}` : ''}`, badges: [c.loc?.outdated ? badge('outdated', 'fr-b-medium') : null] })) });
+    out.push({ id: 's:comments', title: 'Comments', items: commentsInOrder().map((c) => {
+      const ch = changeOfComment(c);
+      return { id: `comment:${c.id}`, label: firstLine(c.text), sub: `${c.file.split('/').pop()}${c.loc?.line != null ? `:${c.loc.line}` : c.line != null ? `:${c.line}` : ''}`, tip: `${c.text}\n\n${c.repo}/${c.file}${ch ? `\n${ch.label}` : ''}`, badges: [ch ? badge(ch.short) : null, c.loc?.outdated ? badge('outdated', 'fr-b-medium') : null] };
+    }) });
     // by service, then by kind (code, tests, resources, other), by name within a kind
     const byRepo = new Map();
     for (const f of m.files) byRepo.set(f.repo, [...(byRepo.get(f.repo) ?? []), f]);
@@ -1566,7 +1569,28 @@ export default function mount(host, atf) {
     const rank = (c) => (c.hunk && at.has(c.hunk) ? at.get(c.hunk) : 1e6 + Math.max(0, fileAt(c)));
     return [...m.state.comments].sort((a, b) => rank(a) - rank(b) || (a.loc?.line ?? a.line ?? 0) - (b.loc?.line ?? b.line ?? 0));
   }
-  /** A comment on the Comments page: where it is (a link to it in its change), its line, the comment. */
+  /** The change (group) a comment's hunk is in: {gi, short, label}; null for none (not explained) or gone. */
+  function changeOfComment(c) {
+    const m = M();
+    const u = c.hunk && unitMap.get(c.hunk) ? c.hunk : null;
+    if (!u) return null;
+    const gi = m.groups.findIndex((g) => g.units.includes(u));
+    if (gi < 0) return m.groups.length ? { gi: -1, short: 'not explained', label: 'Not explained (in no change)' } : null;
+    const ag = list(A(), 'groups')[m.groups[gi].i] ?? {};
+    return { gi, short: `change ${gi + 1}`, label: `${gi + 1}. ${ag.title ?? m.groups[gi].gid}` };
+  }
+  /** The lines of a hunk around a comment's line (a few either side), as a small diff. */
+  function commentExcerpt(c, line) {
+    const u = c.hunk && unitMap.get(c.hunk);
+    if (!u?.h || line == null || c.loc?.outdated) return null;
+    const side = c.side === 'old' ? 'old' : 'new';
+    const ls = u.h.lines;
+    const at = ls.findIndex(([, , o, n]) => (side === 'old' ? o : n) === line);
+    if (at < 0) return null;
+    const lines = ls.slice(Math.max(0, at - 3), at + 4);
+    return el('div', { class: 'fr-comment-diff' }, hunkTable(atf, u.f, { ...u.h, lines }, { layout: 'unified', focus: { side, from: line, to: line } }));
+  }
+  /** A comment on the Comments page: its change, where it is (a link to it there), the lines around it, the comment. */
   function commentPageView(id) {
     const c = M().state.comments.find((x) => x.id === id);
     if (!c) return el('p', { class: 'meta' }, 'This comment is gone.');
@@ -1581,18 +1605,26 @@ export default function mount(host, atf) {
         select(gi >= 0 ? `group:${gi}` : `file:${c.repo}/${c.file}`, { focusUnit: u, focusLine: line != null && !c.loc?.outdated ? { side: c.side === 'old' ? 'old' : 'new', line } : null });
       } else if (f) select(`file:${c.repo}/${c.file}`);
     };
+    const ch = changeOfComment(c);
+    const hid = u ? unitMap.get(u)?.h?.id : null;
+    const excerpt = commentExcerpt(c, line);
     return el(
       'div',
       { class: 'fr-doc fr-comment-entry' },
+      ch
+        ? el('div', { class: 'fr-comment-change' }, el('span', { class: 'meta' }, 'in '), ch.gi >= 0 ? el('a', { class: 'fr-link', href: '#', title: 'open this change', onclick: (e) => (e.preventDefault(), select(`group:${ch.gi}`)) }, ch.label) : el('span', {}, ch.label))
+        : null,
       el(
         'div',
         { class: 'fr-meta' },
         u || f ? el('a', { class: 'fr-link fr-where', href: '#', title: 'show it in its change', onclick: open }, where) : el('code', {}, where),
+        hid ? el('span', { class: 'meta' }, hid) : null,
         line == null ? el('span', { class: 'meta' }, 'on the file') : null,
         c.loc?.outdated ? badge('outdated: its line is gone', 'fr-b-medium') : c.loc?.moved ? el('span', { class: 'meta' }, 'its line moved') : null,
         !f ? badge('file no longer in the change', 'fr-b-medium') : null,
       ),
-      c.quote && line != null ? el('pre', { class: 'fr-comment-quote' }, el('code', {}, c.quote)) : null,
+      // the lines around it; when they cannot be shown (outdated), the line as it was
+      excerpt ?? (c.quote && line != null ? el('pre', { class: 'fr-comment-quote' }, el('code', {}, c.quote)) : null),
       commentView(c),
     );
   }
