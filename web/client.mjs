@@ -475,6 +475,7 @@ export default function mount(host, atf) {
   // ---------- the explorer ----------
   function sections() {
     const m = M();
+    if (!m) return []; // (between two reviews, or while one is read: nothing to list yet)
     const a = A();
     const out = [];
     const progress = (units) => ({ units, done: units.filter(marked).length });
@@ -2590,6 +2591,27 @@ export default function mount(host, atf) {
     if (l.top < detail.scrollTop + pad) detail.scrollTop = Math.max(0, l.top - pad);
     else if (l.bottom > detail.scrollTop + detail.clientHeight - pad) detail.scrollTop = l.bottom - detail.clientHeight + pad;
   }
+  /**
+   * ctrl-d ctrl-u (half a pane), ctrl-f ctrl-b, page down, page up (a pane): the pane
+   * scrolls by that much and the cursor with it, where it was on screen (as vim's).
+   */
+  function pageMove(frac) {
+    const ls = lines();
+    if (!ls.length) return;
+    const dy = Math.round(detail.clientHeight * frac);
+    const l = cursorLine();
+    const onScreen = l && l.bottom > detail.scrollTop && l.top < detail.scrollTop + detail.clientHeight;
+    const y = (onScreen ? cursorY : detail.scrollTop + detail.clientHeight / 2) + dy;
+    detail.scrollTop = Math.max(0, Math.min(detail.scrollHeight - detail.clientHeight, detail.scrollTop + dy));
+    setLine(lineAt(Math.max(ls[0].top, Math.min(ls.at(-1).bottom - 1, y))));
+  }
+  /** The same in the list: the selection moves by the entries that fit in that much of it. */
+  function pageList(frac) {
+    const item = explorer.querySelector('.fr-item');
+    const n = Math.max(1, Math.floor((explorer.clientHeight * Math.abs(frac)) / (item?.getBoundingClientRect().height || 40)));
+    move(Math.sign(frac) * n);
+  }
+  const PAGE_KEYS = { d: 0.5, u: -0.5, f: 1, b: -1 };
   /** j k: the next, previous line; from the middle of the pane when the cursor is not on screen. */
   function moveLine(d) {
     const ls = lines();
@@ -2758,6 +2780,8 @@ export default function mount(host, atf) {
   const KEYS = [
     ['j k', 'next, previous item (in the list); the cursor a line down, up (in the detail; a click puts it on a line)'],
     ['J K', 'next, previous hunk in the detail (the cursor)'],
+    ['ctrl-d ctrl-u', 'half a page down, up: the detail and its cursor (in the list: the selection)'],
+    ['ctrl-f ctrl-b', 'a page down, up (also page down, page up)'],
     ['v', 'the hunk reviewed, on to the next one not reviewed (again: not reviewed)'],
     ['V', 'everything shown reviewed (again: not)'],
     ['u', 'the next hunk not reviewed, in reading order (as fr’s ]u; n is atf-web’s Needs you)'],
@@ -2785,8 +2809,35 @@ export default function mount(host, atf) {
     ['r', 'read the change and the annotations again'],
     ['?', 'these keys'],
   ];
-  help.append(el('div', { class: 'fr-help-box' }, el('h3', {}, 'Review keys'), el('table', {}, KEYS.map(([k, t]) => el('tr', {}, el('td', {}, el('kbd', {}, k)), el('td', {}, t)))), el('p', { class: 'meta' }, 'They work while the list or the detail has the focus.')));
-  help.addEventListener('click', () => (help.hidden = true));
+  // ? the keys, with a field that narrows them (a key, or words of what it does)
+  const helpRows = KEYS.map(([k, t]) => [el('tr', {}, el('td', {}, el('kbd', {}, k)), el('td', {}, t)), `${k} ${t}`.toLowerCase()]);
+  const helpNone = el('p', { class: 'meta', hidden: true }, 'No key does that here. atf-web’s own keys: ⌘K, then ?');
+  const helpFind = el('input', { class: 'fr-input fr-help-find', type: 'search', placeholder: 'Find a key, or what it does', 'aria-label': 'Find a key' });
+  helpFind.addEventListener('input', () => {
+    const words = helpFind.value.toLowerCase().split(/\s+/).filter(Boolean);
+    let n = 0;
+    for (const [tr, text] of helpRows) n += (tr.hidden = !words.every((w) => text.includes(w))) ? 0 : 1;
+    helpNone.hidden = n > 0;
+  });
+  helpFind.addEventListener('keydown', (e) => {
+    e.stopPropagation();
+    if (e.key === 'Escape') e.preventDefault(), helpFind.value ? ((helpFind.value = ''), helpFind.dispatchEvent(new Event('input'))) : closeHelp();
+  });
+  help.append(el('div', { class: 'fr-help-box' }, el('h3', {}, 'Review keys'), helpFind, el('div', { class: 'fr-help-scroll' }, el('table', {}, helpRows.map(([tr]) => tr)), helpNone), el('p', { class: 'meta' }, 'They work while the list or the detail has the focus. atf-web’s own keys: ⌘K, then ?')));
+  // (a click beside the box closes it; in it, not: the field takes clicks)
+  help.addEventListener('click', (e) => e.target === help && closeHelp());
+  let helpFrom = null;
+  function openHelp() {
+    helpFrom = document.activeElement;
+    help.hidden = false;
+    helpFind.value = '';
+    helpFind.dispatchEvent(new Event('input'));
+    helpFind.focus();
+  }
+  function closeHelp() {
+    help.hidden = true;
+    (helpFrom?.isConnected ? helpFrom : detail).focus({ preventScroll: true });
+  }
   /** An entry picked with the mouse: the keys to the review pane (J K v p … at once). With j k in the list they stay there. */
   const toPane = () => detail.focus({ preventScroll: true });
   // Tab, shift-Tab: between the panes (the list, the review, the peek when open), not
@@ -2804,6 +2855,10 @@ export default function mount(host, atf) {
   root.addEventListener('keydown', cyclePanes, true);
   /** ctrl-o back, ctrl-i forward (as vim's jump list; [ ] are atf-web's). */
   function navKey(e) {
+    // a page, half a page: in the pane that has the keys
+    const page = e.metaKey || e.altKey || e.shiftKey ? null : e.ctrlKey ? PAGE_KEYS[e.key] : !e.ctrlKey && e.key === 'PageDown' ? 1 : !e.ctrlKey && e.key === 'PageUp' ? -1 : null;
+    if (page != null && detail.contains(e.target)) return pageMove(page), true;
+    if (page != null && e.target === explorer) return pageList(page), true;
     if (e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && (e.key === 'j' || e.key === 'k') && detail.contains(e.target)) return againFind(e.key === 'j' ? 1 : -1), true;
     if (!e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || (e.key !== 'o' && e.key !== 'i')) return false;
     e.key === 'o' ? navBack() : navForward();
@@ -2827,10 +2882,10 @@ export default function mount(host, atf) {
         nextUnreviewed();
         return true;
       case '?':
-        help.hidden = !help.hidden;
+        help.hidden ? openHelp() : closeHelp();
         return true;
       case 'Escape':
-        if (!help.hidden) return (help.hidden = true), true;
+        if (!help.hidden) return closeHelp(), true;
         return false;
     }
     return false;

@@ -178,6 +178,10 @@
 .fr-help[hidden] { display: none; }
 .fr-help-box { background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px 20px; box-shadow: 0 8px 30px rgb(0 0 0 / .25); }
 .fr-help-box td { padding: 3px 12px 3px 0; }
+.fr-help-box { display: flex; flex-direction: column; max-height: 85%; max-width: min(900px, 92%); }
+.fr-help-find { flex: none; margin: 2px 0 8px; }
+.fr-help-scroll { overflow: auto; min-height: 0; }
+.fr-help-box tr[hidden] { display: none; }
 kbd { font-family: var(--mono); font-size: 12px; background: var(--surface0); border-radius: 3px; padding: 0 5px; }
 
 /* reviewing */

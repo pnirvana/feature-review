@@ -135,8 +135,11 @@ writes the same files as `fr`, so the two agree and you can switch between them.
   you were before a jump (an entry picked, a link followed, `⏎` in the peek, `u`, the
   whole review switched), with its scroll and cursor; moving in the list and scrolling
   are not jumps.
-- Keys while the list or the detail has the focus: `j` `k`, `J` `K` (the hunk cursor),
-  `⏎` `←` (between the two), `v` `V` `u` `!` `x` `A` `p` `o`, `w`, `s`, `r` (read again), `?`.
+- Keys while the list or the detail has the focus: `j` `k`, `J` `K` (the next, previous
+  hunk), `ctrl-d` `ctrl-u` (half a page, the cursor with it), `ctrl-f` `ctrl-b` (a page;
+  also page down, page up), `⏎` `←` (between the two), `v` `V` `u` `!` `x` `A` `p` `o`,
+  `d` `D`, `w`, `s`, `r` (read again), `?` (the keys, with a field that finds one by key or
+  by what it does; atf-web's own: `⌘K`, then `?`).
 
 `install.sh` links `web/` to `~/.config/atf/workspaces/feature-review`; reload atf-web's
 page. After an update of `web/server.mjs` or `src/`, restart atf-web.
