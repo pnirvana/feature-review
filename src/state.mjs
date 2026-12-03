@@ -47,7 +47,8 @@ export function setMarks(st, keys, on) {
 
 /** A comment at {repo, file, side ('old'|'new'), line, quote, hunk} (line null: the whole file). */
 export function addComment(st, at, text) {
-  const c = { id: crypto.randomBytes(4).toString('hex'), ...at, text, at: new Date().toISOString() };
+  // (round: the round of review it was made in, src/rounds.mjs)
+  const c = { id: crypto.randomBytes(4).toString('hex'), ...at, text, at: new Date().toISOString(), round: (st.rounds?.length ?? 0) + 1 };
   st.comments.push(c);
   return c;
 }
@@ -214,6 +215,7 @@ export function dismissFinding(st, f, how, reason = '', code = null) {
     finding: { kind: f?.kind ?? null, severity: f?.severity ?? null, note: f?.note ?? '', ref: f?.ref ?? null },
     ...(code ? { code } : {}),
     at: new Date().toISOString(),
+    round: (st.rounds?.length ?? 0) + 1,
   };
   st.dismissed = (st.dismissed ?? []).filter((x) => x.hash !== hash && !(d.id && x.id === d.id));
   st.dismissed.push(d);

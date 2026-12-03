@@ -267,8 +267,10 @@ function context(ws, st, opts) {
   // the layers hidden (f) are left out here, so nothing below draws them, notes or marks
   const keep = (m) => new Map([...m].map(([k, list]) => [k, list.filter((s) => show[signalLayer(s)])]));
   const sig = { ...all, units: keep(all.units), files: keep(all.files), coverage: show.coverage ? all.coverage : null };
-  // verified mechanical units fold like reviewed ones: a glance, until marked
-  const settled = (k) => marked(k) || all.mechanical.has(k);
+  // verified mechanical units fold like reviewed ones: a glance, until marked; so do the
+  // units unchanged since a round, when the reader looks at what changed since (src/rounds.mjs)
+  const since = opts.since ?? null; // {n, changed: Set of unit keys, diffs: Map fid → {files, baseMoved} | {error}}
+  const settled = (k) => marked(k) || all.mechanical.has(k) || Boolean(since && !since.changed.has(k));
   // what fr and the agent say about particular changed lines: shown under them, in the diff
   const { byUnit, inlined } = collectCallouts(ws, opts.ann);
   // where a question was asked: its line now, and the hunk that has it
@@ -367,7 +369,7 @@ function context(ws, st, opts) {
   const revealed = (c) => Boolean(c.asked && reveal.has(c.asked));
   const callouts = new Map([...byUnit].map(([u, list]) => [u, list.filter((c) => show[c.source === 'agent' ? (c.layer ?? 'agent') : c.layer] || revealed(c))]));
   const notes = show.agent ? notesByUnit(opts.ann, inlined) : new Map();
-  return { ws, st, ...opts, show, revealed, marked, settled, sig, comments, callouts, inlined, shown: new Set(), notes, placed: new Set(), prose, prosePlaced: new Set(), sync: syncing(st) };
+  return { ws, st, ...opts, show, revealed, marked, settled, sig, comments, callouts, inlined, shown: new Set(), notes, placed: new Set(), prose, prosePlaced: new Set(), sync: syncing(st), since, sincePlaced: new Set() };
 }
 
 /**
@@ -526,6 +528,26 @@ function hunkCode(ctx, f, h, layout, cover, cov) {
 }
 
 /**
+ * What changed in a file since a round ended (src/rounds.mjs fileSinceRound, parsed): its
+ * hunks as code, in a box of their own under the hunk, the round's code against now.
+ */
+function sinceRows(ctx, f, sd, base) {
+  const n = ctx.since.n;
+  const pre = [['  ', ''], ['┃ ', 'yellow']];
+  const head = { kind: 'since', ...base, segs: [...pre, [` SINCE ROUND ${n} `, 'riskmedium'], ['  what changed in this file since the round ended (d hides it)', 'dim'], ...(sd.baseMoved ? [['  the base moved since: its own changes show too', 'yellow']] : [])] };
+  if (sd.error) return [head, { kind: 'since', ...base, segs: [...pre, [sd.error, 'red']] }];
+  const hunks = sd.files.flatMap((x) => x.hunks);
+  if (!hunks.length) return [head, { kind: 'since', ...base, segs: [...pre, ['no change in this file since the round', 'dim']] }];
+  const out = [head];
+  for (const h of hunks) {
+    const lines = h.lines.map(([t, s, o, nn]) => ({ t, s, old: o, new: nn }));
+    out.push({ kind: 'since', ...base, segs: [...pre, [`@@ -${h.oldStart},${h.oldCount} +${h.newStart},${h.newCount} @@`, 'cyan dim']] });
+    for (const r of codeView({ groups: [{ lines }], name: f.file, width: ctx.width - 6, layout: 'unified', tint: ctx.tint, signs: !ctx.tint })) out.push({ ...r, kind: 'since', ...base, segs: [...pre, ...r.segs] });
+  }
+  return out;
+}
+
+/**
  * A callout: a finding of fr or the agent, under the line it is about. One row with the
  * badge and the text when it fits, else the text below; a bar down the left in the
  * speaker's colour. An unchanged caller shows its code on ⏎.
@@ -623,6 +645,7 @@ function hunkRows(ctx, f, h, base, { note = null } = {}) {
       [`@@ -${h.oldStart},${h.oldCount} +${h.newStart},${h.newCount} @@`, 'cyan dim'],
       ...(h.header ? [[' ' + h.header, 'dim']] : []),
       ...(hr ? [['  ✓ reviewed', 'green']] : []),
+      ...(ctx.since ? (ctx.since.changed.has(h.key) ? [[`  ● changed since round ${ctx.since.n}`, 'yellow']] : [[`  unchanged since round ${ctx.since.n}`, 'dim']]) : []),
       ...(note ? [[`  ${note}`, 'yellow']] : []),
       ...(hf ? findingCount(ctx, h.key) : []),
       ...(hf && here.length ? [[`  ${plural(here.length, 'comment')}`, 'magenta']] : []),
@@ -634,6 +657,12 @@ function hunkRows(ctx, f, h, base, { note = null } = {}) {
   const whole = (ctx.sig.units.get(h.key) ?? []).filter((x) => !x.at);
   if (!(hr && hf) && !quiet) rows.push(...signalRows(whole, { ...base, hunk: h.key }, { after: !hf }));
   if (hf) return rows;
+  // what changed in its file since the round (d on it): once per file, under its first changed hunk shown
+  const sd = ctx.since?.diffs?.get(fid(f));
+  if (sd && ctx.since.changed.has(h.key) && !ctx.sincePlaced.has(fid(f))) {
+    ctx.sincePlaced.add(fid(f));
+    rows.push(...sinceRows(ctx, f, sd, { ...base, hunk: h.key }));
+  }
   const notes = ctx.placed.has(h.key) ? [] : (ctx.notes.get(h.key) ?? []);
   if (notes.length) ctx.placed.add(h.key);
   const nb = { ...base, hunk: h.key };
@@ -782,6 +811,9 @@ function summary(ctx, extra = []) {
       ['   reviewed ', 'dim'],
       [`${done}/${all.length}`, all.length && done === all.length ? 'green bold' : 'bold'],
       ...(st.comments.length ? [[`   ${plural(st.comments.length, 'comment')}`, 'magenta']] : []),
+      // the round under review; looking at what changed since one (D)
+      ...((st.rounds ?? []).length ? [[`   round ${st.rounds.length + 1}`, 'cyan']] : []),
+      ...(ctx.since ? [[`   since round ${ctx.since.n}: ${plural(all.filter((u) => ctx.since.changed.has(u)).length, 'hunk')} changed`, 'yellow bold']] : []),
       ...extra,
     ],
   };
@@ -928,7 +960,7 @@ function groupsLens(ctx) {
     // mechanical: what the tool verified (every hunk), else only what the agent claims
     const verified = units.length > 0 && units.every((u) => ctx.sig.mechanical.has(u));
     const unverified = units.filter((u) => !ctx.sig.mechanical.has(u)).length;
-    const folded = isFolded(groupFoldId(gid), reviewed || Boolean(g.mechanical) || verified, fold);
+    const folded = isFolded(groupFoldId(gid), reviewed || Boolean(g.mechanical) || verified || Boolean(ctx.since && units.length && units.every((u) => !ctx.since.changed.has(u))), fold);
     if (gi) rows.push(spacer(), spacer());
     const meta = [
       ...(g.risk ? [[` ${g.risk.toUpperCase()} `, BADGE[g.risk] ?? 'inverse']] : []),
@@ -1026,9 +1058,9 @@ function groupsLens(ctx) {
  * intents, notes under hunks; their gutter marks stay. The intent, a group's why and a
  * part's note stay: they are above the code, not in it).
  */
-export function buildRows(ws, st, { width = 120, layout = 'auto', fold = new Map(), hl = new Map(), tint = true, lens = 'services', ann = null, quiet = false, show = {}, reveal = new Set() } = {}) {
+export function buildRows(ws, st, { width = 120, layout = 'auto', fold = new Map(), hl = new Map(), tint = true, lens = 'services', ann = null, quiet = false, show = {}, reveal = new Set(), since = null } = {}) {
   if (lens === 'groups' && !ann?.groups?.length) lens = 'services';
-  const ctx = context(ws, st, { width, layout, fold, hl, tint, lens, ann, quiet, show, reveal });
+  const ctx = context(ws, st, { width, layout, fold, hl, tint, lens, ann, quiet, show, reveal, since });
   const body = lens === 'groups' ? groupsLens(ctx) : servicesLens(ctx);
   // notes on no hunk, or under a hunk this view does not show: never lost
   const rest = [...ctx.notes].filter(([u]) => !ctx.placed.has(u)).flatMap(([, list]) => list);

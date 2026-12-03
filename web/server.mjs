@@ -5,9 +5,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { loadReview } from '../src/model.mjs';
 import { peekLines, targetsFor, targetText } from '../src/peek.mjs';
-import { STATE_DIR } from '../src/workspace.mjs';
+import { STATE_DIR, parsePatch } from '../src/workspace.mjs';
+import { fileSinceRound } from '../src/rounds.mjs';
 import crypto from 'node:crypto';
-import { update, setMarks, addComment, editComment, deleteComment, addQuestion, deleteQuestion, deleteExplanation, explanationId, dismissFinding, restoreFinding, DISMISS_HOW } from '../src/state.mjs';
+import { readState, update, setMarks, addComment, editComment, deleteComment, addQuestion, deleteQuestion, deleteExplanation, explanationId, dismissFinding, restoreFinding, DISMISS_HOW } from '../src/state.mjs';
 import { readAnnotations } from '../src/annotations.mjs';
 import { isMe, replyTo, editReply, deleteReply, setStatus, takeOver } from '../src/threads.mjs';
 import { askSession, sessionFile, placeText } from '../src/agent.mjs';
@@ -119,6 +120,18 @@ export default function routes(atf, { feedbackFile = null } = {}) {
         atf.log(`feature-review: ${dir}: ${e.message}`);
         return { dir, error: e.message };
       }
+    },
+    /**
+     * GET since?root&n&repo&file&old: what changed in a file since round n ended (src/rounds.mjs):
+     * {files: [{file, hunks: [{oldStart, oldCount, newStart, newCount, lines}]}], baseMoved}.
+     */
+    'GET since': async ({ root, n, repo, file, old }) => {
+      const dir = reviewDir(root);
+      const ws = changes.get(dir)?.ws;
+      if (!ws) throw bad('the review is not loaded: reload');
+      const d = await fileSinceRound(ws, readState(dir), Number(n), str(repo, 'repo'), str(file, 'file'), old || null);
+      if (d.error) throw bad(d.error);
+      return { files: parsePatch(d.patch).map((x) => ({ file: x.file, hunks: x.hunks.map(({ oldStart, oldCount, newStart, newCount, lines }) => ({ oldStart, oldCount, newStart, newCount, lines })) })), baseMoved: d.baseMoved };
     },
     /** GET stamp?root: changes when the annotations or the reviewer's state change (the page then reloads). */
     'GET stamp': ({ root }) => ({ stamp: stampOf(atf.project(root).dir) }),

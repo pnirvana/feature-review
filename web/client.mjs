@@ -81,6 +81,7 @@ export default function mount(host, atf) {
   let loading = false;
   let sel = 'overview';
   let whole = false;
+  let sinceOn = false; // only what changed since the last round ended open (D), the rest folded
   let layout = store.get('layout', 'unified');
   const lastSel = store.get('sel', {});
   // where each review was left (by its project): the entry, the whole review or not, the
@@ -128,11 +129,31 @@ export default function mount(host, atf) {
   ]);
   const btnNext = el('button', { class: 'btn', title: 'The next hunk not reviewed, in reading order (u)', onclick: () => nextUnreviewed() }, 'Next not reviewed');
   const btnReload = el('button', { class: 'btn', title: 'Read the change and the annotations again (r)', onclick: () => load(true) }, 'Reload');
+  // since the last round of review ended (src/rounds.mjs): there once a round was ended
+  const btnSince = el('button', { class: 'btn fr-since-btn', hidden: true, onclick: () => toggleSince() });
+  const lastRound = () => M()?.state.rounds?.at(-1) ?? null;
+  const sinceChanged = () => (sinceOn && lastRound() ? new Set(lastRound().changed) : null);
+  function syncSince() {
+    const r = lastRound();
+    if (!r) sinceOn = false;
+    btnSince.hidden = !r;
+    if (!r) return;
+    btnSince.classList.toggle('fr-on', sinceOn);
+    btnSince.textContent = sinceOn ? `Since round ${r.n}: ${r.changed.length} changed` : `Since round ${r.n}`;
+    btnSince.title = sinceOn ? `Only the hunks changed since round ${r.n} ended open, the rest folded; again: everything (D)` : `Round ${r.n + 1}: show what changed since round ${r.n} ended, the rest folded (D)`;
+  }
+  function toggleSince() {
+    if (!lastRound()) return atf.toast('no round ended yet: fr round <dir> ends one');
+    sinceOn = !sinceOn;
+    syncSince();
+    redrawKeep();
+    atf.toast(sinceOn ? `since round ${lastRound().n}: ${lastRound().changed.length} hunk(s) changed, the rest folded` : 'everything again');
+  }
   const layersSlot = el('span', { class: 'fr-layers-slot' }); // Layers (below, with the layers)
   // back and forward: where the reader was before a jump (an entry picked, a link, ⏎ in the peek, u)
   const btnBack = el('button', { class: 'btn fr-nav', title: 'Back: where you were before the last jump (ctrl-o, the mouse’s back button)', disabled: true, onclick: () => navBack() }, '←');
   const btnFwd = el('button', { class: 'btn fr-nav', title: 'Forward (ctrl-i, the mouse’s forward button)', disabled: true, onclick: () => navForward() }, '→');
-  const bar = el('div', { class: 'fr-bar' }, el('span', { class: 'fr-navs' }, btnBack, btnFwd), pickerBox, title, status, el('span', { class: 'fr-grow' }), btnNext, layersSlot, btnLayout, btnWhole, btnReload);
+  const bar = el('div', { class: 'fr-bar' }, el('span', { class: 'fr-navs' }, btnBack, btnFwd), pickerBox, title, status, el('span', { class: 'fr-grow' }), btnSince, btnNext, layersSlot, btnLayout, btnWhole, btnReload);
   const explorer = el('nav', { class: 'fr-explorer', tabindex: '0' });
   const detail = el('main', { class: 'fr-detail', tabindex: '0' });
   const help = el('div', { class: 'fr-help', hidden: true });
@@ -1561,12 +1582,40 @@ export default function mount(host, atf) {
     const at = h ? hunkStart(h) : { side: 'new', n: 1 };
     editAt(f.repo, f.file, at.n, at.side);
   };
+  /** What changed in a file since the last round ended, in a box under its hunk (d); again: away. */
+  async function toggleSinceDiff(hunkEl, f) {
+    const open = hunkEl.querySelector(':scope > .fr-since');
+    if (open) return open.remove();
+    const r = lastRound();
+    if (!r) return;
+    let d;
+    try {
+      d = await atf.fetch(`since?root=${encodeURIComponent(cur.root)}&n=${r.n}&repo=${encodeURIComponent(f.repo)}&file=${encodeURIComponent(f.file)}${f.old ? `&old=${encodeURIComponent(f.old)}` : ''}`);
+    } catch (e) {
+      return atf.toast(e.message, true);
+    }
+    const hunks = d.files.flatMap((x) => x.hunks);
+    const box = el(
+      'div',
+      { class: 'fr-since' },
+      el('div', { class: 'fr-callout-head' }, badge(`since round ${r.n}`, 'fr-b-medium'), el('span', { class: 'meta' }, ` what changed in this file since the round ended${d.baseMoved ? ' (the base moved since: its own changes show too)' : ''}`), el('span', { class: 'fr-grow' }), el('a', { class: 'fr-link fr-open', href: '#', onclick: (e) => (e.preventDefault(), box.remove()) }, 'hide')),
+      hunks.length ? hunks.map((h, i) => hunkTable(atf, f, { ...h, key: `since:${i}` }, { layout: 'unified' })) : el('p', { class: 'meta' }, 'no change in this file since the round'),
+    );
+    hunkEl.querySelector(':scope > .fr-hunk-head').after(box);
+  }
   /** One hunk (or a file without hunks), with its notes; `focus`: lines cited. */
   function unitView(unit, { focus = null, note = null } = {}) {
     const u = unitMap.get(unit);
     if (!u) return el('div', { class: 'meta err' }, `a hunk no longer in the change (${unit})`);
     const { f, h } = u;
     const m = M();
+    // since the last round: changed (what changed, on request), or unchanged (folded)
+    const changed = sinceChanged();
+    const sinceMark = !changed
+      ? null
+      : changed.has(unit)
+        ? [badge(`changed since round ${lastRound().n}`, 'fr-b-medium'), h ? el('button', { class: 'fr-mini', title: `what changed in this file since round ${lastRound().n} ended (d)`, onclick: (e) => (e.stopPropagation(), toggleSinceDiff(e.currentTarget.closest('.fr-hunk'), f)) }, 'what changed') : null]
+        : el('a', { class: 'fr-link meta', href: '#', title: 'show it anyway', onclick: (e) => (e.preventDefault(), e.stopPropagation(), e.currentTarget.closest('.fr-hunk').classList.toggle('fr-open')) }, `unchanged since round ${lastRound().n}`);
     const head = el(
       'div',
       { class: 'fr-hunk-head' },
@@ -1575,6 +1624,7 @@ export default function mount(host, atf) {
       h?.header ? el('span', { class: 'fr-hheader meta' }, h.header) : null,
       f.dirty ? el('span', { class: 'fr-dirty' }, '● uncommitted') : null,
       note ? el('span', { class: 'meta' }, note) : null,
+      sinceMark,
       el('span', { class: 'fr-grow' }),
       ...(h?.signals ?? []).filter((s) => !s.at).map((s) => el('span', { class: `fr-l-${signalLayerOf(s)}`, title: s.text }, badge(s.label, s.level === 'fact' ? 'fr-b-fact' : 'fr-b-fr'))),
       h ? el('button', { class: 'fr-mini fr-notes-toggle', title: 'hide the notes in this hunk, or show them (h)', onclick: (e) => (e.stopPropagation(), toggleHunkNotes(e.currentTarget.closest('.fr-hunk'))) }, 'notes') : null,
@@ -1585,7 +1635,7 @@ export default function mount(host, atf) {
     );
     if (!h) {
       const what = f.binary ? 'a binary file' : f.status === 'R' ? `renamed from ${f.old}` : f.status === 'D' ? 'deleted' : 'no lines changed';
-      return withIntents(unit, el('div', { class: `fr-hunk ${marked(unit) ? 'fr-reviewed' : ''}`, dataset: { unit } }, head, el('div', { class: 'fr-whole meta' }, what), notesOf(unit)));
+      return withIntents(unit, el('div', { class: `fr-hunk ${marked(unit) ? 'fr-reviewed' : ''} ${changed && !changed.has(unit) ? 'fr-unchanged' : ''}`, dataset: { unit } }, head, el('div', { class: 'fr-whole meta' }, what), notesOf(unit)));
     }
     const callouts = m.callouts[h.key] ?? [];
     const comments = m.state.comments.filter((c) => c.repo === f.repo && c.file === f.file && c.loc && c.loc.line != null);
@@ -1624,7 +1674,7 @@ export default function mount(host, atf) {
     });
     // notes whose line this view does not show: under the hunk, never lost
     const rest = [...callouts.filter((c) => !used.has(c.key)).map(calloutView), ...comments.filter((c) => !used.has(c.id)).map(commentView), ...lineQs.filter((q) => !used.has(q.id) && q.hunk === h.key).map(qaView)];
-    return withIntents(unit, el('div', { class: `fr-hunk ${marked(unit) ? 'fr-reviewed' : ''} ${notesOff.has(unit) ? 'fr-notes-off' : ''}`, dataset: { unit } }, head, el('div', { class: 'fr-table-wrap' }, table), rest, notesOf(unit)));
+    return withIntents(unit, el('div', { class: `fr-hunk ${marked(unit) ? 'fr-reviewed' : ''} ${notesOff.has(unit) ? 'fr-notes-off' : ''} ${changed && !changed.has(unit) ? 'fr-unchanged' : ''}`, dataset: { unit } }, head, el('div', { class: 'fr-table-wrap' }, table), rest, notesOf(unit)));
   }
   /**
    * The coverage dot of an added line (JaCoCo, as fr shows it): null when the file has no
@@ -2286,6 +2336,7 @@ export default function mount(host, atf) {
   function draw() {
     btnWhole.sync();
     btnLayout.sync();
+    syncSince();
     title.textContent = '';
     if (!cur) {
       explorer.replaceChildren();
@@ -2547,11 +2598,13 @@ export default function mount(host, atf) {
     if (!m) return;
     const shown = hunksShown();
     const i = shown.findIndex((h) => h.dataset.unit === curUnit);
-    const here = shown.slice(i + 1).find((h) => !marked(h.dataset.unit));
+    const changed = sinceChanged(); // (since a round: only what changed counts)
+    const todo = (u) => !marked(u) && (!changed || changed.has(u));
+    const here = shown.slice(i + 1).find((h) => todo(h.dataset.unit));
     if (here) return setCursor(here);
     const order = m.order;
     const from = Math.max(-1, order.findIndex((o) => o.unit === curUnit));
-    const next = [...order.slice(from + 1), ...order.slice(0, from + 1)].find((o) => !marked(o.unit));
+    const next = [...order.slice(from + 1), ...order.slice(0, from + 1)].find((o) => todo(o.unit));
     if (!next) return atf.toast('every hunk is reviewed');
     const gi = next.group != null ? m.groups.findIndex((g) => g.gid === next.group) : -1;
     const u = unitMap.get(next.unit);
@@ -2581,6 +2634,7 @@ export default function mount(host, atf) {
     ['u', 'the next hunk not reviewed, in reading order (as fr’s ]u; n is atf-web’s Needs you)'],
     ['ctrl-o ctrl-i', 'back, forward: where you were before a jump (an entry picked, a link, ⏎ in the peek, u); also ← → and the mouse’s buttons'],
     ['!', 'feedback on the hunk: helped, missing, wrong'],
+    ['D · d', 'since the last round ended (fr round): only the hunks changed open, the rest folded (Since round n in the bar) · on a changed hunk: what changed in its file since the round; D again: everything'],
     ['x', 'on a finding (its note, or its page): dismiss it, w won’t fix (a deliberate choice) or n not relevant (the agent was wrong: also feedback), then why; it is not shown again, one like it comes folded. Dismissed, in the list: bring one back'],
     ['A', 'ask the agent at the cursor: a line of code, a note, a line of text (shown under its paragraph)'],
     ['p', 'peek at what the cursor’s line points at (a line of code: its whole file); in the peek: n N or 1-9 another place, ⏎ go there, o editor, esc close. A link or a cited place: click it (⌘-click a link: go there)'],
@@ -2714,6 +2768,13 @@ export default function mount(host, atf) {
         if (b) openFeedback(b, { about: 'hunk' });
       }
       else if (e.key === 'h') toggleHunkNotes(cursorHunk());
+      else if (e.key === 'D') toggleSince();
+      else if (e.key === 'd') {
+        const hk = cursorHunk();
+        const uu = hk && unitMap.get(hk.dataset.unit);
+        if (!sinceOn) atf.toast('d shows what changed since the last round: D first');
+        else if (uu) toggleSinceDiff(hk, uu.f);
+      }
       else if (e.key === 'x') {
         const i = findingAtCursor();
         if (i == null) atf.toast('x dismisses a finding: put the cursor on one (its note, or its page)');

@@ -70,7 +70,9 @@ writes the same files as `fr`, so the two agree and you can switch between them.
   requests' discussions with your comments, under their lines (see "Threads and the merge
   requests"): *reply*, *resolve* (*take over and resolve* on someone else's), *reopen*;
   what needs you is marked in the list's *Comments*; the Overview has the *Discussion* on
-  the merge requests as a whole, and a way to start one.
+  the merge requests as a whole, and a way to start one. **Since round n** (`D`) in the
+  bar, once a round was ended: only what changed since open, the rest folded; *what
+  changed* (`d`) on a changed hunk: its file since the round.
 - **Asking the agent:** the same agent as `fr`'s `A` (`agent.*` in `fr config`), run
   in a session of atf-web's own, listed under Shells in its terminal panel. Ask about
   anything with the cursor, as in `fr`: it is on a line of the review pane (a line of
@@ -331,6 +333,7 @@ explain what fr has verified.
 | `a` | hide the annotations in and around the code: findings in the diff, fr's notes, test intents (their gutter marks stay; the intent, the groups' reasons and your comments stay); again: show them |
 | `space` `z` `Z` | fold the hunk (on a note: the note, to one line, counted in the header) · the file or group · all of them |
 | `c` · `e` · `x` | comment on the line (on a file line: the file) · edit · delete (`x` on an answer or a waiting question: delete it, twice) |
+| `D` · `d` | since the last round (`fr round` ended it): only the hunks changed since then open, the rest folded · on a changed hunk: what changed in its file since the round; see "Rounds of review" |
 | `c` · `R` on a comment or thread | reply · resolve it, or open it again (the owner resolves: on someone else's, `R` twice takes it over); `space` opens a resolved one; see "Threads and the merge requests" |
 | `x` on a finding | dismiss it: `w` won't fix (a deliberate choice) · `n` not relevant (the agent was wrong), then why; see "Dismissing a finding" |
 | `o` | open the line in `$EDITOR` |
@@ -416,6 +419,30 @@ fr thread <dir> --synced <id> | --forget <id>   # resolved or reopened there, de
 fr thread <dir> --take <id> | --resolve <id> | --reopen <id>
 fr comment <dir> --reply <id> --text '…'      # the agent's reply, for you
 fr comment <dir> --at <worktree> --text '…'   # on the merge request as a whole
+```
+
+### Rounds of review
+
+A review goes in rounds: you comment, the authors change the code, you look again. `fr
+round <dir>` ends a round. The coordinator runs it before it brings the authors' update
+into the worktrees. For each worktree it records the code as you saw it, uncommitted work
+too, under a ref of its own (`refs/feature-review/<feature>/round-<n>`), without touching
+the worktree. From then on:
+
+- `D` in `fr` (*Since round n* in the browser's bar) shows only the hunks changed since
+  the round ended, marked *changed since round n*; the rest fold, as reviewed hunks do.
+  Rebasing onto a newer base does not count as a change: a hunk is compared by its changed
+  lines, not its position.
+- `d` on a changed hunk (*what changed* in the browser) shows what changed in its file
+  since the round: the round's code against the code now. When the base moved too, it
+  says so (its own changes in that file show as well).
+- The summary says which round you are in; comments, threads and dismissals keep the
+  round they were made in; the round's annotations are kept in
+  `.feature-review/rounds/<n>/`.
+
+```sh
+fr round <dir> --note 'first pass'      # end the round under review
+fr round <dir> --list [--json]          # the rounds ended, and each worktree's recorded code
 ```
 
 ### Dismissing a finding

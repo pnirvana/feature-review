@@ -86,7 +86,7 @@ const findThread = (st, id) => {
 export function replyTo(st, id, text, { author = null, md = true, by = null } = {}) {
   if (!String(text ?? '').trim()) throw new Error('the reply is empty');
   const c = findThread(st, id);
-  const r = { id: newId(), ...(author ? { author: person(author) } : {}), text: String(text).trim(), ...(md ? { md: true } : {}), ...(by ? { by } : {}), at: new Date().toISOString() };
+  const r = { id: newId(), ...(author ? { author: person(author) } : {}), text: String(text).trim(), ...(md ? { md: true } : {}), ...(by ? { by } : {}), at: new Date().toISOString(), round: (st.rounds?.length ?? 0) + 1 };
   (c.replies ??= []).push(r);
   return r;
 }
@@ -173,7 +173,7 @@ export function importThread(st, ws, t) {
         at = { repo: t.repo, file: t.file, side: t.side === 'old' ? 'old' : 'new', line: Number.isInteger(t.line) ? t.line : null, quote: null, hunk: null };
       }
     }
-    c = { id: newId(), ...at, ...(t.resolvable === false ? { resolvable: false } : {}), text: String(first.body).trim(), md: true, at: first.at ?? new Date().toISOString(), ...(isMe(person(first.author)) ? {} : { author: person(first.author) }), links: [{ kind: 'gitlab', ...(t.id ? { id: String(t.id) } : {}), ...(t.url ? { url: String(t.url) } : {}), ...(first.id ? { note: String(first.id) } : {}), at: new Date().toISOString(), hash: textHash(first.body) }] };
+    c = { id: newId(), ...at, ...(t.resolvable === false ? { resolvable: false } : {}), text: String(first.body).trim(), md: true, at: first.at ?? new Date().toISOString(), ...(isMe(person(first.author)) ? {} : { author: person(first.author) }), links: [{ kind: 'gitlab', ...(t.id ? { id: String(t.id) } : {}), ...(t.url ? { url: String(t.url) } : {}), ...(first.id ? { note: String(first.id) } : {}), at: new Date().toISOString(), hash: textHash(first.body) }], round: (st.rounds?.length ?? 0) + 1 };
     (st.comments ??= []).push(c);
   } else {
     // a single note becomes a thread once someone replies to it (GitLab makes it resolvable)
@@ -195,7 +195,7 @@ export function importThread(st, ws, t) {
       if (!isMe(r.author)) r.text = String(n.body).trim();
       continue;
     }
-    c.replies.push({ id: newId(), ...(isMe(person(n.author)) ? {} : { author: person(n.author) }), text: String(n.body).trim(), md: true, at: n.at ?? new Date().toISOString(), link: { kind: 'gitlab', ...(nid ? { note: nid } : {}), at: new Date().toISOString(), hash: textHash(n.body) } });
+    c.replies.push({ id: newId(), ...(isMe(person(n.author)) ? {} : { author: person(n.author) }), text: String(n.body).trim(), md: true, at: n.at ?? new Date().toISOString(), round: (st.rounds?.length ?? 0) + 1, link: { kind: 'gitlab', ...(nid ? { note: nid } : {}), at: new Date().toISOString(), hash: textHash(n.body) } });
   }
   // resolved there: a change on GitLab's side wins; the reviewer's own change stays until sent
   const resolved = Boolean(t.resolved);

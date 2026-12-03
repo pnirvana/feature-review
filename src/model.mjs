@@ -8,6 +8,7 @@ import { loadWorkspace } from './workspace.mjs';
 import { readAnnotations, checkAnnotations, unitIds } from './annotations.mjs';
 import { readState, withReviewerState, locate, pendingQuestions, explanationId } from './state.mjs';
 import { collectCallouts } from './inline.mjs';
+import { changedSince } from './rounds.mjs';
 import { isMe, ownerOf, needsMe, syncStateOf, syncing } from './threads.mjs';
 import { notesByUnit, filesInReadingOrder, readingOrder, fid } from './rows.mjs';
 
@@ -167,6 +168,8 @@ export function toModel(ws, st, checked, annError = null) {
         return { ...c, loc: loc ? { side: loc.side, line: loc.line, outdated: loc.outdated, moved: Boolean(loc.moved), ...(loc.mr ? { mr: true } : {}) } : null, $needs: needsMe(c, st.gitlabUser ?? null), $sync: syncStateOf(c, sync), $mine: isMe(c.author), $owner: isMe(ownerOf(c)) ? null : ownerOf(c).name, replies: (c.replies ?? []).map((r) => ({ ...r, $mine: isMe(r.author), $sync: isMe(r.author) && sync && (c.links ?? []).length ? syncStateOf({ ...r, links: r.link ? [r.link] : [] }, true) : null })) };
       }),
       syncing: sync,
+      // the rounds of review ended (src/rounds.mjs), each with the hunks changed since it ended
+      rounds: (st.rounds ?? []).map((r) => ({ n: r.n, at: r.at, ...(r.note ? { note: r.note } : {}), changed: [...(changedSince(ws, st, r.n) ?? [])], repos: r.repos.map(({ name, head, snapshot: s, error }) => ({ name, head, snapshot: s, ...(error ? { error } : {}) })) })),
       questions: (st.questions ?? []).map((q) => {
         // its answer (the explanation asked for it), and where its line is now
         const i = Array.isArray(ann?.explanations) ? ann.explanations.findIndex((e) => e?.asked && String(e.asked) === q.id) : -1;

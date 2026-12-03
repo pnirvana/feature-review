@@ -1,4 +1,4 @@
-# Coordinating a review: the merge requests' threads
+# Coordinating a review: rounds, and the merge requests' threads
 
 For the coordinator of a review plan (or of a feature plan whose work the reviewer reviews
 in fr before the merge requests are opened). fr holds the review; you are its link to the
@@ -111,5 +111,27 @@ findings (`fr dismiss <dir> --list`) get no task.
   `--irrelevant`). A won't-fix on a finding with a thread is a reply there, written as
   above, once confirmed.
 
-Rounds (`fr round`, what changed since the last one, how each request was met) come later
-(discovery §15).
+## Rounds
+
+A review goes in rounds: the reviewer comments, the authors (colleagues, or the
+implementing agents) apply changes, the reviewer looks again. fr knows where a round ended
+only when told:
+
+1. When the authors' update is ready, **before you bring it into the worktrees**, end the
+   round: `fr round <dir> --note '<what this round was, in a few words>'`. It records each
+   worktree's code as the reviewer saw it (uncommitted work too), under
+   `refs/feature-review/<feature>/round-<n>`, and which hunks it had. Pulling first would
+   record the new code as the old.
+2. Bring the update in: `git pull` (or fetch and reset to the merge request's branch, if
+   it was force-pushed) in each worktree. Do not change the worktrees otherwise.
+3. Import the threads again (above): the authors' replies, what they resolved.
+4. Tell the reviewer: round n+1, how many hunks changed (`fr round <dir> --list`), which
+   threads need them. In fr, `D` (*Since round n* in the browser) shows only what changed
+   since the round, `d` what changed in a file.
+
+`fr round <dir> --list --json` gives the rounds: when each ended, each worktree's
+recorded commit. In the own-agents case it is the same: end the round before the agents
+apply what the reviewer asked for.
+
+How each request was met, written for the reviewer by a re-review agent, comes later
+(discovery §15, step 5).

@@ -165,7 +165,7 @@ function noBase(root, dir, name, remotes) {
 // ---------- reading a change ----------
 
 /** The working tree as a tree in a temporary copy of the index: tracked changes and untracked files, .gitignore respected. */
-async function workingTreeIndex(dir) {
+export async function workingTreeIndex(dir) {
   const real = await gitOut(dir, ['rev-parse', '--path-format=absolute', '--git-path', 'index']);
   const tmp = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'fr-')), 'index');
   if (real && fs.existsSync(real)) {

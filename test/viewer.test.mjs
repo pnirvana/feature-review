@@ -389,6 +389,26 @@ test('threads in fr: c replies, R resolves (on someone else\'s, twice: taking it
   assert.ok(v.ui.rows.some((r) => /Why a set\?/.test(rowText(r))), 'space: open again');
 });
 
+test('D: since the last round, the rest folded; without a round it says how to end one', async () => {
+  const { term, v } = await viewer({ rows: 40, cols: 130 });
+  await term.type('D');
+  assert.match(term.screen().join('\n'), /no round ended yet: fr round <dir> ends one/);
+  const { endRound } = await import('../src/rounds.mjs');
+  const st = readState(dir);
+  await endRound(v.ui.ws, st);
+  update(dir, (s) => void (s.rounds = st.rounds));
+  await term.type('r');
+  await sleep(400);
+  await term.type('D');
+  assert.match(term.screen().join('\n'), /since round 1: 0 hunks changed, the rest folded/);
+  assert.ok(v.ui.rows.some((r) => /round 2 {3}since round 1: 0 hunks changed/.test(rowText(r))));
+  await term.type('d');
+  assert.match(term.screen().join('\n'), /d works on a hunk changed since the round|nothing in this file changed since round 1/);
+  await term.type('D');
+  assert.match(term.screen().join('\n'), /everything again/);
+  update(dir, (s) => void delete s.rounds);
+});
+
 test('the cursor’s whole line is highlighted, across the width', async () => {
   const { term } = await viewer({ cols: 110 });
   const { row } = term.cursor();

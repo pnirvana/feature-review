@@ -19,7 +19,8 @@ while reviewing (`A`, `src/agent.mjs`, `explanations`), is built. Findings sit i
 (`src/inline.mjs`, discovery §12). The review in atf-web, as a workspace (`web/`,
 `src/model.mjs`): `docs/web.md`, steps 1 to 3 built (asking needs ATF's workspace sessions). Next: several rounds of review and
 the merge requests' threads (discovery §15): dismissing findings (`fr dismiss`, `x`) and
-the threads (`fr thread`, `src/threads.mjs`) are built; rounds next.
+the threads (`fr thread`, `src/threads.mjs`) and rounds (`fr round`, `D`,
+`src/rounds.mjs`) are built; resolutions (the re-review agent) next.
 
 `npm test` runs the tests; `node test/fixture.mjs <dir>` builds a sample feature.
 

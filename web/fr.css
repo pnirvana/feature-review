@@ -385,3 +385,9 @@ tr.fr-above > td { padding: 0; }
 .fr-thread-resolved { opacity: .85; }
 .fr-discussion { margin-top: 18px; }
 .fr-discussion-repo { margin: 10px 0 4px; font-weight: 600; }
+
+/* rounds: since the last round ended, unchanged hunks fold to their head; what changed in a box */
+.fr-hunk.fr-unchanged:not(.fr-open) > :not(.fr-hunk-head) { display: none; }
+.fr-hunk.fr-unchanged .fr-hunk-head { opacity: .75; }
+.fr-since { margin: 6px 0 8px; padding: 6px 10px; border-left: 3px solid var(--yellow); background: color-mix(in srgb, var(--yellow) 7%, transparent); border-radius: var(--radius); }
+.fr-since-btn.fr-on { background: var(--sel); }

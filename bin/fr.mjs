@@ -33,6 +33,9 @@ const USAGE = `usage: fr [dir] [options]          the viewer (or --print)
        fr thread [dir] --pending [--json]   what waits to go to GitLab (to show the reviewer)
        fr thread [dir] --synced <id> | --forget <id>   resolved / reopened, deleted there
        fr thread [dir] --take <id> | --resolve <id> | --reopen <id>   on the reviewer's word
+       fr round [dir] [--note T]   end the round of review: the code as it is now recorded (a
+                                    ref per worktree), what changed since shows from then on
+       fr round [dir] --list [--json]   the rounds ended so far
        fr dismiss [dir] --finding <id|#n> --wontfix | --irrelevant  [--reason R]
        fr dismiss [dir] --undo <id> | --list [--json]
                                     a finding dismissed (it is not shown, and one like
@@ -105,6 +108,7 @@ try {
       wontfix: { type: 'boolean' },
       irrelevant: { type: 'boolean' },
       reason: { type: 'string' },
+      note: { type: 'string' },
       undo: { type: 'string' },
       reply: { type: 'string' },
       import: { type: 'string' },
@@ -134,7 +138,7 @@ if (o.help) {
   process.exit(0);
 }
 const pos = [...args.positionals];
-const cmd = ['hunks', 'check', 'config', 'feedback', 'comment', 'dismiss', 'thread'].includes(pos[0]) ? pos.shift() : 'view';
+const cmd = ['hunks', 'check', 'config', 'feedback', 'comment', 'dismiss', 'thread', 'round'].includes(pos[0]) ? pos.shift() : 'view';
 let cfg;
 try {
   cfg = loadConfig({ flags: { layout: o.layout, lens: o.lens, highlight: o.highlight } });
@@ -400,6 +404,27 @@ async function thread() {
 }
 
 /**
+ * fr round: end the round of review (src/rounds.mjs), or list the rounds. The coordinator
+ * runs it when it brings the authors' update in; the reviewer can too.
+ */
+async function round() {
+  const ws = await loadWorkspace(dir);
+  if (o.list) {
+    const rs = readState(ws.root).rounds ?? [];
+    if (o.json) return console.log(JSON.stringify(rs.map(({ units: u, ...r }) => ({ ...r, hunks: u.length })), null, 2));
+    if (!rs.length) return console.log('no round ended yet: this is round 1');
+    for (const r of rs) console.log(`round ${r.n}  ended ${r.at.slice(0, 16).replace('T', ' ')}  ${r.units.length} hunks${r.note ? `  ${r.note}` : ''}\n${r.repos.map((x) => `    ${x.name}  ${x.error ? x.error : `${x.snapshot.slice(0, 9)}${x.snapshot !== x.head ? ` (HEAD ${x.head.slice(0, 9)} + uncommitted)` : ''}  ${x.ref}`}`).join('\n')}`);
+    return console.log(`now: round ${rs.length + 1}`);
+  }
+  const { endRound } = await import('../src/rounds.mjs');
+  // (the snapshots are made before the state is written: update() reads, then writes)
+  const st = readState(ws.root);
+  const r = await endRound(ws, st, { note: o.note ?? null });
+  update(ws.root, (s) => void (s.rounds = [...(s.rounds ?? []), r]));
+  console.log(`round ${r.n} ended: ${r.units.length} hunks, ${r.repos.filter((x) => !x.error).length} worktree(s) recorded (${r.repos[0]?.ref ?? ''}); now round ${r.n + 1}: what changes from here shows as new`);
+}
+
+/**
  * fr dismiss: a finding of the agent's dismissed for the reviewer (won't fix, not
  * relevant), undone, or listed; for the coordinator and the agents, on the reviewer's word.
  */
@@ -477,7 +502,7 @@ async function view() {
 }
 
 try {
-  await { hunks, check, config, feedback, comment, dismiss, thread, view }[cmd]();
+  await { hunks, check, config, feedback, comment, dismiss, thread, round, view }[cmd]();
 } catch (e) {
   console.error(`fr: ${e.message}`);
   process.exit(1);

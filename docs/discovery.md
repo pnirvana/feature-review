@@ -632,7 +632,19 @@ Each step usable on its own:
    (`#note_<id>`), which fr keeps for edits and deletes. Still open: the coordinator's map from worktree to merge request (it passes `--repo` and
    `--mr-url` per import).
 3. **Rounds:** `fr round`, the refs, the copies of the annotations and dismissals.
+   **Built (2026-12-03):** `src/rounds.mjs`. A round's end records, per worktree, a commit
+   of the code as fr shows it (from a copy of the index: uncommitted and untracked too,
+   nothing touched; fr as its author) under `refs/feature-review/<feature>/round-<n>`, the
+   hunk keys it had, a copy of the annotations; comments, threads, replies and dismissals
+   carry their round. The dismissals need no copy: they are in the state, with their round.
 4. **Since round n:** the lens, terminal and web.
+   **Built (2026-12-03):** not a lens of its own but a switch over both (`D`, *Since round
+   n*): the hunks whose key the round did not have are open and marked, the rest fold as
+   reviewed ones do. A key is the changed lines, so a rebase adds nothing; the diff since
+   the round (`d`, *what changed*) is the round's commit against the working tree, per
+   file, and says when the base moved (then the base's own changes in that file show too).
+   Rejected for now: comparing the two feature diffs per file (as `git range-diff`) for
+   that diff; the keys already keep the rebase out of what counts as changed.
 5. **Resolutions:** the re-review agent's mode (the delta only, a resolution per finding
    and request, dismissals respected), and the requests to check in fr.
 6. **The coordinator's instructions** (`references/rounds.md`), and the prep agent's.

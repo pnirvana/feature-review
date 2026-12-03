@@ -4,7 +4,8 @@
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { loadWorkspace } from './workspace.mjs';
+import { loadWorkspace, parsePatch } from './workspace.mjs';
+import { changedSince, fileSinceRound } from './rounds.mjs';
 import { isMe, ownerOf, statusOf, nameOf, replyTo, editReply, deleteReply, setStatus, takeOver } from './threads.mjs';
 import { readState, update, setMarks, addComment, editComment, deleteComment, addQuestion, pendingQuestions, deleteExplanation, deleteQuestion, withReviewerState, setThreads, markDismissed, dismissFinding, DISMISS_HOW } from './state.mjs';
 import crypto from 'node:crypto';
@@ -39,6 +40,8 @@ const HELP = [
   'space           fold the hunk (on a file or group line: that)   z  the file or group   Z  all of them',
   'c               comment on the line under the cursor (on a file or hunk line: the file)',
   'e x             on a comment: edit it / delete it (x twice); x on an answer or a question: delete it',
+  'D d             since the last round (fr round ended it): only what changed shows open, the rest folded /',
+  '                on a changed hunk, what changed in its file since the round; D again: everything',
   'c R             on a comment or a thread: reply / resolve it, or open it again (the owner resolves: on',
   '                someone else\'s, R twice takes it over); space opens a resolved one',
   'x               on a finding of the agent\'s: dismiss it, w won\'t fix (a deliberate choice) or n not relevant (the',
@@ -124,7 +127,7 @@ export async function runViewer({ hlBudget = 40_000, feedbackFile = feedbackPath
   const lensNow = () => (ui.ann?.groups.length ? (ui.lens ?? 'groups') : 'services');
   /** The layout on screen: auto is split when the code is 110 columns wide (codeView), else unified. */
   const shownLayout = () => (ui.layout !== 'auto' ? ui.layout : opts().width - (lensNow() === 'groups' ? 2 : 0) >= 110 ? 'split' : 'unified');
-  const opts = () => ({ width: Math.max(30, W() - 2), layout: ui.layout, fold: ui.fold, hl: ui.hl, lens: lensNow(), ann: ui.ann, quiet: ui.quiet, show: ui.show, reveal: ui.reveal });
+  const opts = () => ({ width: Math.max(30, W() - 2), layout: ui.layout, fold: ui.fold, hl: ui.hl, lens: lensNow(), ann: ui.ann, quiet: ui.quiet, show: ui.show, reveal: ui.reveal, since: ui.since });
   // the rows of a text (a group's why, a note) share a key: its text tells them apart
   const textOf = (r) => (r && r.kind !== 'code' && !r.spacer ? proseText(r) : null);
   function relayout(keep = rowKey(ui.rows[ui.cur]), text = keep === rowKey(ui.rows[ui.cur]) ? textOf(ui.rows[ui.cur]) : null) {
@@ -204,6 +207,8 @@ export async function runViewer({ hlBudget = 40_000, feedbackFile = feedbackPath
       hlNew();
       ui.ws = ws;
       ui.error = null;
+      // what changed since the round looked at (D): again, against the code as it is now
+      if (ui.since) ui.since = sinceOf(ui.since.n);
     } catch (e) {
       ui.error = e.message;
     }
@@ -1017,6 +1022,38 @@ export async function runViewer({ hlBudget = 40_000, feedbackFile = feedbackPath
       },
     });
   }
+  // ---------- rounds (src/rounds.mjs): what changed since the last round ended ----------
+  const sinceOf = (n) => {
+    const changed = changedSince(ui.ws, ui.st, n);
+    return changed ? { n, changed, diffs: new Map() } : null;
+  };
+  /** D: what changed since the last round ended (the rest folds, as reviewed hunks do), or everything again. */
+  function toggleSince() {
+    const rounds = ui.st?.rounds ?? [];
+    if (!rounds.length) return flash('no round ended yet: fr round <dir> ends one (the coordinator does, with the authors\' update)', 'yellow');
+    ui.since = ui.since ? null : sinceOf(rounds.at(-1).n);
+    // the hunks, files and groups fold as it says: what was folded or opened by hand starts
+    // over (the notes' and threads' folds stay)
+    for (const k of [...ui.fold.keys()]) if (!/^(c|t|x|q):/.test(k)) ui.fold.delete(k);
+    relayout();
+    if (!ui.since) return flash('everything again');
+    flash(`since round ${ui.since.n}: ${ui.since.changed.size} hunk${ui.since.changed.size === 1 ? '' : 's'} changed, the rest folded · d on a changed hunk: what changed in its file`, 'cyan');
+  }
+  /** d on a changed hunk: what changed in its file since the round, shown under it, or hidden. */
+  async function sinceDiffAt() {
+    const r = ui.rows[ui.cur];
+    if (!ui.since) return flash('d shows what changed since the last round: D first', 'yellow');
+    const x = r?.fid && fileById(r.fid);
+    if (!x) return flash('d works on a hunk changed since the round', 'yellow');
+    if (ui.since.diffs.has(r.fid)) return keepInPlace(ui.cur, () => ui.since.diffs.delete(r.fid));
+    if (!x.f.hunks.some((h) => ui.since.changed.has(h.key))) return flash(`nothing in this file changed since round ${ui.since.n}`, 'yellow');
+    const d = await fileSinceRound(ui.ws, ui.st, ui.since.n, x.repo.name, x.f.file, x.f.old ?? null);
+    const sd = d.error ? { error: d.error } : { files: parsePatch(d.patch), baseMoved: d.baseMoved };
+    // (the cursor's hunk may be folded: open the first changed one, where it shows)
+    const first = x.f.hunks.find((h) => ui.since.changed.has(h.key));
+    keepInPlace(ui.cur, () => (ui.since.diffs.set(r.fid, sd), ui.fold.set(first.key, false)));
+  }
+
   /** c on a thread: a reply, yours (sent to GitLab by the coordinator, once you confirm). */
   function replyAt(id) {
     const c = ui.st.comments.find((x) => x.id === id);
@@ -1709,6 +1746,8 @@ export async function runViewer({ hlBudget = 40_000, feedbackFile = feedbackPath
     else if (k === 'c') return comment();
     else if (k === 'e') return editAt();
     else if (k === 'R') return resolveAt();
+    else if (k === 'D') return toggleSince();
+    else if (k === 'd') return sinceDiffAt();
     else if (k === 'x') return deleteAt();
     else if (k === 'o') return openEditor();
     else if (k === 'p') return void openPeek();
