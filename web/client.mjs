@@ -190,9 +190,11 @@ export default function mount(host, atf) {
     if (!cur || loading) return draw();
     loading = true;
     status.textContent = 'reading the change…';
-    const keep = detail.scrollTop;
     try {
       const [r, s] = await Promise.all([atf.fetch(`review?root=${encodeURIComponent(cur.root)}`), atf.fetch(`stamp?root=${encodeURIComponent(cur.root)}`)]);
+      // not under a click: a redraw while a mouse button is held replaces what it was
+      // pressed on, and the click is lost (the poll's reloads come at any time)
+      if (atf.pressing?.()) await new Promise((done) => atf.afterPress(done));
       data = r;
       stamp = s.stamp;
       status.textContent = '';
@@ -204,6 +206,7 @@ export default function mount(host, atf) {
     }
     // (a comment deleted on its page: the page stays, on the first one left)
     if (data?.model && !itemExists(sel)) sel = (sel.startsWith('comment:') && commentsInOrder()[0] ? `comment:${commentsInOrder()[0].id}` : null) ?? 'overview';
+    const keep = detail.scrollTop; // now: the reader may have scrolled (or dragged the scrollbar) meanwhile
     draw();
     if (fresh) atf.toast('review read again');
     detail.scrollTop = keep;

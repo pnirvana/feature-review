@@ -24,7 +24,10 @@ popovers and the mouse.
    own modules: `loadWorkspace`, `checkAnnotations`, `state.mjs`, the signals, the
    callouts and the links. It reads and writes the same `.feature-review/` files, so marks,
    comments and questions made in one viewer show in the other on reload. No second format,
-   no sync.
+   no sync. The page reloads by itself when the files change (it polls their stamp every
+   3 seconds), never while a mouse button is held: a redraw then would replace what was
+   pressed and lose the click (`atf.pressing()`, `atf.afterPress()`; ATF's `change` already
+   waits).
 3. **The review is chosen by plan.** A plan records its project folder: the feature's
    folder, with one worktree per service, which is what `fr <dir>` takes. The workspace
    lists the open plans whose folder has a review (`.feature-review/annotations.json`), and
