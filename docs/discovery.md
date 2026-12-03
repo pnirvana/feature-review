@@ -616,6 +616,21 @@ Each step usable on its own:
    (step 3).
 2. **Threads:** all of them, their owner, state, replies and links, the CLI and JSON
    for the coordinator, the sync state shown in fr.
+   **Built (2026-12-03):** a thread is a comment with an author, replies, a status (open,
+   addressed, resolved), an owner and links (`src/threads.mjs`); one on a merge request as
+   a whole has no file. `fr thread --import` takes GitLab's discussions as its API gives
+   them (system notes skipped; the reviewer resolving someone's thread takes it over),
+   `--link`, `--pending` (what to show the reviewer before posting), `--synced`,
+   `--forget`; `fr comment --reply`, `--at <worktree>`. fr and the web: replies, resolve,
+   take over, what needs the reviewer, the sync state (once a thread is linked to GitLab).
+   `#thread:<id>` links. The coordinator's instructions: `references/rounds.md`.
+   **Tried (2026-12-03)** against GitLab CE 18.6 in Docker, with `glab` 1.135: the
+   discussions imported as the API gives them (a line, the merge request, one resolved by
+   its author), the reviewer's replies, comments and resolves posted, linked, re-imported
+   without doubles; a colleague's edit, reply and resolve brought in. Learned: `glab api
+   --hostname` takes no host with a port (`GITLAB_HOST` does); a note's URL carries its id
+   (`#note_<id>`), which fr keeps for edits and deletes. Still open: the coordinator's map from worktree to merge request (it passes `--repo` and
+   `--mr-url` per import).
 3. **Rounds:** `fr round`, the refs, the copies of the annotations and dismissals.
 4. **Since round n:** the lens, terminal and web.
 5. **Resolutions:** the re-review agent's mode (the delta only, a resolution per finding

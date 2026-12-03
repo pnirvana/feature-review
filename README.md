@@ -66,7 +66,11 @@ writes the same files as `fr`, so the two agree and you can switch between them.
   group (or `!` on the cursor's hunk): helped, missing or wrong, into the log `fr
   feedback` reads. **Dismissing a finding:** the ✕ on its note, *Dismiss…* on its page,
   or `x` at the cursor: won't fix or not relevant, then why (see "Dismissing a finding");
-  the list's *Dismissed* section has them, with *Show again*.
+  the list's *Dismissed* section has them, with *Show again*. **Threads:** the merge
+  requests' discussions with your comments, under their lines (see "Threads and the merge
+  requests"): *reply*, *resolve* (*take over and resolve* on someone else's), *reopen*;
+  what needs you is marked in the list's *Comments*; the Overview has the *Discussion* on
+  the merge requests as a whole, and a way to start one.
 - **Asking the agent:** the same agent as `fr`'s `A` (`agent.*` in `fr config`), run
   in a session of atf-web's own, listed under Shells in its terminal panel. Ask about
   anything with the cursor, as in `fr`: it is on a line of the review pane (a line of
@@ -103,8 +107,9 @@ writes the same files as `fr`, so the two agree and you can switch between them.
   is the first line the test cites, or, cited by its whole hunk, the method found there by
   the test's name (Spock's `def 'name'()`, `@DisplayName("name")`, `nameInCamelCase()`,
   `test_name_in_snake_case`, `Class#method`); none found: the box only.
-- **Layers**, as in `fr`: *Layers* in the bar, or `f` then `1`-`5` shows or hides a kind
-  of notes and their gutter marks (agent, fr, coverage, comments, questions; `f` `0`
+- **Layers**, as in `fr`: *Layers* in the bar, or `f` then `1`-`6` shows or hides a kind
+  of notes and their gutter marks (agent, fr, coverage, your comments, questions, the
+  threads others started on the merge requests; `f` `0`
   all); `a` hides the notes in and around the code (their gutter marks stay); `h` the
   notes of the cursor's hunk (also *notes* on the hunk). Kept in this browser (not `h`).
   `←` goes to the list.
@@ -321,11 +326,12 @@ explain what fr has verified.
 | `]]` `[[` · `]h` `[h` · `]g` `[g` · `]c` `[c` | file (or part) · hunk · group (or service) · comment |
 | `gt` | from code to its test in the change, or back (`⏎` on a `TESTS` line: that file) |
 | `⏎` | on an unchanged caller in the diff: show its code, or hide it |
-| `f` | show or hide kinds of markers, notes and marks: `1` agent · `2` fr · `3` coverage · `4` comments · `5` questions · `0` all (`f` `1` `2` `4`: coverage alone) |
+| `f` | show or hide kinds of markers, notes and marks: `1` agent · `2` fr · `3` coverage · `4` your comments · `5` questions · `6` threads others started · `0` all (`f` `1` `2` `4`: coverage alone) |
 | `h` | hide every note in the diff block under the cursor (findings, fr's notes, answers, the test's intent; the gutter marks and your comments stay); its `@@` title says how many; again: show them |
 | `a` | hide the annotations in and around the code: findings in the diff, fr's notes, test intents (their gutter marks stay; the intent, the groups' reasons and your comments stay); again: show them |
 | `space` `z` `Z` | fold the hunk (on a note: the note, to one line, counted in the header) · the file or group · all of them |
 | `c` · `e` · `x` | comment on the line (on a file line: the file) · edit · delete (`x` on an answer or a waiting question: delete it, twice) |
+| `c` · `R` on a comment or thread | reply · resolve it, or open it again (the owner resolves: on someone else's, `R` twice takes it over); `space` opens a resolved one; see "Threads and the merge requests" |
 | `x` on a finding | dismiss it: `w` won't fix (a deliberate choice) · `n` not relevant (the agent was wrong), then why; see "Dismissing a finding" |
 | `o` | open the line in `$EDITOR` |
 | `p` | peek at the code a note points at, in a pane below; see "Peeking at what a note cites" |
@@ -381,6 +387,36 @@ id (`gateway:H3`). These join the same list: the pane shows that part as the rev
 goes there, into the overview for an entry of it; `gt` comes back. A link that points
 nowhere says so; `fr check` reports it, and warns where a note refers to another part in
 words only.
+
+### Threads and the merge requests
+
+The review holds the merge requests' discussions too, not only your comments: a thread
+sits under its line (one on a merge request as a whole at the top, under *Discussion*),
+with who started it, its replies, and its state: open, **addressed** (the author resolved
+your thread on GitLab: yours to verify) or **resolved**. Whoever opened a thread resolves
+it, unless you take it over (a colleague asked your opinion and it became yours). fr marks
+what needs you: a thread to verify, one awaiting your reply, one you took over. Reply
+(`c` on it, *reply* in the browser), resolve or reopen (`R`, *resolve*). A resolved
+thread folds to its head.
+
+fr does not talk to GitLab: the plan's coordinator does (`references/rounds.md` in the
+skill). It imports the discussions, as GitLab's API gives them, and sends what you wrote,
+**only once you confirm** what it lists. fr shows where each of yours stands: *not on
+GitLab yet*, *changed since posted*, *to send to GitLab* (a reply or a resolve). For your
+own agents' work, before any merge request, the coordinator turns comments into tasks
+instead, and links each to them. The agents read the threads (`fr comment --list --json`)
+and link them (`#thread:<id>`, `p` peeks).
+
+```sh
+glab api "projects/<id>/merge_requests/<iid>/discussions?per_page=100" \
+  | fr thread <dir> --import - --repo <worktree> --me <your GitLab username> --mr-url <URL>
+fr thread <dir> --pending [--json]           # what waits to go to GitLab: post, edit, reply, resolve, delete
+fr thread <dir> --link <id> --url <note URL> --ref <discussion id>   # posted (--reply <rid>: a reply; --kind task --ref T5: a task)
+fr thread <dir> --synced <id> | --forget <id>   # resolved or reopened there, deleted there
+fr thread <dir> --take <id> | --resolve <id> | --reopen <id>
+fr comment <dir> --reply <id> --text '…'      # the agent's reply, for you
+fr comment <dir> --at <worktree> --text '…'   # on the merge request as a whole
+```
 
 ### Dismissing a finding
 

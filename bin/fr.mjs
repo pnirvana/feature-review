@@ -4,13 +4,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { loadWorkspace } from '../src/workspace.mjs';
-import { readState, withoutDeleted, markDismissed, update, addComment, editComment, deleteComment, commentPlace, questionPlace, locate, dismissFinding, restoreFinding, dismissalOf, DISMISS_HOW } from '../src/state.mjs';
+import { readState, withReviewerState, setThreads, update, addComment, editComment, deleteComment, commentPlace, questionPlace, locate, dismissFinding, restoreFinding, dismissalOf, DISMISS_HOW } from '../src/state.mjs';
 import { buildRows, highlightFiles } from '../src/rows.mjs';
 import { annotationsPath, readAnnotations, checkAnnotations, unitIds, hunkRange, stamp } from '../src/annotations.mjs';
 import { fit, plain } from '../src/md/term.mjs';
 import { loadConfig, initConfig, SETTINGS } from '../src/config.mjs';
 import { configureTheme } from '../src/ui/theme.mjs';
 import { overviewRows, TABS } from '../src/overview.mjs';
+import { importThread, fromGitLab, isGitLabDiscussion, linkThread, pendingSync, markSynced, forgetDeleted, replyTo, setStatus, takeOver, isMe, ownerOf, statusOf, needsMe, nameOf } from '../src/threads.mjs';
 import { feedbackPath, readFeedback, feedbackReport, parseSince, dismissalFeedback } from '../src/feedback.mjs';
 
 const USAGE = `usage: fr [dir] [options]          the viewer (or --print)
@@ -22,6 +23,16 @@ const USAGE = `usage: fr [dir] [options]          the viewer (or --print)
                                     a review comment, in Markdown, from the text or stdin
        fr comment [dir] --edit <id> [--text T] | --delete <id> | --list [--json]
                                     change, delete one the agent wrote; list them all
+       fr comment [dir] --reply <id> [--text T]   the agent's reply to a thread, for the reviewer
+       fr thread [dir] --import <FILE|->  [--repo R --me USER --mr-url URL]
+                                    GitLab discussions (JSON: as GitLab's API gives them,
+                                    or fr's form; - stdin) into the review: added, or
+                                    brought up to date
+       fr thread [dir] --link <id> --url U | --ref R  [--kind gitlab|task] [--reply RID]
+                                    what a thread (or a reply) became there: a note, a task
+       fr thread [dir] --pending [--json]   what waits to go to GitLab (to show the reviewer)
+       fr thread [dir] --synced <id> | --forget <id>   resolved / reopened, deleted there
+       fr thread [dir] --take <id> | --resolve <id> | --reopen <id>   on the reviewer's word
        fr dismiss [dir] --finding <id|#n> --wontfix | --irrelevant  [--reason R]
        fr dismiss [dir] --undo <id> | --list [--json]
                                     a finding dismissed (it is not shown, and one like
@@ -95,6 +106,21 @@ try {
       irrelevant: { type: 'boolean' },
       reason: { type: 'string' },
       undo: { type: 'string' },
+      reply: { type: 'string' },
+      import: { type: 'string' },
+      link: { type: 'string' },
+      url: { type: 'string' },
+      ref: { type: 'string' },
+      kind: { type: 'string' },
+      pending: { type: 'boolean' },
+      repo: { type: 'string' },
+      me: { type: 'string' },
+      'mr-url': { type: 'string' },
+      synced: { type: 'string' },
+      forget: { type: 'string' },
+      take: { type: 'string' },
+      resolve: { type: 'string' },
+      reopen: { type: 'string' },
       help: { type: 'boolean', short: 'h' },
     },
   });
@@ -108,7 +134,7 @@ if (o.help) {
   process.exit(0);
 }
 const pos = [...args.positionals];
-const cmd = ['hunks', 'check', 'config', 'feedback', 'comment', 'dismiss'].includes(pos[0]) ? pos.shift() : 'view';
+const cmd = ['hunks', 'check', 'config', 'feedback', 'comment', 'dismiss', 'thread'].includes(pos[0]) ? pos.shift() : 'view';
 let cfg;
 try {
   cfg = loadConfig({ flags: { layout: o.layout, lens: o.lens, highlight: o.highlight } });
@@ -164,9 +190,10 @@ async function check() {
     else console.error(`fr check: ${msg}`);
     process.exit(1);
   }
+  const st = readState(ws.root);
+  setThreads(ann, st); // links to the threads (#thread:<id>) resolve
   const res = await checkAnnotations(ann, ws);
   // a finding like one the reviewer dismissed: the agent drops it, or says what changed
-  const st = readState(ws.root);
   (Array.isArray(ann.findings) ? ann.findings : []).forEach((f, i) => {
     const m = dismissalOf(st, f);
     if (m && !m.exact) res.warnings.push({ at: `findings[${i}]`, msg: `like a finding the reviewer dismissed (${DISMISS_HOW[m.d.how]}${m.d.reason ? `: ${m.d.reason}` : ''}): drop it, or say in its note what changed since (fr dismiss --list)` });
@@ -223,8 +250,8 @@ function feedback() {
  * to (kept in the review state, marked as the agent's, its text Markdown).
  */
 async function comment() {
-  const modes = ['at', 'question', 'edit', 'delete', 'list'].filter((k) => o[k] != null);
-  if (modes.length !== 1) throw new Error('comment: give one of --at <repo>/<file>[:<line>], --question <q-id>, --edit <id>, --delete <id>, --list');
+  const modes = ['at', 'question', 'edit', 'delete', 'list', 'reply'].filter((k) => o[k] != null);
+  if (modes.length !== 1) throw new Error('comment: give one of --at <repo>/<file>[:<line>], --question <q-id>, --edit <id>, --delete <id>, --reply <id>, --list');
   if (o.list) return listComments();
   if (o.delete) {
     const root = (await loadWorkspace(dir)).root;
@@ -236,6 +263,11 @@ async function comment() {
   if (!text.trim()) throw new Error('comment: the comment is empty (--text, or the text on stdin)');
   if (text.length > 20000) throw new Error('comment: at most 20000 characters');
   const ws = await loadWorkspace(dir);
+  if (o.reply) {
+    let r;
+    update(ws.root, (st) => (r = replyTo(st, o.reply, text.trim(), { by: 'agent' })));
+    return console.log(`reply ${r.id} to ${o.reply}`);
+  }
   if (o.edit) {
     ownComment(readState(ws.root), o.edit);
     let c;
@@ -248,6 +280,12 @@ async function comment() {
     want = questionPlace(readState(ws.root), ann, o.question);
     if (!want) throw new Error(`comment: question ${o.question} was asked on text or on the whole change, not on code: name the place with --at`);
   } else {
+    // a worktree's name alone: on its merge request as a whole
+    if (ws.repos.some((r) => r.name === o.at)) {
+      let c;
+      update(ws.root, (st) => (c = addComment(st, { repo: o.at, file: null, side: null, line: null, quote: null, hunk: null, by: 'agent', md: true }, text.trim())));
+      return console.log(`comment ${c.id} on ${placeOf(c)}`);
+    }
     const repo = ws.repos.map((r) => r.name).filter((n) => o.at.startsWith(`${n}/`)).sort((a, b) => b.length - a.length)[0];
     if (!repo) throw new Error(`comment: --at ${o.at}: starts with no worktree's name (${ws.repos.map((r) => r.name).join(', ')})`);
     const m = o.at.slice(repo.length + 1).match(/^(.+?)(?::([+-]?)(\d+))?$/);
@@ -259,7 +297,7 @@ async function comment() {
   console.log(`comment ${c.id} on ${placeOf(c)}`);
 }
 
-const placeOf = (c) => `${c.repo}/${c.file}${c.line != null ? `:${c.side === 'old' ? '-' : '+'}${c.line}` : ''}`;
+const placeOf = (c) => (c.file == null ? `${c.repo ?? 'the change'} (the merge request)` : `${c.repo}/${c.file}${c.line != null ? `:${c.side === 'old' ? '-' : '+'}${c.line}` : ''}`);
 
 /**
  * A comment the agent may change: one it wrote. The reviewer's own comments are theirs
@@ -275,18 +313,90 @@ function ownComment(st, id) {
 /** fr comment --list: every comment, where it is now, who wrote it, its first line. */
 async function listComments() {
   const ws = await loadWorkspace(dir);
-  const list = readState(ws.root).comments.map((c) => {
+  const st0 = readState(ws.root);
+  const list = st0.comments.map((c) => {
     const at = locate(c, ws);
     const where = !at ? 'gone' : at.outdated ? 'outdated' : null;
     const now = at && !at.outdated ? { ...c, side: at.side, line: at.line } : c;
-    return { id: c.id, by: c.by === 'agent' ? 'agent' : 'reviewer', place: placeOf(now), ...(where ? { state: where } : {}), text: c.text };
+    // a thread (src/threads.mjs): who, its state, who resolves it, its replies, its links
+    const thread = {
+      ...(isMe(c.author) ? {} : { author: c.author.name }),
+      ...(statusOf(c) !== 'open' ? { status: statusOf(c) } : {}),
+      ...(c.owner ? { owner: nameOf(ownerOf(c)) } : {}),
+      ...(needsMe(c, st0.gitlabUser) ? { needs: needsMe(c, st0.gitlabUser) } : {}),
+      ...((c.replies ?? []).length ? { replies: c.replies.map((r) => ({ id: r.id, by: r.by === 'agent' ? 'agent' : nameOf(r.author ?? null), text: r.text, at: r.at })) } : {}),
+      ...((c.links ?? []).length ? { links: c.links.map(({ hash, ...l }) => l) } : {}),
+    };
+    return { id: c.id, by: c.by === 'agent' ? 'agent' : isMe(c.author) ? 'reviewer' : c.author.name, place: placeOf(now), ...(where ? { state: where } : {}), text: c.text, ...thread };
   });
   if (o.json) return console.log(JSON.stringify(list, null, 2));
   if (!list.length) return console.log('no comments');
   for (const c of list) {
     const first = c.text.split('\n').find((l) => l.trim()) ?? '';
-    console.log(`${c.id}  ${c.by.padEnd(8)}  ${c.place}${c.state ? ` (${c.state})` : ''}\n          ${first.length > 100 ? first.slice(0, 99) + '…' : first}`);
+    const tags = [c.status, c.needs, c.replies && `${c.replies.length} repl${c.replies.length === 1 ? 'y' : 'ies'}`, c.owner && `owned by ${c.owner}`].filter(Boolean).join(', ');
+    console.log(`${c.id}  ${c.by.padEnd(8)}  ${c.place}${c.state ? ` (${c.state})` : ''}${tags ? `  [${tags}]` : ''}\n          ${first.length > 100 ? first.slice(0, 99) + '…' : first}`);
   }
+}
+
+/**
+ * fr thread: the coordinator's side of the merge requests' threads (src/threads.mjs). It
+ * imports GitLab's discussions, says what it posted or made of a thread, and asks what waits
+ * to go out; the reviewer confirms everything before it goes (references/rounds.md).
+ */
+async function thread() {
+  const modes = ['import', 'link', 'pending', 'synced', 'forget', 'take', 'resolve', 'reopen'].filter((k) => o[k] != null && o[k] !== false);
+  if (modes.length !== 1) throw new Error('thread: give one of --import <FILE|->, --link <id>, --pending, --synced <id>, --forget <id>, --take <id>, --resolve <id>, --reopen <id>');
+  const ws = await loadWorkspace(dir);
+  if (o.pending) {
+    const list = pendingSync(readState(ws.root));
+    if (o.json) return console.log(JSON.stringify(list, null, 2));
+    if (!list.length) return console.log('nothing waits to go to GitLab');
+    for (const p of list) {
+      const first = String(p.text ?? '').split('\n').find((l) => l.trim()) ?? '';
+      console.log(`${p.action.padEnd(12)} ${p.thread}${p.reply ? `/${p.reply}` : ''}  ${p.repo ? placeOf(p) : ''}\n             ${first.length > 100 ? first.slice(0, 99) + '…' : first}`);
+    }
+    return;
+  }
+  if (o.import) {
+    const raw = fs.readFileSync(o.import === '-' ? 0 : o.import, 'utf8');
+    let data;
+    try {
+      data = JSON.parse(raw);
+    } catch (e) {
+      throw new Error(`thread --import: not JSON: ${e.message}`);
+    }
+    let list = Array.isArray(data) ? data : Array.isArray(data?.discussions) ? data.discussions : [data];
+    // GitLab's own form (the API's discussions), as it comes: --repo, --me, --mr-url say what it does not
+    if (list.some(isGitLabDiscussion)) {
+      if (!o.repo && ws.repos.length > 1) throw new Error(`thread --import: GitLab's discussions: say whose merge request with --repo (${ws.repos.map((r) => r.name).join(', ')})`);
+      list = list.map((d) => (isGitLabDiscussion(d) ? fromGitLab(d, { repo: o.repo ?? ws.repos[0].name, me: o.me ?? null, mrUrl: o['mr-url'] ?? null }) : d)).filter(Boolean);
+    }
+    let added = 0;
+    let updated = 0;
+    update(ws.root, (st) => {
+      if (o.me) st.gitlabUser = o.me; // (a note naming them, @user, asks them)
+      for (const t of list) importThread(st, ws, t).created ? added++ : updated++;
+    });
+    return console.log(`imported ${list.length} discussion(s): ${added} new, ${updated} brought up to date`);
+  }
+  if (o.link) {
+    let l;
+    update(ws.root, (st) => (l = linkThread(st, o.link, { kind: o.kind ?? 'gitlab', url: o.url ?? null, ref: o.ref ?? null, reply: o.reply ?? null })));
+    return console.log(`linked ${o.link}${o.reply ? `/${o.reply}` : ''} to ${l.kind} ${l.url ?? l.id}`);
+  }
+  if (o.synced) {
+    update(ws.root, (st) => markSynced(st, o.synced));
+    return console.log(`${o.synced}: in step with GitLab`);
+  }
+  if (o.forget) {
+    let gone;
+    update(ws.root, (st) => (gone = forgetDeleted(st, o.forget)));
+    if (!gone) throw new Error(`thread --forget: nothing deleted waits for ${o.forget}`);
+    return console.log(`${o.forget}: deleted on GitLab too`);
+  }
+  const id = o.take ?? o.resolve ?? o.reopen;
+  update(ws.root, (st) => (o.take ? takeOver(st, id) : setStatus(st, id, o.resolve ? 'resolved' : 'open')));
+  console.log(`${id}: ${o.take ? 'taken over: the reviewer resolves it' : o.resolve ? 'resolved' : 'open again'}`);
 }
 
 /**
@@ -344,8 +454,7 @@ async function view() {
     const width = Number(o.width) || process.stdout.columns || 120;
     const { ann, error } = readAnnotations(ws.root);
     if (error) console.error(`fr: ${error}`);
-    withoutDeleted(ann, st); // the explanations the reviewer deleted
-    markDismissed(ann, st); // the findings the reviewer dismissed
+    withReviewerState(ann, st); // the answers the reviewer deleted, the findings they dismissed, their threads
     const checked = ann ? await checkAnnotations(ann, ws) : null;
     const hl = await highlightFiles(ws, o.plain ? 'none' : set['viewer.highlight']);
     if (o.overview) {
@@ -368,7 +477,7 @@ async function view() {
 }
 
 try {
-  await { hunks, check, config, feedback, comment, dismiss, view }[cmd]();
+  await { hunks, check, config, feedback, comment, dismiss, thread, view }[cmd]();
 } catch (e) {
   console.error(`fr: ${e.message}`);
   process.exit(1);

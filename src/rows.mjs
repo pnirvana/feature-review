@@ -15,6 +15,7 @@ import { highlightAsync } from './md/highlight.mjs';
 import { pad, plain, restyle, segsWidth, untab, wrapSegs } from './md/term.mjs';
 import { fileTexts } from './workspace.mjs';
 import { locate, pendingQuestions, DISMISS_HOW } from './state.mjs';
+import { isMe, ownerOf, statusOf, nameOf, needsMe, syncStateOf, syncing } from './threads.mjs';
 import { collectCallouts } from './inline.mjs';
 import { signalLayer } from './signals.mjs';
 import './ui/theme.mjs'; // the theme's named styles, the fallback until the viewer asks the terminal
@@ -104,21 +105,53 @@ const ago = (ts) => {
   return s < 60 ? 'just now' : s < 3600 ? `${Math.round(s / 60)}m ago` : s < 86400 ? `${Math.round(s / 3600)}h ago` : `${Math.round(s / 86400)}d ago`;
 };
 
-function commentRows(c, loc, width, base) {
+const STATUS_SHOWN = { addressed: ['addressed · to verify', 'yellow'], resolved: ['resolved', 'green'] };
+const SYNC_SHOWN = { unposted: ['not on GitLab yet', 'yellow'], changed: ['changed since posted', 'yellow'], pending: ['to send to GitLab', 'yellow'], posted: ['on GitLab', 'dim'] };
+
+/**
+ * A comment, or a thread (src/threads.mjs): who started it, its state, where it stands
+ * against GitLab (sync: on when the review syncs), its text, then its replies. A resolved
+ * thread shows its head only, unless open (fold false).
+ */
+function commentRows(c, loc, width, base, { sync = false, open = null, me = null } = {}) {
   const ind = '    ';
-  const head = [[ind + '┌ ', 'magenta'], ['comment', 'magenta bold'], [`${c.by === 'agent' ? ' · written by the agent' : ''} · ${ago(c.edited ?? c.at)}${c.edited ? ' (edited)' : ''}`, 'dim']];
+  const theirs = !isMe(c.author);
+  const st = statusOf(c);
+  const head = [[ind + '┌ ', 'magenta'], [theirs ? c.author.name : (c.replies ?? []).length ? 'thread' : 'comment', 'magenta bold'], [`${c.by === 'agent' ? ' · written by the agent' : ''} · ${ago(c.edited ?? c.at)}${c.edited ? ' (edited)' : ''}`, 'dim']];
+  if (STATUS_SHOWN[st]) head.push(['  ' + (st === 'addressed' && c.resolvedBy?.name ? `addressed by ${c.resolvedBy.name} · to verify` : STATUS_SHOWN[st][0]), STATUS_SHOWN[st][1]]);
+  const owner = ownerOf(c);
+  if (c.owner && !samePersonShown(owner, c.author)) head.push([`  owned by ${nameOf(owner)}`, 'dim']);
+  const why = needsMe(c, me);
+  if (why && st !== 'addressed') head.push([`  ${why}`, 'magenta']); // (addressed says it: to verify)
+  const ss = syncStateOf(c, sync);
+  if (ss && ss !== 'posted') head.push(['  ' + SYNC_SHOWN[ss][0], SYNC_SHOWN[ss][1]]); // (in step with GitLab: nothing to say)
   if (loc?.outdated) head.push([`  outdated: was at ${c.side === 'old' ? '-' : '+'}${c.line}${c.quote ? ` “${c.quote.trim().slice(0, 50)}”` : ''}`, 'yellow']);
   if (loc?.moved) head.push(['  (moved with its line)', 'dim']);
   if (loc?.gone) head.push([`  ${c.repo}/${c.file}${c.line != null ? `:${c.line}` : ''} is no longer in the change`, 'yellow']);
   const rows = [{ segs: head, ...base }];
-  // the agent's comments are Markdown (fr comment), the reviewer's plain text
-  if (c.md) for (const r of mdRows(c.text, width - ind.length - 2, base)) rows.push({ ...r, segs: [[ind + '│ ', 'magenta'], ...r.segs] });
-  else
-    for (const para of String(c.text).split('\n'))
-      for (const r of wrapSegs([[para, '']], Math.max(10, width - ind.length - 2))) rows.push({ segs: [[ind + '│ ', 'magenta'], ...r], ...base });
+  const textRows = (text, md, pre) =>
+    md
+      ? mdRows(text, width - ind.length - 2, base).map((r) => ({ ...r, segs: [[pre, 'magenta'], ...r.segs] }))
+      : String(text)
+          .split('\n')
+          .flatMap((para) => wrapSegs([[para, '']], Math.max(10, width - ind.length - 2)).map((r) => ({ segs: [[pre, 'magenta'], ...r], ...base })));
+  // resolved: folded to its head (space opens it), as GitLab collapses a resolved thread
+  if (st === 'resolved' && open !== true) {
+    rows[0].segs.push(['  ▸ space shows it', 'dim']);
+    rows[0].folded = true;
+    return rows;
+  }
+  // the agent's comments and the threads are Markdown (fr comment, the web's field), the reviewer's older ones plain text
+  rows.push(...textRows(c.text, c.md, ind + '│ '));
+  for (const r of c.replies ?? []) {
+    const rs = syncStateOf({ ...r, links: r.link ? [r.link] : [] }, sync && isMe(r.author) && Boolean((c.links ?? []).length));
+    rows.push({ segs: [[ind + '│ ', 'magenta']], ...base }, { segs: [[ind + '├ ', 'magenta'], [nameOf(r.author ?? null), 'magenta'], [`${r.by === 'agent' ? ' · written by the agent' : ''} · ${ago(r.edited ?? r.at)}`, 'dim'], ...(rs && rs !== 'posted' ? [['  ' + SYNC_SHOWN[rs][0], SYNC_SHOWN[rs][1]]] : [])], ...base, reply: r.id });
+    rows.push(...textRows(r.text, r.md, ind + '│ ').map((x) => ({ ...x, reply: r.id })));
+  }
   rows.push({ segs: [[ind + '└', 'magenta']], ...base });
   return rows;
 }
+const samePersonShown = (a, b) => (isMe(a) && isMe(b)) || (a && b && a.name === b.name);
 
 /** Is this unit folded? An explicit choice, else folded once reviewed. */
 export const isFolded = (id, reviewed, fold) => (fold.has(id) ? fold.get(id) : reviewed);
@@ -221,13 +254,15 @@ function mdRows(text, width, base, { extra = '' } = {}) {
 }
 
 /** The kinds of markers the reader can show or hide (f): their notes and their marks. */
-export const LAYERS = ['agent', 'fr', 'coverage', 'comments', 'questions'];
+// threads: the merge requests' discussions others started (src/threads.mjs); comments: the reviewer's own
+export const LAYERS = ['agent', 'fr', 'coverage', 'comments', 'questions', 'threads'];
 
 /** What every lens needs: the options, marks, located comments, highlighting. */
 function context(ws, st, opts) {
-  const show = { agent: true, fr: true, coverage: true, comments: true, questions: true, ...opts.show };
+  const show = { agent: true, fr: true, coverage: true, comments: true, questions: true, threads: true, ...opts.show };
   const marked = (k) => Boolean(st.marks[k]);
-  const comments = show.comments ? st.comments.map((c) => ({ c, loc: locate(c, ws) })) : [];
+  // the reviewer's comments (comments), and the threads others started (threads): each its own layer
+  const comments = st.comments.filter((c) => (isMe(c.author) ? show.comments : show.threads)).map((c) => ({ c, loc: locate(c, ws) }));
   const all = ws.signals ?? { units: new Map(), files: new Map(), mechanical: new Set() };
   // the layers hidden (f) are left out here, so nothing below draws them, notes or marks
   const keep = (m) => new Map([...m].map(([k, list]) => [k, list.filter((s) => show[signalLayer(s)])]));
@@ -332,7 +367,7 @@ function context(ws, st, opts) {
   const revealed = (c) => Boolean(c.asked && reveal.has(c.asked));
   const callouts = new Map([...byUnit].map(([u, list]) => [u, list.filter((c) => show[c.source === 'agent' ? (c.layer ?? 'agent') : c.layer] || revealed(c))]));
   const notes = show.agent ? notesByUnit(opts.ann, inlined) : new Map();
-  return { ws, st, ...opts, show, revealed, marked, settled, sig, comments, callouts, inlined, shown: new Set(), notes, placed: new Set(), prose, prosePlaced: new Set() };
+  return { ws, st, ...opts, show, revealed, marked, settled, sig, comments, callouts, inlined, shown: new Set(), notes, placed: new Set(), prose, prosePlaced: new Set(), sync: syncing(st) };
 }
 
 /**
@@ -453,7 +488,7 @@ function segsForFile(ctx, f) {
 
 function commentRowsOf(ctx, x, base) {
   ctx.shown.add(x.c.id);
-  return commentRows(x.c, x.loc, ctx.width, { ...base, kind: 'comment', comment: x.c.id });
+  return commentRows(x.c, x.loc, ctx.width, { ...base, kind: 'comment', comment: x.c.id }, { sync: ctx.sync, me: ctx.st.gitlabUser ?? null, open: ctx.fold.has(`t:${x.c.id}`) ? !ctx.fold.get(`t:${x.c.id}`) : null });
 }
 
 /** Does a callout or comment (side, from..to) cover this diff row? */
@@ -1005,7 +1040,13 @@ export function buildRows(ws, st, { width = 120, layout = 'auto', fold = new Map
   if (ann?.errors?.length) top.push({ kind: 'note', segs: [[`the annotations have ${plural(ann.errors.length, 'error')}: fr check lists them`, 'red']] });
   for (const s of ann?.stale ?? []) top.push({ kind: 'note', segs: [[`annotations may be stale: ${s}`, 'yellow']] });
   // comments shown nowhere below: their file is gone from the change
-  for (const x of ctx.comments.filter((y) => !ctx.shown.has(y.c.id) && !y.loc)) top.push(...commentRows(x.c, { gone: true }, width, { kind: 'comment', comment: x.c.id }));
+  for (const x of ctx.comments.filter((y) => !ctx.shown.has(y.c.id) && !y.loc)) top.push(...commentRows(x.c, { gone: true }, width, { kind: 'comment', comment: x.c.id }, { sync: ctx.sync }));
+  // the discussion on the merge requests as a whole (threads on no file), by service
+  const mr = ctx.comments.filter((y) => y.loc?.mr);
+  if (mr.length) {
+    top.push(spacer(), { kind: 'note', segs: [['Discussion', 'bold'], [`  ${plural(mr.length, 'thread')} on the merge request${new Set(mr.map((y) => y.c.repo)).size > 1 ? 's' : ''}`, 'dim']] });
+    for (const x of mr) top.push({ kind: 'note', segs: [[`  ${x.c.repo ?? 'the change'}`, 'dim']] }, ...commentRowsOf(ctx, x, {}));
+  }
   // what the feature is for (Markdown), in either lens
   if (ann?.ann?.intent) {
     top.push(spacer(), spacer(), { kind: 'note', segs: [['Intent', 'bold']] });
@@ -1029,7 +1070,7 @@ export function buildRows(ws, st, { width = 120, layout = 'auto', fold = new Map
  * resolveSection().
  */
 export function sectionRows(ws, checked, sec, { width = 100 } = {}) {
-  const ctx = { width, fold: new Map(), show: { agent: true, fr: true, coverage: true, comments: true, questions: true } };
+  const ctx = { width, fold: new Map(), show: { agent: true, fr: true, coverage: true, comments: true, questions: true, threads: true } };
   if (sec.kind === 'finding') {
     const f = sec.item;
     const res = checked?.refs?.get(f.ref) ?? null;
@@ -1047,5 +1088,6 @@ export function sectionRows(ws, checked, sec, { width = 100 } = {}) {
     }
     return rows;
   }
+  if (sec.kind === 'thread') return commentRows(sec.item, null, width, { kind: 'comment', comment: sec.item.id }, { open: true });
   return [];
 }

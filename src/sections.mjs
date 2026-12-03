@@ -15,6 +15,8 @@ export const SECTION_KINDS = {
   name: { list: 'names', key: 'name', what: 'name' },
   contract: { list: 'contracts', key: 'name', what: 'contract' },
   hunk: { list: null, key: null, what: 'hunk' },
+  // a thread of the review (the reviewer's comments, the merge requests' discussions: src/threads.mjs), by fr's id
+  thread: { list: null, key: 'id', what: 'thread' },
 };
 
 const LINK = /\[([^\]]+)\]\(#([a-z]+):([^)\s]+)\)/g;
@@ -44,6 +46,12 @@ export function resolveSection(ann, { kind, key }, ids = []) {
   if (kind === 'hunk') {
     const u = ids.find((x) => x.id === key);
     return u ? { ok: true, kind, key, i: null, item: u, label: `hunk ${key}` } : { ok: false, error: `#hunk:${key}: no hunk ${key} in the change` };
+  }
+  if (kind === 'thread') {
+    const t = (ann?.$threads ?? []).find((x) => x.id === key);
+    if (!t) return { ok: false, error: `#thread:${key}: no thread ${key} (fr comment --list shows their ids)` };
+    const first = String(t.text ?? '').split('\n').find((l) => l.trim()) ?? '';
+    return { ok: true, kind, key, i: null, item: t, label: `thread ${t.author?.name ? `by ${t.author.name}: ` : ''}${first.slice(0, 60)}` };
   }
   const list = Array.isArray(ann?.[k.list]) ? ann[k.list] : [];
   const i = list.findIndex((x) => x && String(x[k.key] ?? '') === key);

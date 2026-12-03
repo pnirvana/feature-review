@@ -6,8 +6,9 @@
 import path from 'node:path';
 import { loadWorkspace } from './workspace.mjs';
 import { readAnnotations, checkAnnotations, unitIds } from './annotations.mjs';
-import { readState, withoutDeleted, markDismissed, locate, pendingQuestions, explanationId } from './state.mjs';
+import { readState, withReviewerState, locate, pendingQuestions, explanationId } from './state.mjs';
 import { collectCallouts } from './inline.mjs';
+import { isMe, ownerOf, needsMe, syncStateOf, syncing } from './threads.mjs';
 import { notesByUnit, filesInReadingOrder, readingOrder, fid } from './rows.mjs';
 
 /** A citation's resolution, as the page needs it. */
@@ -46,8 +47,7 @@ export async function loadReview(dir) {
   const ws = await loadWorkspace(dir);
   const st = readState(ws.root);
   const { ann, error } = readAnnotations(ws.root);
-  withoutDeleted(ann, st); // the answers the reviewer deleted
-  markDismissed(ann, st); // the findings the reviewer dismissed
+  withReviewerState(ann, st); // the answers the reviewer deleted, the findings they dismissed, their threads
   let checked = null;
   let annError = error ?? null;
   try {
@@ -145,6 +145,7 @@ export function toModel(ws, st, checked, annError = null) {
   const grouped = new Set(groups.flatMap((g) => g.units));
   const ungrouped = files.flatMap((f) => (f.hunks.length ? f.hunks.map((h) => h.key) : [f.key])).filter((u) => !grouped.has(u));
 
+  const sync = syncing(st);
   return {
     name: ws.name,
     root: ws.root,
@@ -159,10 +160,13 @@ export function toModel(ws, st, checked, annError = null) {
     ann: withIds(withResolutions(ann, checked?.refs), ann),
     state: {
       marks: Object.keys(st.marks ?? {}),
+      // the reviewer's comments and the merge requests' threads (src/threads.mjs): where each
+      // is now, what it needs from the reviewer, how it stands against GitLab
       comments: (st.comments ?? []).map((c) => {
         const loc = locate(c, ws);
-        return { ...c, loc: loc ? { side: loc.side, line: loc.line, outdated: loc.outdated, moved: Boolean(loc.moved) } : null };
+        return { ...c, loc: loc ? { side: loc.side, line: loc.line, outdated: loc.outdated, moved: Boolean(loc.moved), ...(loc.mr ? { mr: true } : {}) } : null, $needs: needsMe(c, st.gitlabUser ?? null), $sync: syncStateOf(c, sync), $mine: isMe(c.author), $owner: isMe(ownerOf(c)) ? null : ownerOf(c).name, replies: (c.replies ?? []).map((r) => ({ ...r, $mine: isMe(r.author), $sync: isMe(r.author) && sync && (c.links ?? []).length ? syncStateOf({ ...r, links: r.link ? [r.link] : [] }, true) : null })) };
       }),
+      syncing: sync,
       questions: (st.questions ?? []).map((q) => {
         // its answer (the explanation asked for it), and where its line is now
         const i = Array.isArray(ann?.explanations) ? ann.explanations.findIndex((e) => e?.asked && String(e.asked) === q.id) : -1;

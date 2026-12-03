@@ -18,8 +18,8 @@ coverage of the changed lines. Step 4, the feedback key (`!`, `fr feedback`,
 while reviewing (`A`, `src/agent.mjs`, `explanations`), is built. Findings sit in the diff under their line
 (`src/inline.mjs`, discovery §12). The review in atf-web, as a workspace (`web/`,
 `src/model.mjs`): `docs/web.md`, steps 1 to 3 built (asking needs ATF's workspace sessions). Next: several rounds of review and
-the merge requests' threads (discovery §15): dismissing findings is built (`fr dismiss`,
-`x`); threads next.
+the merge requests' threads (discovery §15): dismissing findings (`fr dismiss`, `x`) and
+the threads (`fr thread`, `src/threads.mjs`) are built; rounds next.
 
 `npm test` runs the tests; `node test/fixture.mjs <dir>` builds a sample feature.
 

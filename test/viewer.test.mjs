@@ -9,7 +9,8 @@ import { PassThrough, Writable } from 'node:stream';
 import { makeSample, sampleAnnotations } from './fixture.mjs';
 import { buildRows } from '../src/rows.mjs';
 import { runViewer } from '../src/viewer.mjs';
-import { readState } from '../src/state.mjs';
+import { readState, update } from '../src/state.mjs';
+import { importThread } from '../src/threads.mjs';
 import { plain } from '../src/md/term.mjs';
 import { readFeedback } from '../src/feedback.mjs';
 
@@ -363,6 +364,29 @@ test('x on a finding dismisses it: how, then why; it leaves the review, kept in 
   const [d] = readState(dir).dismissed;
   assert.deepEqual([d.how, d.reason, d.finding.kind], ['irrelevant', 'negatives cannot reach it', 'deleted-check']);
   assert.ok(readFeedback(log).entries.some((e) => e.dismissed === 'irrelevant' && e.note === 'negatives cannot reach it' && e.about === 'agent:finding:deleted-check'));
+});
+
+test('threads in fr: c replies, R resolves (on someone else\'s, twice: taking it over), space opens a resolved one', async () => {
+  const { term, v } = await viewer({ rows: 50, cols: 130 });
+  const ws = v.ui.ws;
+  const f = ws.repos.find((r) => r.name === 'refund-service').files.find((x) => x.file.endsWith('RefundService.java'));
+  const line = f.hunks[0].lines.find(([t]) => t === '+')[3];
+  update(dir, (st) => importThread(st, ws, { id: 'd1', repo: 'refund-service', file: f.file, side: 'new', line, notes: [{ id: 'n1', author: { name: 'alice' }, body: 'Why a set?' }] }));
+  await term.type('r');
+  await sleep(300);
+  await term.type('/', ...'Why a set', '\r', '\x1b');
+  await term.type('c', ...'Because.', '\r');
+  assert.match(term.screen().join('\n'), /reply saved/);
+  assert.equal(readState(dir).comments[0].replies[0].text, 'Because.');
+  await term.type('/', ...'Why a set', '\r', '\x1b', 'R');
+  assert.match(term.screen().join('\n'), /alice owns this thread: R again takes it over and resolves it/);
+  await term.type('R');
+  assert.match(term.screen().join('\n'), /thread resolved/);
+  assert.deepEqual([readState(dir).comments[0].status, readState(dir).comments[0].owner.me], ['resolved', true]);
+  assert.ok(!v.ui.rows.some((r) => /Why a set\?/.test(rowText(r))), 'resolved: folded to its head');
+  assert.ok(v.ui.rows.some((r) => /alice · .*resolved .*space shows it/.test(rowText(r))));
+  await term.type('/', ...'space shows it', '\r', '\x1b', ' ');
+  assert.ok(v.ui.rows.some((r) => /Why a set\?/.test(rowText(r))), 'space: open again');
 });
 
 test('the cursor’s whole line is highlighted, across the width', async () => {

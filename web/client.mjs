@@ -37,6 +37,12 @@ const plainMd = (s) =>
     .replace(/\s+/g, ' ')
     .trim();
 const DISMISS = { wontfix: 'won’t fix', irrelevant: 'not relevant' };
+// how a thread stands against GitLab (src/threads.mjs syncStateOf): shown when the review syncs; posted says nothing
+const whenText = (t) => {
+  const d = t ? new Date(t) : null;
+  return d && !isNaN(d) ? d.toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
+};
+const SYNC_BADGE = { unposted: 'not on GitLab yet', changed: 'changed since posted', pending: 'to send to GitLab' };
 const likeText = (d) => `like one you dismissed · ${DISMISS[d.how] ?? d.how}${d.reason ? `: ${d.reason}` : ''}`;
 const firstLine = (s, n = 90) => {
   const t = plainMd(s);
@@ -496,10 +502,12 @@ export default function mount(host, atf) {
         }),
     ];
     out.push({ id: 's:questions', title: 'Questions', items: qs });
-    // the reviewer's comments, in reading order (by the hunk, then the line)
+    // the reviewer's comments and the merge requests' threads, in reading order (the merge
+    // requests' own first, then by the hunk, then the line); what needs the reviewer marked
     out.push({ id: 's:comments', title: 'Comments', items: commentsInOrder().map((c) => {
       const ch = changeOfComment(c);
-      return { id: `comment:${c.id}`, label: firstLine(c.text), sub: `${c.file.split('/').pop()}${c.loc?.line != null ? `:${c.loc.line}` : c.line != null ? `:${c.line}` : ''}`, tip: `${c.text}\n\n${c.repo}/${c.file}${ch ? `\n${ch.label}` : ''}`, badges: [ch ? badge(ch.short) : null, c.loc?.outdated ? badge('outdated', 'fr-b-medium') : null] };
+      const sub = c.file == null ? `${c.repo ?? ''} · merge request` : `${c.file.split('/').pop()}${c.loc?.line != null ? `:${c.loc.line}` : c.line != null ? `:${c.line}` : ''}`;
+      return { id: `comment:${c.id}`, label: `${c.$mine ? '' : `${c.author.name}: `}${firstLine(c.text)}`, sub, attn: c.$needs ? 'medium' : null, tip: `${c.text}\n\n${c.file == null ? `${c.repo}: the merge request` : `${c.repo}/${c.file}`}${ch ? `\n${ch.label}` : ''}`, badges: [ch ? badge(ch.short) : null, c.$needs ? badge(c.$needs, 'fr-b-medium') : null, c.status === 'resolved' ? badge('resolved', 'fr-b-low') : null, (c.replies ?? []).length ? badge(`${c.replies.length} repl${c.replies.length === 1 ? 'y' : 'ies'}`) : null, SYNC_BADGE[c.$sync] ? badge(SYNC_BADGE[c.$sync], 'fr-b-info') : null, c.loc?.outdated ? badge('outdated', 'fr-b-medium') : null] };
     }) });
     // by service, then by kind (code, tests, resources, other), by name within a kind
     const byRepo = new Map();
@@ -682,7 +690,7 @@ export default function mount(host, atf) {
     if (/^s:(questions|comments|files)$/.test(id)) detail.scrollTop = 0;
   }
   // ---------- layers: what is shown, as fr's f, a and h ----------
-  // f 1-5: a kind of notes and marks shown or hidden (agent, fr, coverage, comments,
+  // f 1-6: a kind of notes and marks shown or hidden (agent, fr, coverage, comments, threads,
   // questions; 0 all); a: the notes in and around the code hidden, their marks in the gutter
   // stay; h: the notes of the cursor's hunk. Kept in this browser (not h).
   const LAYER_NAMES = [
@@ -691,8 +699,9 @@ export default function mount(host, atf) {
     ['coverage', 'Coverage', 'test coverage of the changed lines'],
     ['comments', 'Comments', 'your comments'],
     ['questions', 'Questions', 'questions and answers'],
+    ['threads', 'Threads', 'the merge requests’ discussions others started'],
   ];
-  const shown = { agent: true, fr: true, coverage: true, comments: true, questions: true, ...store.get('layers', {}) };
+  const shown = { agent: true, fr: true, coverage: true, comments: true, questions: true, threads: true, ...store.get('layers', {}) };
   let notesHidden = Boolean(store.get('notesHidden', false));
   const notesOff = new Set(); // hunks whose notes are hidden (h)
   function applyLayers() {
@@ -701,7 +710,7 @@ export default function mount(host, atf) {
     const off = LAYER_NAMES.filter(([k]) => !shown[k]).length + (notesHidden ? 1 : 0);
     btnLayers.classList.toggle('fr-on', off > 0);
     btnLayers.firstChild.textContent = off ? `Layers · ${off} hidden` : 'Layers';
-    btnLayers.title = off ? `${off} kind${off === 1 ? '' : 's'} of notes hidden: show or hide them (f 1-5, a, h)` : 'Show or hide kinds of notes (f 1-5, a, h)';
+    btnLayers.title = off ? `${off} kind${off === 1 ? '' : 's'} of notes hidden: show or hide them (f 1-6, a, h)` : 'Show or hide kinds of notes (f 1-6, a, h)';
     store.set('layers', shown);
     store.set('notesHidden', notesHidden);
     if (!layersPop.hidden) drawLayersPop();
@@ -745,7 +754,7 @@ export default function mount(host, atf) {
       el('div', { class: 'meta fr-layer-tip' }, el('kbd', {}, 'h'), ' the notes of one hunk; ', el('kbd', {}, 'f 0'), ' all'),
     );
   }
-  const btnLayers = el('button', { class: 'btn fr-layers-btn', title: 'Show or hide kinds of notes (f 1-5, a, h)', onclick: (e) => {
+  const btnLayers = el('button', { class: 'btn fr-layers-btn', title: 'Show or hide kinds of notes (f 1-6, a, h)', onclick: (e) => {
     e.stopPropagation();
     if (!layersPop.hidden) return (layersPop.hidden = true), btnLayers.setAttribute('aria-expanded', 'false');
     drawLayersPop();
@@ -1108,20 +1117,84 @@ export default function mount(host, atf) {
     );
     return box;
   }
+  /**
+   * A comment, or a thread (src/threads.mjs): who started it, its state, what it needs from
+   * the reviewer, how it stands against GitLab; its text and replies; reply, resolve (the
+   * owner: take over first), edit and delete what is the reviewer's. A resolved thread is
+   * folded to its head, as GitLab does.
+   */
   function commentView(c) {
-    const box = el('div', { class: 'fr-callout fr-from-comment fr-l-comments', dataset: { comment: c.id } });
-    const body = c.md ? md(c.text) : el('div', { class: 'fr-text' }, c.text); // the agent's: Markdown (fr comment)
-    const edit = el('a', { class: 'fr-link fr-open', href: '#', onclick: (e) => (e.preventDefault(), body.replaceWith(editor(c.text, (t) => post('comment-edit', { id: c.id, text: t }), 'Save'))) }, 'edit');
-    let armed = false;
-    const del = el('a', { class: 'fr-link fr-open', href: '#', title: 'delete the comment (click twice)' }, 'delete');
-    del.addEventListener('click', (e) => {
-      e.preventDefault();
-      if (!armed) return (armed = true), (del.textContent = 'delete? click again'), setTimeout(() => ((armed = false), (del.textContent = 'delete')), 3000);
-      post('comment-delete', { id: c.id });
-    });
-    box.append(el('div', { class: 'fr-callout-head' }, badge('comment'), c.by === 'agent' ? el('span', { class: 'meta' }, ' written by the agent') : null, c.loc?.outdated ? el('span', { class: 'meta' }, ' outdated: its line is gone') : c.loc?.moved ? el('span', { class: 'meta' }, ' its line moved') : null, el('span', { class: 'fr-grow' }), edit, del), body);
+    const box = el('div', { class: `fr-callout fr-from-comment fr-l-${c.$mine === false ? 'threads' : 'comments'}${c.status === 'resolved' ? ' fr-thread-resolved fr-folded' : ''}`, dataset: { comment: c.id } });
+    const body = c.md ? md(c.text) : el('div', { class: 'fr-text' }, c.text); // the agent's and the field's: Markdown
+    const twice = (label, run, title) => {
+      let armed = false;
+      const a = el('a', { class: 'fr-link fr-open', href: '#', title }, label);
+      a.addEventListener('click', (e) => {
+        e.preventDefault();
+        if (!armed) return (armed = true), (a.textContent = `${label}? click again`), setTimeout(() => ((armed = false), (a.textContent = label)), 3000);
+        run();
+      });
+      return a;
+    };
+    const link = (label, run, title = '') => el('a', { class: 'fr-link fr-open', href: '#', title, onclick: (e) => (e.preventDefault(), run(e)) }, label);
+    const mine = c.$mine !== false;
+    const edit = mine ? link('edit', () => body.replaceWith(editor(c.text, (t) => post('comment-edit', { id: c.id, text: t }), 'Save'))) : null;
+    const del = mine ? twice('delete', () => post('comment-delete', { id: c.id }), (c.links ?? []).some((l) => l.kind === 'gitlab') ? 'delete it (the coordinator deletes it on GitLab too, once you confirm)' : 'delete the comment (click twice)') : null;
+    const resolved = c.status === 'resolved';
+    const resolve = c.resolvable === false
+      ? null
+      : resolved
+      ? link('reopen', () => post('thread-status', { id: c.id, status: 'open' }))
+      : c.$owner
+        ? twice(`take over and resolve`, async () => (await post('thread-take', { id: c.id }, { reload: false })) && post('thread-status', { id: c.id, status: 'resolved' }), `${c.$owner} owns this thread: you become responsible for it, and resolve it`)
+        : link('resolve', () => post('thread-status', { id: c.id, status: 'resolved' }), c.status === 'addressed' ? 'verified: resolve it' : 'resolve it');
+    const replies = el('div', { class: 'fr-replies' });
+    const reply = link('reply', () => replies.append(editor('', (t) => post('reply', { id: c.id, text: t }), 'Reply', { placeholder: 'Your reply.' })));
+    const who = c.$mine === false ? el('b', { class: 'fr-thread-who' }, ` ${c.author.name}`) : null;
+    const head = el(
+      'div',
+      { class: 'fr-callout-head' },
+      badge((c.replies ?? []).length || c.$mine === false ? 'thread' : 'comment'),
+      who,
+      c.by === 'agent' ? el('span', { class: 'meta' }, ' written by the agent') : null,
+      c.status === 'addressed' ? badge(`addressed${c.resolvedBy?.name ? ` by ${c.resolvedBy.name}` : ''}: to verify`, 'fr-b-medium') : resolved ? badge('resolved', 'fr-b-low') : null,
+      c.$needs && c.status !== 'addressed' ? badge(c.$needs, 'fr-b-medium') : null,
+      c.resolvable === false ? null : c.$owner ? el('span', { class: 'meta' }, ` ${c.$owner} resolves it`) : c.$mine === false ? el('span', { class: 'meta' }, ' yours to resolve') : null,
+      SYNC_BADGE[c.$sync] ? badge(SYNC_BADGE[c.$sync], 'fr-b-info') : null,
+      gitlabUrl(c) ? el('a', { class: 'fr-link fr-open', href: gitlabUrl(c), target: '_blank', rel: 'noopener', title: 'open it on GitLab' }, 'GitLab ↗') : null,
+      c.loc?.outdated ? el('span', { class: 'meta' }, ' outdated: its line is gone') : c.loc?.moved ? el('span', { class: 'meta' }, ' its line moved') : null,
+      resolved ? link('show', () => box.classList.toggle('fr-folded')) : null,
+      el('span', { class: 'fr-grow' }),
+      reply,
+      resolve,
+      edit,
+      del,
+    );
+    for (const r of c.replies ?? []) {
+      const rb = r.md ? md(r.text) : el('div', { class: 'fr-text' }, r.text);
+      replies.append(
+        el(
+          'div',
+          { class: 'fr-reply', dataset: { reply: r.id } },
+          el(
+            'div',
+            { class: 'fr-reply-head' },
+            el('b', {}, r.$mine ? 'You' : r.author?.name ?? '?'),
+            r.by === 'agent' ? el('span', { class: 'meta' }, ' written by the agent') : null,
+            el('span', { class: 'meta' }, ` ${whenText(r.edited ?? r.at)}${r.edited ? ' (edited)' : ''}`),
+            SYNC_BADGE[r.$sync] ? [' ', badge(SYNC_BADGE[r.$sync], 'fr-b-info')] : null,
+            el('span', { class: 'fr-grow' }),
+            r.$mine ? [link('edit', () => rb.replaceWith(editor(r.text, (t) => post('reply-edit', { id: c.id, reply: r.id, text: t }), 'Save'))), twice('delete', () => post('reply-delete', { id: c.id, reply: r.id }))] : null,
+          ),
+          rb,
+        ),
+      );
+    }
+    box.append(head, el('div', { class: 'fr-thread-body' }, body, replies));
     return box;
   }
+  /** Where a thread is on GitLab (the coordinator linked it), or null. */
+  const gitlabUrl = (c) => (c.links ?? []).find((l) => l.kind === 'gitlab' && l.url)?.url ?? null;
 
   /** Asks about a note: the field under it; the question shows there, with its answer. */
   function askOnNote(a, key, line = null) {
@@ -1543,7 +1616,8 @@ export default function mount(host, atf) {
         return out;
       },
       marked: (l) => {
-        if (comments.some((c) => on(l, c.loc.side) === c.loc.line)) return 'fr-m-comment';
+        const here = comments.filter((c) => on(l, c.loc.side) === c.loc.line);
+        if (here.length) return here.some((c) => c.$mine !== false) ? 'fr-m-comment' : 'fr-m-thread';
         const c = callouts.find((x) => on(l, x.side) != null && on(l, x.side) >= x.from && on(l, x.side) <= x.to);
         return c ? `fr-m-${layerOf(c)}` : null;
       },
@@ -1690,6 +1764,27 @@ export default function mount(host, atf) {
       a.intent ? [el('h3', {}, 'Intent'), md(a.intent)] : null,
       a.overview ? [el('h3', {}, 'How it works'), md(a.overview)] : null,
       !m.ann ? el('p', { class: 'meta' }, 'No annotations yet: the change as it is, by file.') : null,
+      discussionView(),
+    );
+  }
+  /** The threads on the merge requests as a whole (no file), by service, and a way to start one. */
+  function discussionView() {
+    const m = M();
+    const mr = m.state.comments.filter((c) => c.file == null);
+    const start = (repo) => (e) => {
+      const b = e.currentTarget;
+      b.replaceWith(editor('', (t) => post('comment', { at: { repo, mr: true }, text: t }), 'Comment', { placeholder: `A comment on ${repo}'s merge request.` }));
+    };
+    return el(
+      'div',
+      { class: 'fr-discussion' },
+      el('h3', {}, 'Discussion'),
+      mr.length ? null : el('p', { class: 'meta' }, 'No thread on the merge requests as a whole.'),
+      m.repos.map((r) => {
+        const here = mr.filter((c) => c.repo === r.name);
+        return here.length ? [m.repos.length > 1 ? el('div', { class: 'meta fr-discussion-repo' }, r.name) : null, here.map(commentView)] : null;
+      }),
+      el('div', { class: 'fr-meta' }, m.repos.map((r) => el('button', { class: 'btn', onclick: start(r.name) }, m.repos.length > 1 ? `Comment on ${r.name}’s merge request` : 'Comment on the merge request'))),
     );
   }
 
@@ -1987,7 +2082,7 @@ export default function mount(host, atf) {
     if (!m) return [];
     const at = new Map(m.order.map((o, i) => [o.unit, i]));
     const fileAt = (c) => m.files.findIndex((f) => f.repo === c.repo && f.file === c.file);
-    const rank = (c) => (c.hunk && at.has(c.hunk) ? at.get(c.hunk) : 1e6 + Math.max(0, fileAt(c)));
+    const rank = (c) => (c.file == null ? -1 : c.hunk && at.has(c.hunk) ? at.get(c.hunk) : 1e6 + Math.max(0, fileAt(c)));
     return [...m.state.comments].sort((a, b) => rank(a) - rank(b) || (a.loc?.line ?? a.line ?? 0) - (b.loc?.line ?? b.line ?? 0));
   }
   /** The change (group) a comment's hunk is in: {gi, short, label}; null for none (not explained) or gone. */
@@ -2025,6 +2120,7 @@ export default function mount(host, atf) {
     const c = M().state.comments.find((x) => x.id === id);
     if (!c) return el('p', { class: 'meta' }, 'This comment is gone.');
     const line = c.loc?.line ?? c.line;
+    if (c.file == null) return el('div', { class: 'fr-doc fr-comment-entry' }, el('div', { class: 'fr-meta' }, el('b', {}, c.repo ?? 'the change'), el('span', { class: 'meta' }, 'on the merge request as a whole')), commentView(c));
     const where = `${c.repo}/${c.file}${line != null ? `:${c.side === 'old' ? '-' : ''}${line}` : ''}`;
     const u = c.hunk && unitMap.get(c.hunk) ? c.hunk : null;
     const f = M().files.find((x) => x.repo === c.repo && x.file === c.file);
@@ -2497,7 +2593,7 @@ export default function mount(host, atf) {
     ['/ (in the review)', 'search the code of the cursor’s hunk, from its first match: ↓ ↑ or ctrl-j ctrl-k the next, previous match, ⏎ puts the cursor on it, esc leaves the cursor where it was; after ⏎, ctrl-j ctrl-k go on with it'],
     ['tab · shift-tab', 'the next, the previous pane: the list, the review, the peek (when open)'],
     ['←', 'back to the list'],
-    ['f 1-5 · f 0', 'show or hide a kind of notes and marks: agent, fr, coverage, comments, questions; all (also: Layers in the bar)'],
+    ['f 1-6 · f 0', 'show or hide a kind of notes and marks: agent, fr, coverage, your comments, questions, the threads others started; all (also: Layers in the bar)'],
     ['a', 'hide the notes in and around the code (their gutter marks stay); again: show them'],
     ['h', 'hide the notes in the cursor’s hunk; again: show them'],
     ['w', 'the whole review ⇄ the selected item'],

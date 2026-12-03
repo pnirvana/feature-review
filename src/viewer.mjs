@@ -5,12 +5,13 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { loadWorkspace } from './workspace.mjs';
-import { readState, update, setMarks, addComment, editComment, deleteComment, addQuestion, pendingQuestions, deleteExplanation, deleteQuestion, withoutDeleted, markDismissed, dismissFinding, DISMISS_HOW } from './state.mjs';
+import { isMe, ownerOf, statusOf, nameOf, replyTo, editReply, deleteReply, setStatus, takeOver } from './threads.mjs';
+import { readState, update, setMarks, addComment, editComment, deleteComment, addQuestion, pendingQuestions, deleteExplanation, deleteQuestion, withReviewerState, setThreads, markDismissed, dismissFinding, DISMISS_HOW } from './state.mjs';
 import crypto from 'node:crypto';
 import { resolveSection } from './sections.mjs';
 import { sectionRows, buildRows, highlightFiles, fid, unitsOf, readingOrder, groupFoldId, UNGROUPED, LAYERS, proseText } from './rows.mjs';
 
-const LAYER_NAMES = { agent: 'agent', fr: 'fr', coverage: 'coverage', comments: 'comments', questions: 'questions' };
+const LAYER_NAMES = { agent: 'agent', fr: 'fr', coverage: 'coverage', comments: 'comments', questions: 'questions', threads: 'threads' };
 import { annotationsPath, readAnnotations, checkAnnotations } from './annotations.mjs';
 import { queryColors, applyTheme } from './ui/theme.mjs';
 import { overviewRows, tabBar, TABS, rowText } from './overview.mjs';
@@ -38,6 +39,8 @@ const HELP = [
   'space           fold the hunk (on a file or group line: that)   z  the file or group   Z  all of them',
   'c               comment on the line under the cursor (on a file or hunk line: the file)',
   'e x             on a comment: edit it / delete it (x twice); x on an answer or a question: delete it',
+  'c R             on a comment or a thread: reply / resolve it, or open it again (the owner resolves: on',
+  '                someone else\'s, R twice takes it over); space opens a resolved one',
   'x               on a finding of the agent\'s: dismiss it, w won\'t fix (a deliberate choice) or n not relevant (the',
   '                agent was wrong: also feedback), then why; it is not shown again, and one like it comes folded',
   '                (fr dismiss --list shows them, --undo brings one back)',
@@ -54,7 +57,7 @@ const HELP = [
   'space           on a note (a finding, an answer): fold it to one line, or open it; the header counts them',
   '!               feedback on what is under the cursor: h helped  m missing here  w wrong, then a note (fr feedback reads it back)',
   's               side by side ↔ inline',
-  'f               show or hide kinds of markers, notes and marks: 1 agent  2 fr  3 coverage  4 comments  5 questions  0 all',
+  'f               show or hide kinds of markers, notes and marks: 1 agent  2 fr  3 coverage  4 comments  5 questions  6 threads  0 all',
   'h               hide every note in the diff block under the cursor (its title counts them); again: show',
   'a               hide the annotations in and around the code (findings, fr\'s notes, test intents; their',
   '                gutter marks stay); the intent and the groups\' reasons stay. Again: show them',
@@ -97,7 +100,7 @@ export async function runViewer({ hlBudget = 40_000, feedbackFile = feedbackPath
     highlighting: false,
     ov: null, // the overview when open: {tab, rows, cur, top, expanded}
     quiet: false, // annotations hidden (a): the code alone
-    show: { agent: true, fr: true, coverage: true, comments: true, questions: true }, // the kinds of markers shown (f)
+    show: { agent: true, fr: true, coverage: true, comments: true, questions: true, threads: true }, // the kinds of markers shown (f)
     layers: null, // the f menu, when open: {cur, top} kept
     fb: null, // the feedback key, when asked: {target} (what the entry is about)
     dm: null, // x on a finding: {f, row} until w or n says how it is dismissed
@@ -152,8 +155,7 @@ export async function runViewer({ hlBudget = 40_000, feedbackFile = feedbackPath
   async function loadAnnotations(ws) {
     const { ann, error } = readAnnotations(ws.root);
     ui.annError = error ?? null;
-    withoutDeleted(ann, ui.st ?? readState(ws.root)); // the explanations the reviewer deleted
-    markDismissed(ann, ui.st ?? readState(ws.root)); // the findings the reviewer dismissed
+    withReviewerState(ann, ui.st ?? readState(ws.root)); // the answers the reviewer deleted, the findings they dismissed, their threads
     try {
       ui.ann = ann ? { ann, ...(await checkAnnotations(ann, ws)) } : null;
     } catch (e) {
@@ -261,6 +263,7 @@ export async function runViewer({ hlBudget = 40_000, feedbackFile = feedbackPath
   const save = (fn) => {
     try {
       ui.st = update(ui.ws.root, fn);
+      setThreads(ui.ann?.ann, ui.st); // (a link to a thread finds it as it is now)
       return true;
     } catch (e) {
       flash(`not saved: ${e.message}`, 'red');
@@ -788,6 +791,14 @@ export async function runViewer({ hlBudget = 40_000, feedbackFile = feedbackPath
   function toggleFold(level) {
     // on a note (a finding, an answer, fr's note): fold it to one line, or open it
     const r = ui.rows[ui.cur];
+    // on a resolved thread: open it, or fold it again
+    if (!level && r?.comment) {
+      const c = ui.st.comments.find((x) => x.id === r.comment);
+      if (c && statusOf(c) === 'resolved') {
+        const first = ui.rows.findIndex((x) => x.comment === r.comment);
+        return keepInPlace(first >= 0 ? first : ui.cur, () => ui.fold.set(`t:${c.id}`, !ui.rows[first >= 0 ? first : ui.cur]?.folded));
+      }
+    }
     if (!level && r?.kind === 'note' && r.callout) {
       const k = `c:${r.callout}`;
       // the note's first row stays where it is; folded, it is that one row
@@ -982,7 +993,8 @@ export async function runViewer({ hlBudget = 40_000, feedbackFile = feedbackPath
   }
   function comment() {
     const r = ui.rows[ui.cur];
-    if (r?.comment) return editAt();
+    // on a comment or thread: a reply to it
+    if (r?.comment) return replyAt(r.comment);
     if (!r?.fid) return flash('comments go on a file or a line of it', 'yellow');
     const x = fileById(r.fid);
     let at = { repo: x.repo.name, file: x.f.file, side: null, line: null, quote: null, hunk: null };
@@ -1005,10 +1017,53 @@ export async function runViewer({ hlBudget = 40_000, feedbackFile = feedbackPath
       },
     });
   }
+  /** c on a thread: a reply, yours (sent to GitLab by the coordinator, once you confirm). */
+  function replyAt(id) {
+    const c = ui.st.comments.find((x) => x.id === id);
+    if (!c) return;
+    ask({
+      label: `reply to ${isMe(c.author) ? 'your comment' : `${c.author.name}'s thread`}: `,
+      verb: 'reply',
+      onSubmit: (text) => {
+        if (!text.trim()) return;
+        if (save((st) => replyTo(st, id, text.trim(), { md: false }))) relayout(), flash('reply saved');
+      },
+    });
+  }
+  /** R on a thread: resolved, or open again; the owner resolves (on another's: R twice takes it over). */
+  function resolveAt() {
+    const r = ui.rows[ui.cur];
+    const c = r?.comment && ui.st.comments.find((x) => x.id === r.comment);
+    if (!c) return flash('R resolves a thread: put the cursor on one (]c: the next one)', 'yellow');
+    if (c.resolvable === false) return flash('a single comment on GitLab, not a thread: nothing to resolve', 'yellow');
+    const open = statusOf(c) === 'resolved';
+    if (!open && !isMe(ownerOf(c))) {
+      if (!(ui.confirm?.what === `own:${c.id}` && ui.confirm.until > Date.now())) {
+        ui.confirm = { what: `own:${c.id}`, until: Date.now() + 3000 };
+        return flash(`${nameOf(ownerOf(c))} owns this thread: R again takes it over and resolves it`, 'yellow');
+      }
+      ui.confirm = null;
+      if (!save((st) => takeOver(st, c.id))) return;
+    }
+    if (save((st) => setStatus(st, c.id, open ? 'open' : 'resolved'))) relayout(), flash(open ? 'thread open again' : 'thread resolved');
+  }
   function editAt() {
     const r = ui.rows[ui.cur];
     const c = r?.comment && ui.st.comments.find((x) => x.id === r.comment);
     if (!c) return flash('no comment here (]c: the next one)', 'yellow');
+    const rep = r.reply && (c.replies ?? []).find((x) => x.id === r.reply);
+    if (rep) {
+      if (!isMe(rep.author)) return flash(`${rep.author.name}'s reply: not yours to edit`, 'yellow');
+      return ask({
+        label: 'edit your reply: ',
+        value: rep.text,
+        onSubmit: (text) => {
+          if (!text.trim()) return flash('empty: not changed (x deletes)', 'yellow');
+          if (save((st) => editReply(st, c.id, rep.id, text.trim()))) relayout(), flash('reply changed');
+        },
+      });
+    }
+    if (!isMe(c.author)) return flash(`${c.author.name}'s thread: not yours to edit (c replies)`, 'yellow');
     ask({
       label: 'edit the comment: ',
       value: c.text,
@@ -1028,12 +1083,17 @@ export async function runViewer({ hlBudget = 40_000, feedbackFile = feedbackPath
       return i >= 0 ? i : ui.cur;
     });
     if (!r?.comment) return flash('no comment here', 'yellow');
-    if (!(ui.confirm?.what === r.comment && ui.confirm.until > Date.now())) {
-      ui.confirm = { what: r.comment, until: Date.now() + 3000 };
-      return flash('delete this comment? x again', 'yellow');
+    const c = ui.st.comments.find((x) => x.id === r.comment);
+    const rep = r.reply && (c?.replies ?? []).find((x) => x.id === r.reply);
+    if (rep && !isMe(rep.author)) return flash(`${rep.author.name}'s reply: not yours to delete`, 'yellow');
+    if (!rep && c && !isMe(c.author)) return flash(`${c.author.name}'s thread: not yours to delete (R resolves it, c replies)`, 'yellow');
+    const what = rep ? `reply:${rep.id}` : r.comment;
+    if (!(ui.confirm?.what === what && ui.confirm.until > Date.now())) {
+      ui.confirm = { what, until: Date.now() + 3000 };
+      return flash(`delete this ${rep ? 'reply' : 'comment'}? x again`, 'yellow');
     }
     ui.confirm = null;
-    if (save((st) => deleteComment(st, r.comment))) relayout(), flash('comment deleted');
+    if (save((st) => (rep ? deleteReply(st, r.comment, rep.id) : deleteComment(st, r.comment)))) relayout(), flash(rep ? 'reply deleted' : 'comment deleted');
   }
 
   /**
@@ -1533,6 +1593,14 @@ export async function runViewer({ hlBudget = 40_000, feedbackFile = feedbackPath
         if (i >= 0) (ui.cur = i), (ui.top = Math.max(0, i - 4));
         else if (sec.item.$dismissed) flash(`you dismissed this finding: ${DISMISS_HOW[sec.item.$dismissed.how]}${sec.item.$dismissed.reason ? `, ${sec.item.$dismissed.reason}` : ''} (fr dismiss --undo ${sec.item.$dismissed.key}): its line`, 'yellow');
         else flash('the finding is hidden here (f, a): its line', 'yellow');
+      } else if (sec.kind === 'thread') {
+        // where the thread is in the diff (its hunk and file unfolded), or at the top (on the merge request)
+        const t = sec.item;
+        if (t.hunk) ui.fold.set(t.hunk, false);
+        relayout();
+        const i = ui.rows.findIndex((r) => r.comment === t.id);
+        if (i >= 0) (ui.cur = i), (ui.top = Math.max(0, i - 4));
+        else flash('the thread is hidden here (f 4 shows comments): its place', 'yellow');
       }
     }
     ui.jumpBack = { ...from, section: true, fid: ui.rows[ui.cur]?.fid ?? null };
@@ -1640,6 +1708,7 @@ export async function runViewer({ hlBudget = 40_000, feedbackFile = feedbackPath
     else if (k === 'Z') foldAll();
     else if (k === 'c') return comment();
     else if (k === 'e') return editAt();
+    else if (k === 'R') return resolveAt();
     else if (k === 'x') return deleteAt();
     else if (k === 'o') return openEditor();
     else if (k === 'p') return void openPeek();

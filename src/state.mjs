@@ -102,7 +102,11 @@ export function editComment(st, id, text, md = false) {
 }
 
 export function deleteComment(st, id) {
+  const c = st.comments.find((x) => x.id === id);
   st.comments = st.comments.filter((x) => x.id !== id);
+  // the reviewer's, already on GitLab: the coordinator deletes it there too (src/threads.mjs pendingSync)
+  const link = (c?.links ?? []).find((l) => l.kind === 'gitlab');
+  if (link && !c.author) (st.unposted ??= []).push({ thread: id, link, text: c.text, at: new Date().toISOString() });
 }
 
 /**
@@ -161,6 +165,8 @@ const norm = (s) => String(s ?? '').replace(/\s+/g, ' ').trim();
  */
 export function locate(c, ws) {
   const repo = ws.repos.find((r) => r.name === c.repo);
+  // on the merge request as a whole (a thread of the repo's, src/threads.mjs): no file
+  if (c.file == null) return repo || c.repo == null ? { file: null, side: null, line: null, outdated: false, mr: true } : null;
   const f = repo?.files.find((x) => x.file === c.file);
   if (!f) return null;
   if (c.line == null) return { file: f, side: null, line: null, outdated: false };
@@ -258,3 +264,17 @@ export function markDismissed(ann, st) {
   }
   return ann;
 }
+
+/**
+ * The annotations as the reviewer sees them (ann changed in place): without the answers
+ * they deleted, the findings they dismissed marked, and their threads within reach of a
+ * link (`#thread:<id>`, sections.mjs) as `$threads`, a property no walk or JSON sees.
+ */
+export function withReviewerState(ann, st) {
+  if (!ann || typeof ann !== 'object') return ann;
+  withoutDeleted(ann, st);
+  markDismissed(ann, st);
+  setThreads(ann, st);
+  return ann;
+}
+export const setThreads = (ann, st) => ann && typeof ann === 'object' && Object.defineProperty(ann, '$threads', { value: st?.comments ?? [], enumerable: false, configurable: true, writable: true });

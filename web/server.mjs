@@ -9,6 +9,7 @@ import { STATE_DIR } from '../src/workspace.mjs';
 import crypto from 'node:crypto';
 import { update, setMarks, addComment, editComment, deleteComment, addQuestion, deleteQuestion, deleteExplanation, explanationId, dismissFinding, restoreFinding, DISMISS_HOW } from '../src/state.mjs';
 import { readAnnotations } from '../src/annotations.mjs';
+import { isMe, replyTo, editReply, deleteReply, setStatus, takeOver } from '../src/threads.mjs';
 import { askSession, sessionFile, placeText } from '../src/agent.mjs';
 import { loadConfig } from '../src/config.mjs';
 import { recordFeedback, feedbackPath, VERDICTS, dismissalFeedback } from '../src/feedback.mjs';
@@ -24,6 +25,14 @@ const mtime = (p) => {
 
 const MAX_TEXT = 20000;
 const bad = (msg) => Object.assign(new Error(msg), { status: 400 });
+/** What the state's functions refuse (a thread that is not there, not the reviewer's): a bad request. */
+const wrap = (fn) => {
+  try {
+    return fn();
+  } catch (e) {
+    throw bad(e.message);
+  }
+};
 const text = (t) => {
   if (typeof t !== 'string' || !t.trim()) throw bad('the text is empty');
   if (t.length > MAX_TEXT) throw bad(`at most ${MAX_TEXT} characters`);
@@ -121,16 +130,33 @@ export default function routes(atf, { feedbackFile = null } = {}) {
     /** POST comment {root, at: {repo, file, side, line, quote, hunk}, text}: a comment on a line (line null: the file). */
     'POST comment': (q, { root, at, text: t } = {}) => {
       const a = at ?? {};
+      // (a.mr: on the merge request as a whole, a thread of the repo's with no file)
+      if (a.mr) return change(root, (st) => ({ comment: addComment(st, { repo: str(a.repo, 'repo'), file: null, side: null, line: null, quote: null, hunk: null, md: true }, text(t)) }));
       const where = { repo: str(a.repo, 'repo'), file: str(a.file, 'file'), side: a.side === 'old' ? 'old' : 'new', line: Number.isInteger(a.line) ? a.line : null, quote: typeof a.quote === 'string' ? a.quote : null, hunk: typeof a.hunk === 'string' ? a.hunk : null };
       // written in the Markdown field: Markdown, shown rendered (fr too)
       return change(root, (st) => ({ comment: addComment(st, { ...where, md: true }, text(t)) }));
     },
     /** POST comment-edit {root, id, text}. */
     'POST comment-edit': (q, { root, id, text: t } = {}) => change(root, (st) => {
+      if (!isMe(st.comments.find((c) => c.id === id)?.author)) throw bad("someone else's thread: not yours to edit");
       if (!editComment(st, str(id, 'id'), text(t), true)) throw bad('no such comment');
     }),
     /** POST comment-delete {root, id}. */
-    'POST comment-delete': (q, { root, id } = {}) => change(root, (st) => deleteComment(st, str(id, 'id'))),
+    'POST comment-delete': (q, { root, id } = {}) => change(root, (st) => {
+      if (!isMe(st.comments.find((c) => c.id === id)?.author)) throw bad("someone else's thread: not yours to delete");
+      deleteComment(st, str(id, 'id'));
+    }),
+    // threads (src/threads.mjs): replies, resolving, taking over
+    /** POST reply {root, id, text}: the reviewer's reply to a thread. */
+    'POST reply': (q, { root, id, text: t } = {}) => change(root, (st) => ({ reply: wrap(() => replyTo(st, str(id, 'id'), text(t))) })),
+    /** POST reply-edit {root, id, reply, text}. */
+    'POST reply-edit': (q, { root, id, reply, text: t } = {}) => change(root, (st) => void wrap(() => editReply(st, str(id, 'id'), str(reply, 'reply'), text(t)))),
+    /** POST reply-delete {root, id, reply}. */
+    'POST reply-delete': (q, { root, id, reply } = {}) => change(root, (st) => void wrap(() => deleteReply(st, str(id, 'id'), str(reply, 'reply')))),
+    /** POST thread-status {root, id, status: open | resolved}: the owner resolves, or opens it again. */
+    'POST thread-status': (q, { root, id, status } = {}) => change(root, (st) => void wrap(() => setStatus(st, str(id, 'id'), status === 'resolved' ? 'resolved' : 'open'))),
+    /** POST thread-take {root, id}: the reviewer takes over a thread someone else started (resolves it from then on). */
+    'POST thread-take': (q, { root, id } = {}) => change(root, (st) => void wrap(() => takeOver(st, str(id, 'id')))),
     /**
      * POST ask {root, question, at, target}: a question for the agent (the one fr asks, in
      * an atf-web session of its own: atf.sessions). Kept in the state like fr's, so it shows,
@@ -217,6 +243,7 @@ export default function routes(atf, { feedbackFile = null } = {}) {
       while (peekSets.size > 40) peekSets.delete(peekSets.keys().next().value);
       const entryOf = (sec) => {
         if (!sec?.ok) return null;
+        if (sec.kind === 'thread') return `comment:${sec.item.id}`;
         if (sec.kind === 'group') {
           const gi = (checked?.groups ?? []).findIndex((x) => x.g === sec.item);
           return gi >= 0 ? `group:${gi}` : null;

@@ -93,6 +93,12 @@ EOF
 - fr prints the comment's id and place; say in your pane where you put it. fr marks it
   as written by you; the reviewer can edit or delete it. One comment per place: several
   places, several comments.
+- **Threads:** the review holds the merge requests' discussions too (`fr comment <dir>
+  --list --json`: who said what, its replies, resolved or not). When one bears on the
+  question, say so and link it (`[the thread on the key](#thread:<id>)`). Asked to reply
+  to one for the reviewer: `fr comment <dir> --reply <id>` (Markdown, from the text or
+  stdin); it shows as their reply, marked as yours, and goes to GitLab only once they
+  confirm it to the coordinator.
 - **Dismissing a finding:** when the reviewer says a finding is not relevant, or that
   it will not be fixed, and asks you to drop it: `fr comment` is not the way, nor
   editing `findings`; `fr dismiss <dir> --finding <id|#n> --irrelevant` (or `--wontfix`)

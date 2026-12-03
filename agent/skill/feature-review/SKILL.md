@@ -1,12 +1,13 @@
 ---
 name: feature-review
-description: Prepare a feature's change for human review with fr (feature review). Investigates the change across the feature's worktrees (behaviour, design, language and tests, contracts and callers) and writes the annotation file fr shows beside the diff, as groups in reading order, findings at their lines, tests as a specification, unchanged callers, contracts and rollout. Use when assigned to prepare a review of a feature directory, usually as an ATF task started by the coordinator after the implementing agents are done. Also use when answering the questions of a reviewer reading a feature in fr (the ask key).
+description: Prepare a feature's change for human review with fr (feature review). Investigates the change across the feature's worktrees (behaviour, design, language and tests, contracts and callers) and writes the annotation file fr shows beside the diff, as groups in reading order, findings at their lines, tests as a specification, unchanged callers, contracts and rollout. Use when assigned to prepare a review of a feature directory, usually as an ATF task started by the coordinator after the implementing agents are done. Also use when answering the questions of a reviewer reading a feature in fr (the ask key), and when coordinating a review whose merge requests' threads go to and from GitLab (or to the implementing agents).
 ---
 
 # Prepare a feature review
 
 (Started by fr's ask key to answer the reviewer's questions instead? Read
-`references/answering.md`: that is your task, not the procedure below.)
+`references/answering.md`: that is your task, not the procedure below. The coordinator of
+a review, keeping fr and the merge requests in step? `references/rounds.md`.)
 
 You prepare a change for a human reviewer. You did not write the change, and you do not
 approve, fix or edit it. The reviewer reads the diff in `fr`, the feature-review viewer,
@@ -32,12 +33,14 @@ The references in this skill folder, read each before the step that needs it:
 | `references/contracts.md` | unchanged callers, contracts, consumers, rollout |
 | `references/verification.md` | the last pass: try to refute what you wrote |
 | `references/answering.md` | later, beside fr: answering the reviewer's questions |
+| `references/rounds.md` | the coordinator: the merge requests' threads, to and from GitLab |
 
 ## Evidence: use everything you can reach
 
 The steps below are what a review needs at least, not a limit on how you investigate.
 Use every source that settles a question: the merge requests' pipelines (a failing job,
-a test report, what the pipeline already tests or skips), their discussion threads,
+a test report, what the pipeline already tests or skips), their discussion threads (in
+fr: `fr comment <dir> --list --json`; link one as `#thread:<id>`),
 other repositories, the build, and tests you run yourself to prove a finding (a test
 that shows the bug, the change's own tests, a compile that confirms a break). Split the
 work over subagents where it helps. The rules below say what must not be changed and how
@@ -85,7 +88,8 @@ a line); never imply you ran something you did not.
 9. **Link, don't describe, another part of the review.** Text that refers to a finding,
    group, design entry, name or contract links to it: `[the race](#finding:race)`
    (give the finding an `id`), `#group:<id>`, `#design:<type>`, `#name:<name>`,
-   `#contract:<name>`, or a hunk id (`shop:H3`). The reviewer peeks at a link with `p`;
+   `#contract:<name>`, `#thread:<id>` (a discussion of the merge requests, `fr comment
+   --list` gives the ids), or a hunk id (`shop:H3`). The reviewer peeks at a link with `p`;
    "see the … finding above" leaves them searching (`fr check` warns about it).
 10. **The codebase is the reference** for names and design, not your taste. Report an
    inconsistency with a citation of the precedent; never call a name "wrong". Your

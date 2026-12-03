@@ -223,7 +223,7 @@ export async function checkAnnotations(ann, ws) {
         const r = resolveSection(ann, l, ids);
         if (!r.ok) err(at, r.error);
       }
-      for (const words of unlinkedRefs(x)) warn(at, `"${words}" refers to another part of the review in words only: link it, [${words.replace(/^(see|cf\.)\s+/i, '')}](#finding:<id>) (or #group:, #design:, #name:, #contract:, a hunk id), so p shows it`);
+      for (const words of unlinkedRefs(x)) warn(at, `"${words}" refers to another part of the review in words only: link it, [${words.replace(/^(see|cf\.)\s+/i, '')}](#finding:<id>) (or #group:, #design:, #name:, #contract:, #thread:, a hunk id), so p shows it`);
     } else if (Array.isArray(x)) x.forEach((y, i) => links(y, `${at}[${i}]`));
     else if (x && typeof x === 'object' && !isRef(x)) for (const [k, v] of Object.entries(x)) if (k !== 'written') links(v, at ? `${at}.${k}` : k);
   };

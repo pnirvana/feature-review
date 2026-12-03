@@ -1,0 +1,115 @@
+# Coordinating a review: the merge requests' threads
+
+For the coordinator of a review plan (or of a feature plan whose work the reviewer reviews
+in fr before the merge requests are opened). fr holds the review; you are its link to the
+other side: GitLab's merge requests, or the tasks of the implementing agents. fr never
+talks to GitLab itself.
+
+How you investigate, what you read and what you run is yours (pipelines, test results,
+the threads, other repositories, tests run in a copy: `../SKILL.md`, "Evidence"). What
+follows is only how fr's review and the merge requests stay in step.
+
+## The threads in fr
+
+Every thread of the merge requests belongs in the review, not only the reviewer's: what a
+colleague asked, what was decided there, is evidence for the review and for the agents. A
+thread sits under its line, as a comment does; one on the merge request as a whole has no
+file (fr shows it under *Discussion*). `fr comment <dir> --list --json` lists them all:
+who started each, its replies, its status, who owns it, its links.
+
+- **Owner:** whoever resolves it. The one who opened it, unless the reviewer took it over
+  (a colleague asked their opinion and they became responsible): then the reviewer.
+- **Status:** `open`; `addressed` (resolved on GitLab by someone who does not own it: the
+  owner verifies); `resolved`.
+- **What needs the reviewer** (fr marks it): a thread to verify, one awaiting their reply,
+  one they took over and is open.
+
+## Bringing the threads in
+
+Read each merge request's discussions and import them, as GitLab's API gives them:
+
+```sh
+glab api "projects/<id>/merge_requests/<iid>/discussions?per_page=100" \
+  | fr thread <dir> --import - --repo <worktree> --me <reviewer's GitLab username> --mr-url <the merge request's URL>
+```
+
+`glab api` talks to the host `glab auth login --hostname <host>` logged in to (with
+several, `GITLAB_HOST=<host>`; a host with a port is not taken by `--hostname`).
+`--paginate` follows the pages. `--repo` names the worktree the merge request is of (one
+merge request per service). Each
+import adds the new threads and brings the others up to date (replies, resolved); run it
+whenever you look at the merge requests, and before you tell the reviewer what is new.
+Without `glab`, the same JSON from the API with `curl` and a token, or fr's own form (one
+discussion: `{id, url, repo, file, side, line, resolved, resolved_by, notes: [{id,
+author: {name, me}, body, at}]}`).
+
+## Sending what the reviewer wrote
+
+**Nothing goes to GitLab without the reviewer's confirmation:** no comment, edit, delete,
+reply or resolved state. When there is something to sync, list it first: per merge
+request, what you would post, change, delete or resolve, each with its text and its
+place. Post only what the reviewer confirms; they may confirm all of it, some of it, or
+change the wording. The reviewer can also ask you to post anything at any time, and you
+may suggest posting something; it is still shown and confirmed before it goes out. What
+you write yourself, you write as below, unless the reviewer gives you the words.
+
+`fr thread <dir> --pending --json` is the list to show: each entry an `action` (`post`,
+`edit`, `reply`, `edit-reply`, `resolve`, `reopen`, `delete`, `delete-reply`), the thread
+(and reply) id, its place (`file`, `side`, `line`; no file: the merge request as a
+whole), its text, and its `link` there (`id`: the discussion; `note`: the note). Once a
+confirmed entry is done, tell fr, so it is no longer pending. `M` below is
+`projects/<group>%2F<project>/merge_requests/<iid>`; JSON bodies go in with
+`glab api … -X POST -H 'Content-Type: application/json' --input -`.
+
+| action | on GitLab | then |
+|---|---|---|
+| `post` | `POST M/discussions` `{body, position}`: position `{position_type: "text", base_sha, start_sha, head_sha` (the merge request's `diff_refs`: `GET M`) `, old_path, new_path, new_line` (`old_line` for side `old`) `}`; no file: `{body}` only | `fr thread <dir> --link <id> --url <M's web URL>#note_<first note id> --ref <discussion id>` |
+| `reply` | `POST M/discussions/<link.id>/notes` `{body}` | `fr thread <dir> --link <thread id> --reply <reply id> --ref <note id>` |
+| `edit`, `edit-reply` | `PUT M/discussions/<link.id>/notes/<link.note>` `{body}` | import again (fr sees the text there) |
+| `resolve`, `reopen` | `PUT M/discussions/<link.id>?resolved=true` (`false`) | `fr thread <dir> --synced <id>` |
+| `delete`, `delete-reply` | `DELETE M/discussions/<link.id>/notes/<link.note>` | `fr thread <dir> --forget <id>` |
+
+A reply goes into its thread (the discussion its link names), never as a new thread.
+These calls were checked against a GitLab 18 instance (discovery §15).
+
+### Writing for GitLab
+
+- Post the reviewer's comment as written. Do not rephrase, expand, add context, or sum up
+  what it asks: the comment in fr is the message.
+- Without being asked, only the reviewer's comments go out: findings, resolutions and
+  other analysis stay in fr.
+- When you write something yourself (a won't-fix reply from a dismissal's reason): one or
+  two sentences, at most 300 characters; the decision first, then the reason; no
+  greeting, no "I've looked at…", no restating the finding, no closing offer, no thanks.
+  If it does not fit, it is not yours to write: ask the reviewer.
+- Plain text: no headings, lists, bold or emoji unless the reviewer's text has them. Cite
+  code as `File.java:42` or a link to the line; never paste code the reviewer did not.
+- One issue per thread: do not merge comments into one note, nor split one.
+- An edit changes the note it was posted as; never post a corrected copy. A deleted
+  comment deletes its note.
+
+Too long: *"Thanks for the discussion! After reviewing this together, we've decided that
+we won't be changing the retry logic at this point, since the current behaviour is
+consistent with how the other services handle it and changing it would require a broader
+refactoring."* Right: *"Won't fix: matches the retry handling in payment and order;
+changing it means changing all three."*
+
+## Reviewing your own agents' work
+
+When the reviewer reviews what the implementing agents built, before any merge request,
+their comments go to the agents instead. How to tackle them is your decision: which
+tasks to open or send back, several comments in one task or one in several. Record what
+became of each: `fr thread <dir> --link <id> --kind task --ref <task id>` (as many as it
+went to), so the reviewer sees it in fr and the next round can check it. Dismissed
+findings (`fr dismiss <dir> --list`) get no task.
+
+## On the reviewer's word
+
+- Take over a thread: `fr thread <dir> --take <id>`; resolve it, or open it again:
+  `--resolve <id>`, `--reopen <id>` (the owner resolves: take over first).
+- Dismiss a finding: `fr dismiss <dir> --finding <id> --wontfix --reason '…'` (or
+  `--irrelevant`). A won't-fix on a finding with a thread is a reply there, written as
+  above, once confirmed.
+
+Rounds (`fr round`, what changed since the last one, how each request was met) come later
+(discovery §15).
