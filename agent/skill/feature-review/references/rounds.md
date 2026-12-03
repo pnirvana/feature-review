@@ -131,7 +131,7 @@ only when told:
    for a change, was resolved. `fr round <dir> --brief` is what it starts from.
 5. Tell the reviewer: round n+1, how many hunks changed, the resolutions to confirm
    (`fr resolution <dir> --list`), which threads need them. In fr, `D` (*Since round n*
-   in the browser) shows only what changed since the round, `d` what changed in a file;
+   in the browser) shows only what changed since the round, `d` a hunk compared with a round instead of the base;
    `R` / `x` on a resolution confirm or reopen it.
 
 `fr round <dir> --list --json` gives the rounds: when each ended, each worktree's

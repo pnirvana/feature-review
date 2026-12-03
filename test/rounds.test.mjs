@@ -9,8 +9,8 @@ import path from 'node:path';
 import { makeSample, sampleAnnotations } from './fixture.mjs';
 import { loadWorkspace, parsePatch, units } from '../src/workspace.mjs';
 import { readState, update, addComment } from '../src/state.mjs';
-import { endRound, changedSince, fileSinceRound, currentRound, snapshot } from '../src/rounds.mjs';
-import { buildRows, fid } from '../src/rows.mjs';
+import { endRound, changedSince, fileSinceRound, hunkSinceRound, currentRound, snapshot } from '../src/rounds.mjs';
+import { buildRows } from '../src/rows.mjs';
 import { plain } from '../src/md/term.mjs';
 import routes from '../web/server.mjs';
 
@@ -89,17 +89,22 @@ test('fr round ends a round: refs, the hunks, the annotations kept; what changes
   assert.equal((await fileSinceRound(ws3, st, 1, 'refund-service', RS)).baseMoved, true);
 });
 
-test('fr shows it: the round, what changed since, the rest folded; the diff since the round under the hunk', async () => {
+test('fr shows it: the round, what changed since, the rest folded; a hunk compared with the round instead of the base', async () => {
   const ws = await loadWorkspace(dir);
   const st = readState(dir);
   const changed = changedSince(ws, st, 1);
   const f = ws.repos.find((r) => r.name === 'refund-service').files.find((x) => x.file === RS);
-  const d = await fileSinceRound(ws, st, 1, 'refund-service', RS);
-  const rows = text(buildRows(ws, st, { width: 120, layout: 'unified', tint: false, lens: 'services', since: { n: 1, changed, diffs: new Map([[fid(f), { files: parsePatch(d.patch), baseMoved: d.baseMoved }]]) } }));
+  const h = f.hunks[0];
+  const c = await hunkSinceRound(ws, st, 1, 'refund-service', f, h);
+  assert.deepEqual(c.lines.filter(([t]) => t !== ' ').map(([t, s]) => `${t}${s.trim()}`), ['-seen.add(key);', '+seen.add(key); // remembered'], 'only what changed since the round');
+  assert.equal(c.baseMoved, true);
+  const rows = text(buildRows(ws, st, { width: 140, layout: 'unified', tint: false, lens: 'services', since: { n: 1, changed }, compare: new Map([[h.key, c]]) }));
   assert.match(rows, /round 2 {3}since round 1: 1 hunk changed/);
-  assert.match(rows, /@@ .* {2}● changed since round 1/);
-  assert.match(rows, /SINCE ROUND 1 {3}what changed in this file since the round ended .* the base moved since/);
+  assert.match(rows, /@@ .* {2}● changed since round 1 {2}ROUND 1 → NOW {2}only what changed since round 1 ended \(the base moved since/);
   assert.match(rows, /▸ M {2}helm\/values\.yaml/, 'unchanged: folded');
+  // a hunk nothing of which changed since: says so, its change since the base as it was
+  const other = ws.repos.flatMap((r) => r.files.flatMap((x) => x.hunks.map((y) => [r, x, y]))).find(([, , y]) => !changed.has(y.key));
+  assert.equal((await hunkSinceRound(ws, st, 1, other[0].name, other[1], other[2])).none, true);
 });
 
 test('fr round --list, and the web: the rounds in the model, what changed in a file since', async () => {
@@ -110,7 +115,9 @@ test('fr round --list, and the web: the rounds in the model, what changed in a f
   const r = routes({ projects: () => [known], project: (root) => (root === known.root ? known : (() => { throw new Error('unknown project'); })()), log: () => {} }, { feedbackFile: path.join(top, 'fb.jsonl') });
   const m = (await r['GET review']({ root: known.root })).model;
   assert.deepEqual(m.state.rounds.map((x) => [x.n, x.note, x.changed.length]), [[1, 'first pass', 1]]);
-  const since = await r['GET since']({ root: known.root, n: '1', repo: 'refund-service', file: RS });
-  assert.equal(since.baseMoved, true);
-  assert.ok(since.files[0].hunks[0].lines.some(([t, s]) => t === '+' && s.includes('remembered')));
+  const unit = m.files.find((f) => f.file === RS).hunks[0].key;
+  const c = await r['GET compare']({ root: known.root, n: '1', unit });
+  assert.equal(c.baseMoved, true);
+  assert.ok(c.lines.some(([t, s]) => t === '+' && s.includes('remembered')));
+  await assert.rejects(r['GET compare']({ root: known.root, n: '1', unit: 'f'.repeat(16) }), /no hunk/);
 });

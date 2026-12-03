@@ -423,10 +423,15 @@ test('D: since the last round, the rest folded; without a round it says how to e
   await term.type('D');
   assert.match(term.screen().join('\n'), /since round 1: 0 hunks changed, the rest folded/);
   assert.ok(v.ui.rows.some((r) => /round 2 {3}since round 1: 0 hunks changed/.test(rowText(r))));
-  await term.type('d');
-  assert.match(term.screen().join('\n'), /d works on a hunk changed since the round|nothing in this file changed since round 1/);
   await term.type('D');
   assert.match(term.screen().join('\n'), /everything again/);
+  await term.type('/', ...'seen.add', '\r', '\x1b');
+  await term.type('d');
+  await sleep(300);
+  assert.match(term.screen().join('\n'), /nothing in this hunk changed since round 1/);
+  assert.ok(v.ui.rows.some((r) => /ROUND 1 → NOW {2}nothing here changed since round 1/.test(rowText(r))));
+  await term.type('d');
+  assert.match(term.screen().join('\n'), /compared with the base again/);
   update(dir, (s) => void delete s.rounds);
 });
 

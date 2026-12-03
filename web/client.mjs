@@ -81,6 +81,7 @@ export default function mount(host, atf) {
   let loading = false;
   let sel = 'overview';
   let whole = false;
+  const compared = new Map(); // hunk key → that hunk compared with an earlier round (d): {n, lines…} | {n, none} | {n, error}
   let sinceOn = false; // only what changed since the last round ended open (D), the rest folded
   let layout = store.get('layout', 'unified');
   const lastSel = store.get('sel', {});
@@ -234,6 +235,7 @@ export default function mount(host, atf) {
       // pressed on, and the click is lost (the poll's reloads come at any time)
       if (atf.pressing?.()) await new Promise((done) => atf.afterPress(done));
       data = r;
+      compared.clear(); // (the code moved on: compared again on request)
       stamp = s.stamp;
       status.textContent = '';
     } catch (e) {
@@ -1686,27 +1688,39 @@ export default function mount(host, atf) {
     const at = h ? hunkStart(h) : { side: 'new', n: 1 };
     editAt(f.repo, f.file, at.n, at.side);
   };
-  /** What changed in a file since the last round ended, in a box under its hunk (d); again: away. */
-  async function toggleSinceDiff(hunkEl, f) {
-    const open = hunkEl.querySelector(':scope > .fr-since');
-    if (open) return open.remove();
-    const r = lastRound();
-    if (!r) return;
-    let d;
-    try {
-      d = await atf.fetch(`since?root=${encodeURIComponent(cur.root)}&n=${r.n}&repo=${encodeURIComponent(f.repo)}&file=${encodeURIComponent(f.file)}${f.old ? `&old=${encodeURIComponent(f.old)}` : ''}`);
-    } catch (e) {
-      return atf.toast(e.message, true);
+  /**
+   * A hunk compared with an earlier round instead of the base: only what changed since that
+   * round ended (src/rounds.mjs hunkSinceRound); n null: the base again.
+   */
+  async function compareHunk(unit, n) {
+    if (n == null) compared.delete(unit);
+    else {
+      try {
+        compared.set(unit, await atf.fetch(`compare?root=${encodeURIComponent(cur.root)}&n=${n}&unit=${unit}`));
+      } catch (e) {
+        return atf.toast(e.message, true);
+      }
     }
-    const hunks = d.files.flatMap((x) => x.hunks);
-    const box = el(
-      'div',
-      { class: 'fr-since' },
-      el('div', { class: 'fr-callout-head' }, badge(`since round ${r.n}`, 'fr-b-medium'), el('span', { class: 'meta' }, ` what changed in this file since the round ended${d.baseMoved ? ' (the base moved since: its own changes show too)' : ''}`), el('span', { class: 'fr-grow' }), el('a', { class: 'fr-link fr-open', href: '#', onclick: (e) => (e.preventDefault(), box.remove()) }, 'hide')),
-      hunks.length ? hunks.map((h, i) => hunkTable(atf, f, { ...h, key: `since:${i}` }, { layout: 'unified' })) : el('p', { class: 'meta' }, 'no change in this file since the round'),
-    );
-    hunkEl.querySelector(':scope > .fr-hunk-head').after(box);
+    redrawKeep();
+    const c = compared.get(unit);
+    atf.toast(!c ? 'compared with the base again' : c.error ? c.error : c.none ? `nothing in this hunk changed since round ${n}` : `round ${n} → now: only what changed since`);
   }
+  /** d: the next comparison of a hunk: the last round, the one before, … then the base again. */
+  function nextCompare(unit) {
+    const ns = (M().state.rounds ?? []).map((r) => r.n).reverse();
+    if (!ns.length) return atf.toast('no round ended yet: d compares a hunk with an earlier round (fr round <dir> ends one)');
+    const now = compared.get(unit)?.n ?? null;
+    compareHunk(unit, now == null ? ns[0] : (ns[ns.indexOf(now) + 1] ?? null));
+  }
+  /** In a hunk's head: compare it with the base (its change), or with the code as a round ended. */
+  function compareSeg(unit) {
+    const rs = M().state.rounds ?? [];
+    if (!rs.length) return null;
+    const now = compared.get(unit)?.n ?? null;
+    const opt = (n, label, title) => el('button', { class: `fr-cmp-btn${now === n ? ' fr-on' : ''}`, title, onclick: (e) => (e.stopPropagation(), now !== n && compareHunk(unit, n)) }, label);
+    return el('span', { class: 'fr-cmp', title: 'compare this hunk with (d)' }, opt(null, 'base', 'its change: the base against now'), rs.map((r) => opt(r.n, `round ${r.n}`, `what changed since round ${r.n} ended${r.note ? ` (${r.note})` : ''}`)));
+  }
+
   /** One hunk (or a file without hunks), with its notes; `focus`: lines cited. */
   function unitView(unit, { focus = null, note = null } = {}) {
     const u = unitMap.get(unit);
@@ -1718,7 +1732,7 @@ export default function mount(host, atf) {
     const sinceMark = !changed
       ? null
       : changed.has(unit)
-        ? [badge(`changed since round ${lastRound().n}`, 'fr-b-medium'), h ? el('button', { class: 'fr-mini', title: `what changed in this file since round ${lastRound().n} ended (d)`, onclick: (e) => (e.stopPropagation(), toggleSinceDiff(e.currentTarget.closest('.fr-hunk'), f)) }, 'what changed') : null]
+        ? badge(`changed since round ${lastRound().n}`, 'fr-b-medium')
         : el('a', { class: 'fr-link meta', href: '#', title: 'show it anyway', onclick: (e) => (e.preventDefault(), e.stopPropagation(), e.currentTarget.closest('.fr-hunk').classList.toggle('fr-open')) }, `unchanged since round ${lastRound().n}`);
     const head = el(
       'div',
@@ -1730,6 +1744,7 @@ export default function mount(host, atf) {
       note ? el('span', { class: 'meta' }, note) : null,
       sinceMark,
       el('span', { class: 'fr-grow' }),
+      h ? compareSeg(unit) : null,
       ...(h?.signals ?? []).filter((s) => !s.at).map((s) => el('span', { class: `fr-l-${signalLayerOf(s)}`, title: s.text }, badge(s.label, s.level === 'fact' ? 'fr-b-fact' : 'fr-b-fr'))),
       h ? el('button', { class: 'fr-mini fr-notes-toggle', title: 'hide the notes in this hunk, or show them (h)', onclick: (e) => (e.stopPropagation(), toggleHunkNotes(e.currentTarget.closest('.fr-hunk'))) }, 'notes') : null,
       h ? el('button', { class: 'fr-mini', title: 'the whole file, the change in place (p)', onclick: (e) => (e.stopPropagation(), peekHunk(f, h)) }, 'file') : null,
@@ -1751,7 +1766,11 @@ export default function mount(host, atf) {
     // over a test's method: which test it is
     const hints = testsOf(h.key).map((n) => ({ n, m: methodOf(n, h.key) })).filter((x) => x.m);
     const hinted = new Set();
-    const table = hunkTable(atf, f, h, {
+    // compared with an earlier round (d): its lines changed since; the notes stay, under their lines or below
+    const cmp = compared.get(unit) ?? null;
+    const shownH = cmp?.lines ? { ...h, oldStart: cmp.oldStart, oldCount: cmp.oldCount, newStart: cmp.newStart, newCount: cmp.newCount, lines: cmp.lines } : h;
+    const cmpNote = cmp ? el('div', { class: `fr-cmp-note meta${cmp.error ? ' err' : ''}` }, badge(`round ${cmp.n} → now`, 'fr-b-medium'), ' ', cmp.error ?? (cmp.none ? `nothing in this hunk changed since round ${cmp.n}: its change since the base, as before` : `only what changed since round ${cmp.n} ended${cmp.baseMoved ? ' (the base moved since: its own changes show too)' : ''}`)) : null;
+    const table = hunkTable(atf, f, shownH, {
       // (a new or deleted file too: one layout for every file, not one that changes under the reader)
       layout,
       focus,
@@ -1778,7 +1797,7 @@ export default function mount(host, atf) {
     });
     // notes whose line this view does not show: under the hunk, never lost
     const rest = [...callouts.filter((c) => !used.has(c.key)).map(calloutView), ...comments.filter((c) => !used.has(c.id)).map(commentView), ...lineQs.filter((q) => !used.has(q.id) && q.hunk === h.key).map(qaView)];
-    return withIntents(unit, el('div', { class: `fr-hunk ${marked(unit) ? 'fr-reviewed' : ''} ${notesOff.has(unit) ? 'fr-notes-off' : ''} ${changed && !changed.has(unit) ? 'fr-unchanged' : ''}`, dataset: { unit } }, head, el('div', { class: 'fr-table-wrap' }, table), rest, notesOf(unit)));
+    return withIntents(unit, el('div', { class: `fr-hunk ${marked(unit) ? 'fr-reviewed' : ''} ${notesOff.has(unit) ? 'fr-notes-off' : ''} ${changed && !changed.has(unit) ? 'fr-unchanged' : ''}`, dataset: { unit } }, head, cmpNote, el('div', { class: 'fr-table-wrap' }, table), rest, notesOf(unit)));
   }
   /**
    * The coverage dot of an added line (JaCoCo, as fr shows it): null when the file has no
@@ -2744,7 +2763,8 @@ export default function mount(host, atf) {
     ['u', 'the next hunk not reviewed, in reading order (as fr’s ]u; n is atf-web’s Needs you)'],
     ['ctrl-o ctrl-i', 'back, forward: where you were before a jump (an entry picked, a link, ⏎ in the peek, u); also ← → and the mouse’s buttons'],
     ['!', 'feedback on the hunk: helped, missing, wrong'],
-    ['D · d', 'since the last round ended (fr round): only the hunks changed open, the rest folded (Since round n in the bar) · on a changed hunk: what changed in its file since the round; D again: everything'],
+    ['D', 'since the last round ended (fr round): only the hunks changed open, the rest folded (Since round n in the bar); D again: everything'],
+    ['d', 'on a hunk: compare it with the last round instead of the base, only what changed since (base · round n in its head); again: the round before, … then the base'],
     ['x', 'on a finding (its note, or its page): dismiss it, w won’t fix (a deliberate choice) or n not relevant (the agent was wrong: also feedback), then why; it is not shown again, one like it comes folded. Dismissed, in the list: bring one back'],
     ['A', 'ask the agent at the cursor: a line of code, a note, a line of text (shown under its paragraph)'],
     ['p', 'peek at what the cursor’s line points at (a line of code: its whole file); in the peek: n N or 1-9 another place, ⏎ go there, o editor, esc close. A link or a cited place: click it (⌘-click a link: go there)'],
@@ -2882,8 +2902,8 @@ export default function mount(host, atf) {
       else if (e.key === 'd') {
         const hk = cursorHunk();
         const uu = hk && unitMap.get(hk.dataset.unit);
-        if (!sinceOn) atf.toast('d shows what changed since the last round: D first');
-        else if (uu) toggleSinceDiff(hk, uu.f);
+        if (uu?.h) nextCompare(hk.dataset.unit);
+        else atf.toast('d works on a hunk: put the cursor in one');
       }
       else if (e.key === 'x') {
         const i = findingAtCursor();

@@ -11,7 +11,7 @@
 // baseRef, branch, ref}]}]; the round under review is rounds.length + 1.
 import fs from 'node:fs';
 import path from 'node:path';
-import { git, units as unitsOf, workingTreeIndex, STATE_DIR } from './workspace.mjs';
+import { git, parsePatch, units as unitsOf, workingTreeIndex, STATE_DIR } from './workspace.mjs';
 
 /** The round under review now (1 until one was ended). */
 export const currentRound = (st) => (st?.rounds?.length ?? 0) + 1;
@@ -109,4 +109,32 @@ export async function fileSinceRound(ws, st, n, repoName, file, old = null) {
   } finally {
     idx.done();
   }
+}
+
+/**
+ * One hunk compared with the code as it was when round n ended, instead of with the base:
+ * the parts of its file's diff since the round (fileSinceRound) that touch the hunk's lines
+ * (by their place in the current code). {n, baseMoved, oldStart, oldCount, newStart,
+ * newCount, lines} (the parts one after the other), {n, none: true} when nothing of the hunk
+ * changed since, or {n, error}.
+ */
+export async function hunkSinceRound(ws, st, n, repoName, f, h) {
+  const d = await fileSinceRound(ws, st, n, repoName, f.file, f.old ?? null);
+  if (d.error) return { n, error: d.error };
+  const from = h.newStart;
+  const to = h.newStart + Math.max(h.newCount, 1) - 1;
+  // where a changed line is in the current code: an added line its own; a removed one, the line after it
+  const touches = (x) => {
+    let next = x.newStart;
+    for (const [t, , , nw] of x.lines) {
+      if (nw != null) next = nw + 1;
+      const at = t === '+' ? nw : t === '-' ? next : null;
+      if (at != null && at >= from && at <= to + 1) return true;
+    }
+    return false;
+  };
+  const hits = parsePatch(d.patch).flatMap((x) => x.hunks).filter(touches);
+  if (!hits.length) return { n, none: true, baseMoved: d.baseMoved };
+  const last = hits.at(-1);
+  return { n, baseMoved: d.baseMoved, oldStart: hits[0].oldStart, oldCount: last.oldStart + last.oldCount - hits[0].oldStart, newStart: hits[0].newStart, newCount: last.newStart + last.newCount - hits[0].newStart, lines: hits.flatMap((x) => x.lines) };
 }

@@ -641,8 +641,9 @@ Each step usable on its own:
    **Built (2026-12-03):** not a lens of its own but a switch over both (`D`, *Since round
    n*): the hunks whose key the round did not have are open and marked, the rest fold as
    reviewed ones do. A key is the changed lines, so a rebase adds nothing; the diff since
-   the round (`d`, *what changed*) is the round's commit against the working tree, per
-   file, and says when the base moved (then the base's own changes in that file show too).
+   the round is shown per hunk, in place (`d`, *base · round n* in its head): the parts
+   of the round's commit against the working tree that touch the hunk's lines; any round,
+   not only the last (as GitLab's versions), and it says when the base moved (then the base's own changes in that file show too).
    Rejected for now: comparing the two feature diffs per file (as `git range-diff`) for
    that diff; the keys already keep the rebase out of what counts as changed.
 5. **Resolutions:** the re-review agent's mode (the delta only, a resolution per finding
