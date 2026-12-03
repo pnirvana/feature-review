@@ -4,14 +4,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { loadWorkspace } from '../src/workspace.mjs';
-import { readState, withoutDeleted, update, addComment, editComment, deleteComment, commentPlace, questionPlace, locate } from '../src/state.mjs';
+import { readState, withoutDeleted, markDismissed, update, addComment, editComment, deleteComment, commentPlace, questionPlace, locate, dismissFinding, restoreFinding, dismissalOf, DISMISS_HOW } from '../src/state.mjs';
 import { buildRows, highlightFiles } from '../src/rows.mjs';
 import { annotationsPath, readAnnotations, checkAnnotations, unitIds, hunkRange, stamp } from '../src/annotations.mjs';
 import { fit, plain } from '../src/md/term.mjs';
 import { loadConfig, initConfig, SETTINGS } from '../src/config.mjs';
 import { configureTheme } from '../src/ui/theme.mjs';
 import { overviewRows, TABS } from '../src/overview.mjs';
-import { feedbackPath, readFeedback, feedbackReport, parseSince } from '../src/feedback.mjs';
+import { feedbackPath, readFeedback, feedbackReport, parseSince, dismissalFeedback } from '../src/feedback.mjs';
 
 const USAGE = `usage: fr [dir] [options]          the viewer (or --print)
        fr hunks [dir] [--json]      the hunks with their ids, for citing them
@@ -22,6 +22,10 @@ const USAGE = `usage: fr [dir] [options]          the viewer (or --print)
                                     a review comment, in Markdown, from the text or stdin
        fr comment [dir] --edit <id> [--text T] | --delete <id> | --list [--json]
                                     change, delete one the agent wrote; list them all
+       fr dismiss [dir] --finding <id|#n> --wontfix | --irrelevant  [--reason R]
+       fr dismiss [dir] --undo <id> | --list [--json]
+                                    a finding dismissed (it is not shown, and one like
+                                    it is folded); undo it; the dismissed findings
 
 <dir> (default: the current directory) is a parent directory with one git worktree
 per service, or a single worktree. Each worktree is compared from its merge base with
@@ -52,8 +56,15 @@ options:
   --text T          with comment: the comment (Markdown); else read from stdin
   --edit ID         with comment: replace that comment's text (one the agent wrote)
   --delete ID       with comment: delete that comment (one the agent wrote)
-  --list            with comment: the comments, with their ids, places and authors
-  --json            with hunks, check, feedback and comment --list: JSON output
+  --list            with comment: the comments, with their ids, places and authors;
+                    with dismiss: the dismissed findings, and whether the file still has them
+  --finding F       with dismiss: the finding, by its id, or #n (its place in the
+                    annotation file's findings, from 1)
+  --wontfix         with dismiss: a deliberate choice not to fix it
+  --irrelevant      with dismiss: the agent was wrong (also recorded as feedback: wrong)
+  --reason R        with dismiss: why, in a sentence
+  --undo ID         with dismiss: show that finding again (its id, or the key --list shows)
+  --json            with hunks, check, feedback, comment --list and dismiss --list: JSON
   -h, --help        this help
 
 Review state (marks, comments) is kept in <dir>/.feature-review/.`;
@@ -79,6 +90,11 @@ try {
       edit: { type: 'string' },
       delete: { type: 'string' },
       list: { type: 'boolean' },
+      finding: { type: 'string' },
+      wontfix: { type: 'boolean' },
+      irrelevant: { type: 'boolean' },
+      reason: { type: 'string' },
+      undo: { type: 'string' },
       help: { type: 'boolean', short: 'h' },
     },
   });
@@ -92,7 +108,7 @@ if (o.help) {
   process.exit(0);
 }
 const pos = [...args.positionals];
-const cmd = ['hunks', 'check', 'config', 'feedback', 'comment'].includes(pos[0]) ? pos.shift() : 'view';
+const cmd = ['hunks', 'check', 'config', 'feedback', 'comment', 'dismiss'].includes(pos[0]) ? pos.shift() : 'view';
 let cfg;
 try {
   cfg = loadConfig({ flags: { layout: o.layout, lens: o.lens, highlight: o.highlight } });
@@ -149,6 +165,12 @@ async function check() {
     process.exit(1);
   }
   const res = await checkAnnotations(ann, ws);
+  // a finding like one the reviewer dismissed: the agent drops it, or says what changed
+  const st = readState(ws.root);
+  (Array.isArray(ann.findings) ? ann.findings : []).forEach((f, i) => {
+    const m = dismissalOf(st, f);
+    if (m && !m.exact) res.warnings.push({ at: `findings[${i}]`, msg: `like a finding the reviewer dismissed (${DISMISS_HOW[m.d.how]}${m.d.reason ? `: ${m.d.reason}` : ''}): drop it, or say in its note what changed since (fr dismiss --list)` });
+  });
   const ok = res.errors.length === 0;
   let stamped = false;
   if (ok && o.stamp) {
@@ -267,6 +289,52 @@ async function listComments() {
   }
 }
 
+/**
+ * fr dismiss: a finding of the agent's dismissed for the reviewer (won't fix, not
+ * relevant), undone, or listed; for the coordinator and the agents, on the reviewer's word.
+ */
+async function dismiss() {
+  const ws = await loadWorkspace(dir);
+  const modes = ['finding', 'undo', 'list'].filter((k) => o[k] != null);
+  if (modes.length !== 1) throw new Error('dismiss: give one of --finding <id|#n> (with --wontfix or --irrelevant), --undo <id>, --list');
+  const { ann } = readAnnotations(ws.root);
+  const findings = Array.isArray(ann?.findings) ? ann.findings : [];
+  if (o.list) {
+    const list = (readState(ws.root).dismissed ?? []).map((d) => {
+      // still in the annotation file as it was, or like it, or gone
+      const st1 = { dismissed: [d] };
+      const i = findings.findIndex((f) => dismissalOf(st1, f)?.exact);
+      const j = i >= 0 ? -1 : findings.findIndex((f) => dismissalOf(st1, f));
+      const now = i >= 0 ? 'in the file' : j >= 0 ? `like #${j + 1}${findings[j].id ? ` (${findings[j].id})` : ''}` : 'gone from the file';
+      return { key: d.id ?? d.hash, how: d.how, reason: d.reason, at: d.at, now, finding: d.finding, ...(d.code ? { code: d.code } : {}) };
+    });
+    if (o.json) return console.log(JSON.stringify(list, null, 2));
+    if (!list.length) return console.log('no dismissed findings');
+    for (const d of list) {
+      const r = d.finding?.ref;
+      console.log(`${d.key}  ${DISMISS_HOW[d.how]}${d.reason ? `: ${d.reason}` : ''}\n    ${d.finding?.kind ?? 'finding'}${r?.repo ? ` at ${r.repo}/${r.file}${r.lines ? `:${r.side === 'old' ? '-' : ''}${r.lines}` : ''}` : ''}  (${d.now})`);
+    }
+    return;
+  }
+  if (o.undo) {
+    let d;
+    update(ws.root, (st) => (d = restoreFinding(st, o.undo)));
+    if (!d) throw new Error(`dismiss: no dismissed finding ${o.undo} (fr dismiss --list)`);
+    return console.log(`finding ${o.undo} shown again`);
+  }
+  if (!o.wontfix === !o.irrelevant) throw new Error('dismiss: say how: --wontfix (a deliberate choice) or --irrelevant (the agent was wrong)');
+  const how = o.wontfix ? 'wontfix' : 'irrelevant';
+  const n = /^#(\d+)$/.exec(o.finding);
+  const f = n ? findings[Number(n[1]) - 1] : findings.find((x) => x?.id === o.finding);
+  if (!f) throw new Error(`dismiss: no finding ${o.finding} in the annotation file (its id, or #n: its place among the findings, from 1)`);
+  const checked = await checkAnnotations(ann, ws);
+  const code = checked.refs.get(f.ref)?.code?.slice(0, 40).map((x) => x.s) ?? null;
+  let d;
+  update(ws.root, (st) => (d = dismissFinding(st, f, how, o.reason ?? '', code)));
+  dismissalFeedback(feedbackPath(process.env, set['feedback.file']), d, ws.root, 'cli');
+  console.log(`dismissed ${f.id ? `finding ${f.id}` : `finding #${findings.indexOf(f) + 1}`} (${DISMISS_HOW[how]}${d.reason ? `: ${d.reason}` : ''})${how === 'irrelevant' ? '; recorded as feedback (wrong)' : ''}`);
+}
+
 async function view() {
   const askTerminal = configureTheme(set);
   const lensWanted = o.lens ?? (cfg.sources['viewer.lens'] === 'default' ? null : set['viewer.lens']);
@@ -277,6 +345,7 @@ async function view() {
     const { ann, error } = readAnnotations(ws.root);
     if (error) console.error(`fr: ${error}`);
     withoutDeleted(ann, st); // the explanations the reviewer deleted
+    markDismissed(ann, st); // the findings the reviewer dismissed
     const checked = ann ? await checkAnnotations(ann, ws) : null;
     const hl = await highlightFiles(ws, o.plain ? 'none' : set['viewer.highlight']);
     if (o.overview) {
@@ -299,7 +368,7 @@ async function view() {
 }
 
 try {
-  await { hunks, check, config, feedback, comment, view }[cmd]();
+  await { hunks, check, config, feedback, comment, dismiss, view }[cmd]();
 } catch (e) {
   console.error(`fr: ${e.message}`);
   process.exit(1);

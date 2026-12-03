@@ -365,3 +365,13 @@ tr.fr-above > td { padding: 0; }
 .fr-cov-covered { color: var(--green); }
 .fr-cov-partly { color: var(--yellow); }
 .fr-cov-missed { color: var(--red); font-weight: 700; }
+
+/* dismissed findings (won't fix, not relevant): the decision, and a finding like a dismissed one, folded */
+.fr-dismissed { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin: 8px 0; padding: 6px 10px; border-radius: var(--radius); background: color-mix(in srgb, var(--sky) 12%, transparent); border: 1px solid color-mix(in srgb, var(--sky) 35%, transparent); font-size: 12.5px; }
+.fr-like-note { color: var(--yellow); font-size: 12px; margin: 2px 0 4px; }
+.fr-dismissed.fr-like-note { color: var(--fg); }
+.fr-like-toggle { color: var(--yellow); font-size: 12px; }
+.fr-callout.fr-like.fr-folded > .fr-callout-body { display: none; }
+.fr-callout.fr-like.fr-folded .fr-like-toggle::after { content: ' · show'; color: var(--fg-dim); }
+.fr-dismiss-btn:hover { color: var(--red); border-color: var(--red); }
+.fr-pop-foot { margin-top: 8px; font-size: 11.5px; }

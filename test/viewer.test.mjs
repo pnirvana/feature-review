@@ -349,6 +349,22 @@ test('f: show or hide kinds of markers, their notes and their marks', async () =
   assert.doesNotMatch(term.screen()[0], /only/);
 });
 
+test('x on a finding dismisses it: how, then why; it leaves the review, kept in the state (not relevant: feedback too)', async () => {
+  const log = path.join(top, 'feedback.jsonl');
+  const { term, v } = await viewer({ rows: 40, cols: 130 });
+  await term.type('/', ...'DELETED CHECK', '\r', '\x1b');
+  await term.type('x');
+  assert.match(term.screen().join('\n'), /dismiss the finding deleted-check +w won't fix \(a deliberate choice\) +n not relevant/);
+  await term.type('\x1b');
+  assert.ok(v.ui.rows.some((r) => /DELETED CHECK/.test(rowText(r))), 'esc: still there');
+  await term.type('x', 'n', ...'negatives cannot reach it', '\r');
+  assert.match(term.screen().join('\n'), /dismissed: not relevant \(and feedback: wrong\) · fr dismiss --undo \w+ brings it back/);
+  assert.ok(!v.ui.rows.some((r) => /DELETED CHECK/.test(rowText(r))), 'not shown any more');
+  const [d] = readState(dir).dismissed;
+  assert.deepEqual([d.how, d.reason, d.finding.kind], ['irrelevant', 'negatives cannot reach it', 'deleted-check']);
+  assert.ok(readFeedback(log).entries.some((e) => e.dismissed === 'irrelevant' && e.note === 'negatives cannot reach it' && e.about === 'agent:finding:deleted-check'));
+});
+
 test('the cursor’s whole line is highlighted, across the width', async () => {
   const { term } = await viewer({ cols: 110 });
   const { row } = term.cursor();

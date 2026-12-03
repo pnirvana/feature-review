@@ -6,7 +6,7 @@
 import path from 'node:path';
 import { loadWorkspace } from './workspace.mjs';
 import { readAnnotations, checkAnnotations, unitIds } from './annotations.mjs';
-import { readState, withoutDeleted, locate, pendingQuestions, explanationId } from './state.mjs';
+import { readState, withoutDeleted, markDismissed, locate, pendingQuestions, explanationId } from './state.mjs';
 import { collectCallouts } from './inline.mjs';
 import { notesByUnit, filesInReadingOrder, readingOrder, fid } from './rows.mjs';
 
@@ -47,6 +47,7 @@ export async function loadReview(dir) {
   const st = readState(ws.root);
   const { ann, error } = readAnnotations(ws.root);
   withoutDeleted(ann, st); // the answers the reviewer deleted
+  markDismissed(ann, st); // the findings the reviewer dismissed
   let checked = null;
   let annError = error ?? null;
   try {
@@ -169,6 +170,11 @@ export function toModel(ws, st, checked, annError = null) {
         return { ...q, answer: i >= 0 ? i : null, ...(loc ? { loc: { side: loc.side, line: loc.line, outdated: loc.outdated } } : {}) };
       }),
       waiting: pendingQuestions(st, ann).map((q) => q.id),
+      // the findings the reviewer dismissed: i, the finding in ann.findings when it is still there as it was
+      dismissed: (st.dismissed ?? []).map((d) => {
+        const i = Array.isArray(ann?.findings) ? ann.findings.findIndex((f) => f?.$dismissed && (f.$dismissed.key === (d.id ?? d.hash))) : -1;
+        return { key: d.id ?? d.hash, how: d.how, reason: d.reason, at: d.at, finding: d.finding, i: i >= 0 ? i : null };
+      }),
     },
     check: {
       errors: checked?.errors ?? [],

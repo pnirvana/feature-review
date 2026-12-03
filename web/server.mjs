@@ -7,11 +7,11 @@ import { loadReview } from '../src/model.mjs';
 import { peekLines, targetsFor, targetText } from '../src/peek.mjs';
 import { STATE_DIR } from '../src/workspace.mjs';
 import crypto from 'node:crypto';
-import { update, setMarks, addComment, editComment, deleteComment, addQuestion, deleteQuestion, deleteExplanation, explanationId } from '../src/state.mjs';
+import { update, setMarks, addComment, editComment, deleteComment, addQuestion, deleteQuestion, deleteExplanation, explanationId, dismissFinding, restoreFinding, DISMISS_HOW } from '../src/state.mjs';
 import { readAnnotations } from '../src/annotations.mjs';
 import { askSession, sessionFile, placeText } from '../src/agent.mjs';
 import { loadConfig } from '../src/config.mjs';
-import { recordFeedback, feedbackPath, VERDICTS } from '../src/feedback.mjs';
+import { recordFeedback, feedbackPath, VERDICTS, dismissalFeedback } from '../src/feedback.mjs';
 
 const has = (dir) => fs.existsSync(path.join(dir, STATE_DIR, 'annotations.json'));
 const mtime = (p) => {
@@ -274,6 +274,33 @@ export default function routes(atf, { feedbackFile = null } = {}) {
       if (!e) throw bad('no such answer (the file changed meanwhile?)');
       return change(root, (st) => deleteExplanation(st, e));
     },
+    /**
+     * POST dismiss {root, i, note, how, reason?}: the finding at i in the annotation file
+     * (its note as the page showed it: the file may have changed meanwhile) dismissed for
+     * the reviewer, won't fix or not relevant (that also as feedback: wrong).
+     */
+    'POST dismiss': (q, { root, i, note, how, reason } = {}) => {
+      const dir = reviewDir(root);
+      if (!DISMISS_HOW[how]) throw bad(`how: one of ${Object.keys(DISMISS_HOW).join(', ')}`);
+      // the review as the page has it (its citations resolved: the code the finding cites), else the file
+      const shown = changes.get(dir)?.checked;
+      const list = shown?.ann?.findings ?? readAnnotations(dir).ann?.findings ?? [];
+      const f = Number.isInteger(i) ? list[i] : null;
+      if (!f || String(f.note ?? '') !== String(note ?? '')) throw bad('no such finding (the annotations changed meanwhile? reload)');
+      const code = shown?.refs?.get(f.ref)?.code?.slice(0, 40).map((x) => x.s) ?? null;
+      let d;
+      const out = change(root, (st) => void (d = dismissFinding(st, f, how, typeof reason === 'string' ? reason.slice(0, 2000) : '', code)));
+      try {
+        dismissalFeedback(feedbackFile, d, dir, 'web');
+      } catch (e) {
+        atf.log(`feature-review: feedback not recorded: ${e.message}`);
+      }
+      return { ...out, key: d.id ?? d.hash };
+    },
+    /** POST dismiss-undo {root, key}: a dismissed finding shown again. */
+    'POST dismiss-undo': (q, { root, key } = {}) => change(root, (st) => {
+      if (!restoreFinding(st, str(key, 'key'))) throw bad('no such dismissed finding');
+    }),
     /**
      * POST feedback {root, verdict, note?, target: {about, text, repo?, file?, hunk?, group?,
      * line?, quote?}}: the feedback key (src/feedback.mjs), into the same log as fr's.

@@ -160,12 +160,21 @@ explains that group or type.
 
 Shown under the last cited line, in the diff, with the cited lines marked in the gutter.
 `id`: optional, letters, digits, `-` `_` `.`, unique among the findings: for links to
-this finding from other text (`#finding:<id>`). `also`: optional, more citations of changed lines where the same problem shows (a cause in
+this finding from other text (`#finding:<id>`). Give one always, and keep it when the file
+is revised: the reviewer's dismissals match a finding by it (below). `also`: optional, more citations of changed lines where the same problem shows (a cause in
 one service, its effect in another): each is marked too, with a pointer to the finding.
 `kind`: a few words, shown as the badge (`deleted-check`, `money`, `transaction`,
 `changed-exception-handling`, `concurrency`, …: the signals of discovery §4, at their
 line). `severity`: `high` | `medium` | `low` (low is shown as information). Cite changed
 lines (side `old` for removed ones); unchanged code that should have changed is a ghost.
+
+**Dismissed by the reviewer.** The reviewer can dismiss a finding: *won't fix* (a
+deliberate choice) or *not relevant* (the agent was wrong), with a reason. The dismissal
+is in the review state (`state.json`), never in this file, so the agent's next run cannot
+undo it: a finding written again as it was stays hidden; one with the same `id`, or the
+same `kind` citing overlapping lines, shows folded as "like one you dismissed". `fr
+dismiss <dir> --list --json` gives the agent the dismissals (reason, the finding, the code
+it cited then); `fr check` warns about a finding like a dismissed one.
 
 ### design: the design delta (§7)
 

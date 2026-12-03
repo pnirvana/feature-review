@@ -607,6 +607,13 @@ Each step usable on its own:
 
 1. **Dismissing findings**, with the reasons and the "like one you dismissed" mark:
    useful at once, before there are rounds, and the problem met most often.
+   **Built (2026-12-03):** `x` on a finding (fr, the web), `fr dismiss` for the
+   coordinator and the agents, a *Dismissed* section in the web; kept in `state.json`
+   (`dismissed`: the finding, how, why, the code it cited); a finding matches by its
+   content (hidden), or is like one by its id or its kind on overlapping lines (folded);
+   not relevant also records feedback; the prep skill reads the dismissals and `fr check`
+   warns. Not yet: a dismissal starting a GitLab thread (step 2), the copies per round
+   (step 3).
 2. **Threads:** all of them, their owner, state, replies and links, the CLI and JSON
    for the coordinator, the sync state shown in fr.
 3. **Rounds:** `fr round`, the refs, the copies of the annotations and dismissals.

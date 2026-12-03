@@ -82,13 +82,15 @@ export function collectCallouts(ws, ann) {
 
   list('findings').forEach((f, i) => {
     const r = res(f?.ref);
+    // dismissed by the reviewer (state.mjs markDismissed): not shown; like a dismissed one: folded, saying so
+    if (f?.$dismissed) return void inlined.add(f);
     if (!inChange(r)) return;
     inlined.add(f);
-    const c = { key: `finding:${i}`, src: f, source: 'agent', about: `agent:finding${f?.kind ? `:${f.kind}` : ''}`, level: f.severity === 'low' ? 'info' : 'warn', label: human(f.kind || 'finding'), md: true };
+    const c = { key: `finding:${i}`, src: f, source: 'agent', about: `agent:finding${f?.kind ? `:${f.kind}` : ''}`, level: f.severity === 'low' || f.$like ? 'info' : 'warn', label: human(f.kind || 'finding'), md: true, ...(f.$like ? { like: f.$like } : {}) };
     add(unitFor(r), { ...c, text: f.note ?? '', ...span(r) });
     // the other lines the same problem shows at: marked, with a pointer to the finding
     (Array.isArray(f.also) ? f.also : []).map(res).forEach((a, j) => {
-      if (inChange(a)) add(unitFor(a), { ...c, key: `finding:${i}:also:${j}`, md: false, text: `see the finding at ${where(r)}`, ...span(a) });
+      if (inChange(a)) add(unitFor(a), { ...c, like: undefined, key: `finding:${i}:also:${j}`, md: false, text: `see the finding at ${where(r)}`, ...span(a) });
     });
   });
 

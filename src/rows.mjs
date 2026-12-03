@@ -14,7 +14,7 @@ import { parseDoc } from './md/parse.mjs';
 import { highlightAsync } from './md/highlight.mjs';
 import { pad, plain, restyle, segsWidth, untab, wrapSegs } from './md/term.mjs';
 import { fileTexts } from './workspace.mjs';
-import { locate, pendingQuestions } from './state.mjs';
+import { locate, pendingQuestions, DISMISS_HOW } from './state.mjs';
 import { collectCallouts } from './inline.mjs';
 import { signalLayer } from './signals.mjs';
 import './ui/theme.mjs'; // the theme's named styles, the fallback until the viewer asks the terminal
@@ -356,7 +356,7 @@ export function notesByUnit(ann, inlined = new Set()) {
     add(r?.ok && r.units.length ? r.units[0] : null, { kind: 'test', x: t, res: r });
   }
   for (const f of Array.isArray(ann.ann.findings) ? ann.ann.findings : []) {
-    if (inlined.has(f)) continue;
+    if (inlined.has(f) || f?.$dismissed) continue;
     const r = res(f?.ref);
     add(r?.ok && r.units.length ? r.units[0] : null, { kind: 'finding', x: f, res: r });
   }
@@ -364,6 +364,8 @@ export function notesByUnit(ann, inlined = new Set()) {
 }
 
 const STATUS_BADGE = { broken: 'riskhigh', unclear: 'riskmedium', ok: 'risklow' };
+/** A finding like one the reviewer dismissed (state.mjs markDismissed), as said beside it. */
+export const likeText = (d) => `like one you dismissed · ${DISMISS_HOW[d.how] ?? d.how}${d.reason ? `: ${d.reason}` : ''}`;
 const STATUS_BAR = { broken: 'delfg', unclear: 'yellow', ok: 'addfg' };
 const human = (kind) => String(kind ?? '').replace(/-/g, ' ').toUpperCase();
 
@@ -388,7 +390,8 @@ function noteRows(ctx, { kind, x, res }, base) {
     if (x?.found_by) body.push({ kind: 'note', ...base, segs: [['found by ', 'dim'], [String(x.found_by), 'dim italic']] });
     if (res?.ok && res.code) body.push(spacer(base), ...citedRows({ ...ctx, width: w }, res, base));
   } else if (kind === 'finding') {
-    body.push({ kind: 'note', ...base, segs: [[` ${human(x?.kind || 'finding')} `, x?.severity === 'low' ? 'agentsoft' : 'agent'], ['  ', ''], [refText(res, x?.ref), res?.ok ? 'bold' : 'red bold'], ...(res && !res.ok ? [[`  does not resolve: ${res.error}`, 'red']] : [])] });
+    body.push({ kind: 'note', ...base, segs: [[` ${human(x?.kind || 'finding')} `, x?.severity === 'low' || x?.$like ? 'agentsoft' : 'agent'], ['  ', ''], [refText(res, x?.ref), res?.ok ? 'bold' : 'red bold'], ...(res && !res.ok ? [[`  does not resolve: ${res.error}`, 'red']] : [])] });
+    if (x?.$like) body.push({ kind: 'note', ...base, segs: [[likeText(x.$like), 'yellow']] });
     if (x?.note) body.push(...mdRows(x.note, w, base));
     if (res?.ok && res.code) body.push(spacer(base), ...citedRows({ ...ctx, width: w }, res, base));
   } else {
@@ -516,8 +519,10 @@ function calloutBody(ctx, c, base, indent) {
   const meta = { kind: 'note', ...base, callout: c.key, about: c.about, ...(c.expand ? { expand: `x:${c.key}` } : {}), ...(c.src ? { src: c.src } : {}) };
   const pre = [[' '.repeat(indent), ''], ['┃ ', bar]];
   const head = [[` ${c.label} `, badge]];
+  // like a finding the reviewer dismissed: said, and folded until opened
+  if (c.like) head.push(['  ', ''], [likeText(c.like), 'yellow']);
   // folded (space): one line that says there is more
-  if (ctx.fold.get(`c:${c.key}`) === true) {
+  if (ctx.fold.get(`c:${c.key}`) ?? Boolean(c.like)) {
     const first = String(c.question || plain(mdRows(String(c.text ?? ''), 1000, base)[0]?.segs ?? []) || '').split('\n')[0].trim();
     const tail = '  ▸ folded · space shows it';
     const room = Math.max(0, w - segsWidth(head) - tail.length - 2);

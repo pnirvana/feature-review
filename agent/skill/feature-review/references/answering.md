@@ -93,6 +93,11 @@ EOF
 - fr prints the comment's id and place; say in your pane where you put it. fr marks it
   as written by you; the reviewer can edit or delete it. One comment per place: several
   places, several comments.
+- **Dismissing a finding:** when the reviewer says a finding is not relevant, or that
+  it will not be fixed, and asks you to drop it: `fr comment` is not the way, nor
+  editing `findings`; `fr dismiss <dir> --finding <id|#n> --irrelevant` (or `--wontfix`)
+  `--reason '<their reason, in a sentence>'`. It is kept for the reviewer and the next
+  rounds.
 - **Changing one:** when the reviewer asks you to change, correct or shorten a comment
   you wrote, replace its text; do not add a second one beside it. When they ask you to
   remove it, delete it. Its id is the one fr printed, else `fr comment <dir> --list`

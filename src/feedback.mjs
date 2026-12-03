@@ -109,3 +109,24 @@ export function feedbackReport(entries, { bad = 0, file = '' } = {}) {
   }
   return out.join('\n');
 }
+
+/**
+ * A finding the reviewer dismissed as not relevant (state.mjs dismissFinding): the agent
+ * was wrong, so it is recorded as feedback too (`wrong`, the reason as its note), and
+ * counts in `fr feedback`. A won't-fix is a decision, not the agent's mistake: none.
+ */
+export function dismissalFeedback(file, d, feature, via = null) {
+  if (d?.how !== 'irrelevant') return null;
+  const r = d.finding?.ref ?? {};
+  return recordFeedback(file, {
+    verdict: 'wrong',
+    ...(d.reason ? { note: d.reason } : {}),
+    feature,
+    about: `agent:finding${d.finding?.kind ? `:${d.finding.kind}` : ''}`,
+    text: String(d.finding?.note ?? '').slice(0, 2000),
+    ...(typeof r.repo === 'string' ? { repo: r.repo } : {}),
+    ...(typeof r.file === 'string' ? { file: r.file } : {}),
+    dismissed: 'irrelevant',
+    ...(via ? { via } : {}),
+  });
+}

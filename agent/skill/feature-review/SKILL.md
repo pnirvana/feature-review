@@ -90,6 +90,13 @@ a line); never imply you ran something you did not.
 10. **The codebase is the reference** for names and design, not your taste. Report an
    inconsistency with a citation of the precedent; never call a name "wrong". Your
    judgement goes in `opinion` fields, apart from the facts.
+11. **The reviewer's dismissals stand.** Run `fr dismiss <dir> --list --json` before
+   writing findings: the findings the reviewer dismissed, as *won't fix* (a deliberate
+   choice) or *not relevant* (wrong), with their reason and the code they cited then. Do
+   not raise one again, nor one like it, unless the code it rests on changed in a way
+   that matters; then say in the note what changed since, and quote the reason given. Give every
+   finding an `id`, and keep it when you revise the file: fr matches dismissals by it.
+   `fr check` warns about a finding like a dismissed one.
 
 ## Procedure
 

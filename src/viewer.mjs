@@ -5,7 +5,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { loadWorkspace } from './workspace.mjs';
-import { readState, update, setMarks, addComment, editComment, deleteComment, addQuestion, pendingQuestions, deleteExplanation, deleteQuestion, withoutDeleted } from './state.mjs';
+import { readState, update, setMarks, addComment, editComment, deleteComment, addQuestion, pendingQuestions, deleteExplanation, deleteQuestion, withoutDeleted, markDismissed, dismissFinding, DISMISS_HOW } from './state.mjs';
 import crypto from 'node:crypto';
 import { resolveSection } from './sections.mjs';
 import { sectionRows, buildRows, highlightFiles, fid, unitsOf, readingOrder, groupFoldId, UNGROUPED, LAYERS, proseText } from './rows.mjs';
@@ -15,7 +15,7 @@ import { annotationsPath, readAnnotations, checkAnnotations } from './annotation
 import { queryColors, applyTheme } from './ui/theme.mjs';
 import { overviewRows, tabBar, TABS, rowText } from './overview.mjs';
 import { ESC, fit, plain, charWidth, strWidth, segsWidth, hasBg } from './md/term.mjs';
-import { feedbackPath, recordFeedback, aboutRow } from './feedback.mjs';
+import { feedbackPath, recordFeedback, aboutRow, dismissalFeedback } from './feedback.mjs';
 import { textField, keyField, fieldText, fieldRows, fieldMode } from './ui/textfield.mjs';
 import { askAgent as askHerdrAgent, inHerdr, writeCursor } from './agent.mjs';
 import os from 'node:os';
@@ -38,6 +38,9 @@ const HELP = [
   'space           fold the hunk (on a file or group line: that)   z  the file or group   Z  all of them',
   'c               comment on the line under the cursor (on a file or hunk line: the file)',
   'e x             on a comment: edit it / delete it (x twice); x on an answer or a question: delete it',
+  'x               on a finding of the agent\'s: dismiss it, w won\'t fix (a deliberate choice) or n not relevant (the',
+  '                agent was wrong: also feedback), then why; it is not shown again, and one like it comes folded',
+  '                (fr dismiss --list shows them, --undo brings one back)',
   'o               open the line in $EDITOR',
   'p               peek: the code a note points at (its citations, files and types named in it) and the',
   '                parts of the review it links to (a finding, a group, an overview entry, a hunk id), in a pane',
@@ -97,6 +100,7 @@ export async function runViewer({ hlBudget = 40_000, feedbackFile = feedbackPath
     show: { agent: true, fr: true, coverage: true, comments: true, questions: true }, // the kinds of markers shown (f)
     layers: null, // the f menu, when open: {cur, top} kept
     fb: null, // the feedback key, when asked: {target} (what the entry is about)
+    dm: null, // x on a finding: {f, row} until w or n says how it is dismissed
     reveal: new Set(), // questions (ids) shown with their answers whatever is hidden: until h or a there
   };
 
@@ -149,6 +153,7 @@ export async function runViewer({ hlBudget = 40_000, feedbackFile = feedbackPath
     const { ann, error } = readAnnotations(ws.root);
     ui.annError = error ?? null;
     withoutDeleted(ann, ui.st ?? readState(ws.root)); // the explanations the reviewer deleted
+    markDismissed(ann, ui.st ?? readState(ws.root)); // the findings the reviewer dismissed
     try {
       ui.ann = ann ? { ann, ...(await checkAnnotations(ann, ws)) } : null;
     } catch (e) {
@@ -323,6 +328,13 @@ export async function runViewer({ hlBudget = 40_000, feedbackFile = feedbackPath
       return [
         [[' ' + ui.input.label, 'bold yellow'], ...viMode, [mode ? '   esc normal mode · ⏎ there sends' : `   ⏎ ${ui.input.verb ?? 'save'} · alt+⏎ new line · esc cancel`, 'dim']],
         ...rows.map((segs, i) => [[(i === 0 && above) || (i === rows.length - 1 && below) ? ' ⋮ ' : ' │ ', 'gray'], ...segs]),
+      ];
+    }
+    if (ui.dm) {
+      const f = ui.dm.f;
+      return [
+        [[' dismiss the finding ', 'bold yellow'], [String(f.kind ?? 'finding'), 'bold'], ["   w won't fix (a deliberate choice)   n not relevant (the agent was wrong)", ''], ['   esc cancel', 'dim']],
+        [[' ', ''], [`│ ${String(f.note ?? '').replace(/\s+/g, ' ').trim()}`, 'gray']],
       ];
     }
     if (ui.fb) {
@@ -780,7 +792,8 @@ export async function runViewer({ hlBudget = 40_000, feedbackFile = feedbackPath
       const k = `c:${r.callout}`;
       // the note's first row stays where it is; folded, it is that one row
       const first = ui.rows.findIndex((x) => x.kind === 'note' && !x.gap && x.callout === r.callout && x.hunk === r.hunk);
-      return keepInPlace(first >= 0 ? first : ui.cur, () => ui.fold.set(k, ui.fold.get(k) !== true));
+      const folded = Boolean(ui.rows[first >= 0 ? first : ui.cur]?.folded); // (as shown: one like a dismissed finding starts folded)
+      return keepInPlace(first >= 0 ? first : ui.cur, () => ui.fold.set(k, !folded));
     }
     const h = foldHead(level);
     if (!h) return;
@@ -1007,6 +1020,8 @@ export async function runViewer({ hlBudget = 40_000, feedbackFile = feedbackPath
   }
   function deleteAt() {
     const r = ui.rows[ui.cur];
+    // on a finding of the agent's (in the diff or under a hunk): dismiss it
+    if (r?.kind === 'note' && r.src && ui.ann?.ann?.findings?.includes(r.src)) return void ((ui.dm = { f: r.src, row: r }), draw());
     if (r?.kind === 'note' && /^(explain|asked):/.test(r.callout ?? '')) return deleteAnswer(r.callout, () => {
       // the cursor goes to the line it was about
       const i = ui.rows.slice(0, ui.cur).findLastIndex((x) => x.hunk === r.hunk && (x.kind === 'code' || x.kind === 'hunk'));
@@ -1140,6 +1155,36 @@ export async function runViewer({ hlBudget = 40_000, feedbackFile = feedbackPath
     }
     return t;
   }
+  // ---------- dismissing a finding (discovery §15) ----------
+  /** After x on a finding: w won't fix, n not relevant, then why; saved in the review state. */
+  function dismissKey(k) {
+    const how = { w: 'wontfix', 1: 'wontfix', n: 'irrelevant', 2: 'irrelevant' }[k];
+    if (k === '\x1b' || k === 'q' || k === 'x') return void ((ui.dm = null), draw());
+    if (!how) return;
+    const { f, row } = ui.dm;
+    ui.dm = null;
+    ask({
+      label: `${DISMISS_HOW[how]} · why (a sentence, optional): `,
+      multiline: false,
+      onSubmit: (reason) => {
+        const code = ui.ann?.refs?.get(f.ref)?.code?.slice(0, 40).map((x) => x.s) ?? null;
+        // the cursor goes to the line the finding was under
+        const at = ui.rows.slice(0, ui.cur).findLastIndex((x) => x.hunk === row.hunk && (x.kind === 'code' || x.kind === 'hunk'));
+        let d = null;
+        keepInPlace(at >= 0 ? at : ui.cur, () => {
+          if (!save((st) => (d = dismissFinding(st, f, how, reason, code)))) return;
+          markDismissed(ui.ann.ann, ui.st);
+        });
+        if (!d) return;
+        try {
+          dismissalFeedback(feedbackFile, d, ui.ws.root);
+        } catch {}
+        flash(`dismissed: ${DISMISS_HOW[how]}${how === 'irrelevant' ? ' (and feedback: wrong)' : ''} · fr dismiss --undo ${d.id ?? d.hash} brings it back`);
+      },
+      onCancel: () => flash('not dismissed', 'dim'),
+    });
+  }
+
   function startFeedback() {
     const target = feedbackTarget();
     if (!target) return flash('nothing here', 'yellow');
@@ -1486,6 +1531,7 @@ export async function runViewer({ hlBudget = 40_000, feedbackFile = feedbackPath
         jumpTo(res);
         const i = ui.rows.findIndex((r) => r.callout === `finding:${sec.i}`);
         if (i >= 0) (ui.cur = i), (ui.top = Math.max(0, i - 4));
+        else if (sec.item.$dismissed) flash(`you dismissed this finding: ${DISMISS_HOW[sec.item.$dismissed.how]}${sec.item.$dismissed.reason ? `, ${sec.item.$dismissed.reason}` : ''} (fr dismiss --undo ${sec.item.$dismissed.key}): its line`, 'yellow');
         else flash('the finding is hidden here (f, a): its line', 'yellow');
       }
     }
@@ -1545,6 +1591,7 @@ export async function runViewer({ hlBudget = 40_000, feedbackFile = feedbackPath
     if (ui.ov) return ovKey(k);
     if (ui.layers) return layersKey(k);
     if (ui.fb) return feedbackKey(k);
+    if (ui.dm) return dismissKey(k);
     const half = Math.max(1, Math.floor((H() - 3) / 2));
     const p = ui.pending;
     ui.pending = '';

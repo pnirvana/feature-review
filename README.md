@@ -64,7 +64,9 @@ writes the same files as `fr`, so the two agree and you can switch between them.
   (`⌘/`) switches to its source and back; the field remembers which you used. Comments
   written there are kept as Markdown, and `fr` shows them rendered too. **Feedback:** the `!` on a note, a hunk or a
   group (or `!` on the cursor's hunk): helped, missing or wrong, into the log `fr
-  feedback` reads.
+  feedback` reads. **Dismissing a finding:** the ✕ on its note, *Dismiss…* on its page,
+  or `x` at the cursor: won't fix or not relevant, then why (see "Dismissing a finding");
+  the list's *Dismissed* section has them, with *Show again*.
 - **Asking the agent:** the same agent as `fr`'s `A` (`agent.*` in `fr config`), run
   in a session of atf-web's own, listed under Shells in its terminal panel. Ask about
   anything with the cursor, as in `fr`: it is on a line of the review pane (a line of
@@ -126,7 +128,7 @@ writes the same files as `fr`, so the two agree and you can switch between them.
   whole review switched), with its scroll and cursor; moving in the list and scrolling
   are not jumps.
 - Keys while the list or the detail has the focus: `j` `k`, `J` `K` (the hunk cursor),
-  `⏎` `←` (between the two), `v` `V` `u` `!` `A` `p` `o`, `w`, `s`, `r` (read again), `?`.
+  `⏎` `←` (between the two), `v` `V` `u` `!` `x` `A` `p` `o`, `w`, `s`, `r` (read again), `?`.
 
 `install.sh` links `web/` to `~/.config/atf/workspaces/feature-review`; reload atf-web's
 page. After an update of `web/server.mjs` or `src/`, restart atf-web.
@@ -324,6 +326,7 @@ explain what fr has verified.
 | `a` | hide the annotations in and around the code: findings in the diff, fr's notes, test intents (their gutter marks stay; the intent, the groups' reasons and your comments stay); again: show them |
 | `space` `z` `Z` | fold the hunk (on a note: the note, to one line, counted in the header) · the file or group · all of them |
 | `c` · `e` · `x` | comment on the line (on a file line: the file) · edit · delete (`x` on an answer or a waiting question: delete it, twice) |
+| `x` on a finding | dismiss it: `w` won't fix (a deliberate choice) · `n` not relevant (the agent was wrong), then why; see "Dismissing a finding" |
 | `o` | open the line in `$EDITOR` |
 | `p` | peek at the code a note points at, in a pane below; see "Peeking at what a note cites" |
 | `A` | ask the agent beside fr about the line under the cursor (in the overview: the entry under it; in the Questions tab: the whole change); see "Asking while you review" |
@@ -378,6 +381,28 @@ id (`gateway:H3`). These join the same list: the pane shows that part as the rev
 goes there, into the overview for an entry of it; `gt` comes back. A link that points
 nowhere says so; `fr check` reports it, and warns where a note refers to another part in
 words only.
+
+### Dismissing a finding
+
+Some findings are not relevant, or not fixing them is a deliberate choice. `x` on one
+(in `fr`, or in the browser: `x`, or the ✕ on its note, *Dismiss…* on its page) asks
+which: **won't fix** or **not relevant** (the agent was wrong: also recorded as feedback,
+`wrong`), then why, in a sentence. The finding is no longer shown; the browser lists it
+under *Dismissed*, with *Show again*. The dismissal is in the review state
+(`state.json`), not in the annotation file, so a new run of the agent does not bring it
+back: written again as it was, it stays hidden; reworded, or citing the same lines with
+the same kind, or with its id, it shows folded, "like one you dismissed", with your
+reason (`space` opens it in `fr`, *show* in the browser). The agent is told about the
+dismissals (`fr dismiss --list --json`), and `fr check` warns about a finding like a
+dismissed one, so it drops it or says what changed.
+
+```sh
+fr dismiss <dir> --finding <id|#n> --wontfix --reason '…'   # or --irrelevant; #n: its place, from 1
+fr dismiss <dir> --list [--json]                            # the dismissed, and whether the file still has them
+fr dismiss <dir> --undo <id>                                # show it again
+```
+
+The coordinator or the ask agent can dismiss one on your word the same way.
 
 ### Feedback: does fr earn its place?
 

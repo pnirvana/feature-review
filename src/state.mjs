@@ -174,3 +174,87 @@ export function locate(c, ws) {
   }
   return { file: f, side: null, line: null, outdated: true };
 }
+
+// ---------- dismissed findings (discovery §15) ----------
+// The reviewer dismisses a finding of the agent's: *won't fix* (a deliberate choice) or
+// *not relevant* (the agent was wrong), with a reason. Kept here, in the reviewer's state,
+// not in the annotation file (the agent rewrites it, and would bring the finding back).
+
+export const DISMISS_HOW = { wontfix: "won't fix", irrelevant: 'not relevant' };
+
+/** A finding's content, as a key: the same finding written again matches; reworded, it does not. */
+export const findingHash = (f) => crypto.createHash('sha1').update(JSON.stringify([f?.kind ?? '', f?.note ?? '', f?.ref ?? null, f?.also ?? null])).digest('hex').slice(0, 12);
+
+/** The finding's citation as the dismissal keeps it: {repo, file, side, from, to} | null. */
+function citedSpan(ref) {
+  if (!ref?.repo || !ref?.file) return null;
+  const m = String(ref.lines ?? '').match(/^\s*(\d+)(?:\s*-\s*(\d+))?/);
+  return { repo: String(ref.repo), file: String(ref.file), side: ref.side === 'old' ? 'old' : 'new', ...(m ? { from: +m[1], to: +(m[2] ?? m[1]) } : {}) };
+}
+
+/**
+ * Dismiss a finding (f: as in the annotation file): how ('wontfix' | 'irrelevant'), why
+ * (a sentence), code: the lines it cited, as they read now (so a later round can tell
+ * whether they changed). A finding dismissed again replaces its dismissal. → the record.
+ */
+export function dismissFinding(st, f, how, reason = '', code = null) {
+  if (!DISMISS_HOW[how]) throw new Error(`dismiss: ${how}: use ${Object.keys(DISMISS_HOW).join(' or ')}`);
+  const hash = findingHash(f);
+  const d = {
+    hash,
+    ...(f?.id ? { id: String(f.id) } : {}),
+    how,
+    reason: String(reason ?? '').trim(),
+    finding: { kind: f?.kind ?? null, severity: f?.severity ?? null, note: f?.note ?? '', ref: f?.ref ?? null },
+    ...(code ? { code } : {}),
+    at: new Date().toISOString(),
+  };
+  st.dismissed = (st.dismissed ?? []).filter((x) => x.hash !== hash && !(d.id && x.id === d.id));
+  st.dismissed.push(d);
+  return d;
+}
+
+/** Undo a dismissal (key: the finding's id or its hash) → the record removed, or null. */
+export function restoreFinding(st, key) {
+  const d = (st.dismissed ?? []).find((x) => x.hash === key || (x.id && x.id === key));
+  if (d) st.dismissed = st.dismissed.filter((x) => x !== d);
+  return d ?? null;
+}
+
+const overlaps = (a, b) => a && b && a.repo === b.repo && a.file === b.file && a.side === b.side && a.from != null && b.from != null && a.from <= b.to && b.from <= a.to;
+
+/**
+ * The dismissal a finding matches: {d, exact}. Exact: the same finding (its content); else
+ * like it: the dismissed finding's id, or the same kind citing overlapping lines. A hint,
+ * not proof (matching by wording stays rejected, discovery §13).
+ */
+export function dismissalOf(st, f) {
+  const list = st?.dismissed ?? [];
+  if (!list.length || !f) return null;
+  const hash = findingHash(f);
+  const exact = list.find((d) => d.hash === hash);
+  if (exact) return { d: exact, exact: true };
+  const span = citedSpan(f.ref);
+  const like = list.find((d) => (f.id && d.id === String(f.id)) || (d.finding?.kind && d.finding.kind === f.kind && overlaps(citedSpan(d.finding.ref), span)));
+  return like ? { d: like, exact: false } : null;
+}
+
+/** What a view shows of a dismissal: {how, reason, at, key}. */
+export const dismissalShown = (d) => ({ how: d.how, reason: d.reason, at: d.at, key: d.id ?? d.hash });
+
+/**
+ * Marks the annotations' findings with the reviewer's dismissals (ann is changed in
+ * place): `$dismissed` on a finding dismissed as it stands (the views leave it out; a link
+ * to it still resolves), `$like` on one like a dismissed finding (shown folded, saying so).
+ */
+export function markDismissed(ann, st) {
+  if (!ann || !Array.isArray(ann.findings)) return ann;
+  for (const f of ann.findings) {
+    if (!f || typeof f !== 'object') continue;
+    delete f.$dismissed;
+    delete f.$like;
+    const m = dismissalOf(st, f);
+    if (m) f[m.exact ? '$dismissed' : '$like'] = dismissalShown(m.d);
+  }
+  return ann;
+}
