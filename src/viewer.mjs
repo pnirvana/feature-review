@@ -6,7 +6,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { loadWorkspace, parsePatch } from './workspace.mjs';
 import { changedSince, fileSinceRound } from './rounds.mjs';
-import { isMe, ownerOf, statusOf, nameOf, replyTo, editReply, deleteReply, setStatus, takeOver } from './threads.mjs';
+import { resolutionsOf, markResolutions, setVerdict } from './resolutions.mjs';
+import { isMe, ownerOf, statusOf, nameOf, replyTo, editReply, deleteReply, setStatus, takeOver, needsMe } from './threads.mjs';
 import { readState, update, setMarks, addComment, editComment, deleteComment, addQuestion, pendingQuestions, deleteExplanation, deleteQuestion, withReviewerState, setThreads, markDismissed, dismissFinding, DISMISS_HOW } from './state.mjs';
 import crypto from 'node:crypto';
 import { resolveSection } from './sections.mjs';
@@ -33,6 +34,7 @@ const HELP = [
   ']] [[           next / previous file    ]g [g  group (services lens: service)',
   ']h [h           next / previous hunk    ]u [u  next / previous hunk not reviewed yet',
   ']c [c           next / previous comment',
+  ']t [t           next / previous thread that needs you (to verify, awaiting your reply, asks you, yours)',
   'gt              from code to its test in the change, or back (⏎ on a TESTS line: that file)',
   '⏎               on a finding about an unchanged caller: show its code, or hide it',
   'v               reviewed: the hunk under the cursor (on a file, part or group line: all of it), then on',
@@ -44,6 +46,8 @@ const HELP = [
   '                on a changed hunk, what changed in its file since the round; D again: everything',
   'c R             on a comment or a thread: reply / resolve it, or open it again (the owner resolves: on',
   '                someone else\'s, R twice takes it over); space opens a resolved one',
+  'R x             on the agent\'s resolution of an earlier finding or thread: confirm it / reopen it (why:',
+  '                for the next round); again: taken back. On a thread you own, that resolves or reopens it',
   'x               on a finding of the agent\'s: dismiss it, w won\'t fix (a deliberate choice) or n not relevant (the',
   '                agent was wrong: also feedback), then why; it is not shown again, and one like it comes folded',
   '                (fr dismiss --list shows them, --undo brings one back)',
@@ -158,7 +162,7 @@ export async function runViewer({ hlBudget = 40_000, feedbackFile = feedbackPath
   async function loadAnnotations(ws) {
     const { ann, error } = readAnnotations(ws.root);
     ui.annError = error ?? null;
-    withReviewerState(ann, ui.st ?? readState(ws.root)); // the answers the reviewer deleted, the findings they dismissed, their threads
+    withReviewerState(ann, ui.st ?? readState(ws.root), ws.root); // the answers the reviewer deleted, the findings they dismissed, their threads
     try {
       ui.ann = ann ? { ann, ...(await checkAnnotations(ann, ws)) } : null;
     } catch (e) {
@@ -269,6 +273,7 @@ export async function runViewer({ hlBudget = 40_000, feedbackFile = feedbackPath
     try {
       ui.st = update(ui.ws.root, fn);
       setThreads(ui.ann?.ann, ui.st); // (a link to a thread finds it as it is now)
+      if (ui.ann?.ann) markResolutions(ui.ann.ann, ui.st, ui.ws.root); // (the verdicts as they are now)
       return true;
     } catch (e) {
       flash(`not saved: ${e.message}`, 'red');
@@ -693,7 +698,7 @@ export async function runViewer({ hlBudget = 40_000, feedbackFile = feedbackPath
   }
 
   /** The next (or previous) comment, folded away or not: unfold its file and hunk and go there. */
-  function nextComment(dir) {
+  function nextComment(dir, only = null) {
     // the rows with everything unfolded give the comments' reading order
     const open = new Map();
     for (const r of ui.ws.repos) for (const f of r.files) [fid(f), ...f.hunks.map((h) => h.key)].forEach((k) => open.set(k, false));
@@ -703,9 +708,9 @@ export async function runViewer({ hlBudget = 40_000, feedbackFile = feedbackPath
     const cur = ui.rows[ui.cur];
     let at = full.findIndex((r) => rowKey(r) === rowKey(cur));
     if (at < 0) at = full.findIndex((r) => (cur?.hunk ? r.hunk === cur.hunk : cur?.fid ? r.fid === cur.fid : false));
-    const heads = full.map((r, i) => [r, i]).filter(([r, i]) => r.comment && full[i - 1]?.comment !== r.comment);
+    const heads = full.map((r, i) => [r, i]).filter(([r, i]) => r.comment && full[i - 1]?.comment !== r.comment && (!only || only(r.comment)));
     const hit = dir > 0 ? heads.find(([, i]) => i > at) : [...heads].reverse().find(([, i]) => i < at);
-    if (!hit) return flash(dir > 0 ? 'no comment below' : 'no comment above', 'dim');
+    if (!hit) return flash(only ? (heads.length ? `no thread that needs you ${dir > 0 ? 'below' : 'above'}` : 'no thread needs you') : dir > 0 ? 'no comment below' : 'no comment above', 'dim');
     const [r] = hit;
     if (r.fid) ui.fold.set(r.fid, false);
     if (r.hunk) ui.fold.set(r.hunk, false);
@@ -1068,8 +1073,30 @@ export async function runViewer({ hlBudget = 40_000, feedbackFile = feedbackPath
     });
   }
   /** R on a thread: resolved, or open again; the owner resolves (on another's: R twice takes it over). */
+  /**
+   * R / x on the agent's resolution of an earlier issue: confirmed, or reopened (with a
+   * reason, optional); the same key again takes the verdict back. On a thread you own,
+   * confirming resolves it and reopening opens it again.
+   */
+  function verdictAt(key, verdict) {
+    const x = ui.ann?.ann && resolutionsOf(ui.ann.ann, ui.st, ui.ws.root).find((y) => y.key === key);
+    if (!x) return;
+    const done = (v, reason = '') => {
+      if (save((st) => setVerdict(st, x.r, v, reason))) relayout(), backTo(), flash(v === 'confirmed' ? `confirmed${x.kind === 'thread' && x.thread && isMe(ownerOf(x.thread)) ? ': the thread resolved' : ''}` : v ? `reopened${x.kind === 'thread' && x.thread && isMe(ownerOf(x.thread)) ? ': the thread open again' : ''}` : 'verdict taken back');
+    };
+    // (the cursor stays on the resolution: its rows change, the verdict among them)
+    const at = ui.rows.slice(0, ui.cur + 1).filter((r) => r.resolution === key).length - 1;
+    const backTo = () => {
+      const rows = ui.rows.map((r, i) => (r.resolution === key ? i : -1)).filter((i) => i >= 0);
+      if (rows.length) ui.cur = rows[Math.min(Math.max(at, 0), rows.length - 1)];
+    };
+    if (x.verdict?.verdict === verdict) return done(null);
+    if (verdict === 'confirmed') return done('confirmed');
+    ask({ label: 'reopened · why (a sentence, optional, for the next round): ', multiline: false, onSubmit: (reason) => done('reopened', reason) });
+  }
   function resolveAt() {
     const r = ui.rows[ui.cur];
+    if (r?.resolution) return verdictAt(r.resolution, 'confirmed');
     const c = r?.comment && ui.st.comments.find((x) => x.id === r.comment);
     if (!c) return flash('R resolves a thread: put the cursor on one (]c: the next one)', 'yellow');
     if (c.resolvable === false) return flash('a single comment on GitLab, not a thread: nothing to resolve', 'yellow');
@@ -1112,6 +1139,7 @@ export async function runViewer({ hlBudget = 40_000, feedbackFile = feedbackPath
   }
   function deleteAt() {
     const r = ui.rows[ui.cur];
+    if (r?.resolution) return verdictAt(r.resolution, 'reopened');
     // on a finding of the agent's (in the diff or under a hunk): dismiss it
     if (r?.kind === 'note' && r.src && ui.ann?.ann?.findings?.includes(r.src)) return void ((ui.dm = { f: r.src, row: r }), draw());
     if (r?.kind === 'note' && /^(explain|asked):/.test(r.callout ?? '')) return deleteAnswer(r.callout, () => {
@@ -1708,6 +1736,7 @@ export async function runViewer({ hlBudget = 40_000, feedbackFile = feedbackPath
       else if (k === 'h') jump(isUnitStart, dir);
       else if (k === 'u') nextUnreviewed(dir);
       else if (k === 'c') nextComment(dir);
+      else if (k === 't') nextComment(dir, (id) => { const c = ui.st.comments.find((x) => x.id === id); return Boolean(c && needsMe(c, ui.st.gitlabUser ?? null)); });
       else if (k === 'g' || k === 'r') jump((r) => r.kind === 'group' || r.kind === 'repo', dir);
     } else if (k === 'g' || k === ']' || k === '[') return void (ui.pending = k);
     else if (k === 'j' || k === '\x1b[B' || k === '\x0e') move(1);

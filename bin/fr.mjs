@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { loadWorkspace } from '../src/workspace.mjs';
-import { readState, withReviewerState, setThreads, update, addComment, editComment, deleteComment, commentPlace, questionPlace, locate, dismissFinding, restoreFinding, dismissalOf, DISMISS_HOW } from '../src/state.mjs';
+import { readState, withReviewerState, setThreads, setReview, update, addComment, editComment, deleteComment, commentPlace, questionPlace, locate, dismissFinding, restoreFinding, dismissalOf, DISMISS_HOW } from '../src/state.mjs';
 import { buildRows, highlightFiles } from '../src/rows.mjs';
 import { annotationsPath, readAnnotations, checkAnnotations, unitIds, hunkRange, stamp } from '../src/annotations.mjs';
 import { fit, plain } from '../src/md/term.mjs';
@@ -36,6 +36,13 @@ const USAGE = `usage: fr [dir] [options]          the viewer (or --print)
        fr round [dir] [--note T]   end the round of review: the code as it is now recorded (a
                                     ref per worktree), what changed since shows from then on
        fr round [dir] --list [--json]   the rounds ended so far
+       fr round [dir] --brief [--json]  for the re-review agent: the round to look back at,
+                                    the hunks changed since, its findings, the dismissals,
+                                    the threads to answer, the reviewer's verdicts
+       fr resolution [dir] --list [--json]   how each issue of the round before was resolved
+                                    (the annotations' resolutions), and the reviewer's verdict
+       fr resolution [dir] --confirm <id> | --reopen <id> [--reason R] | --undo <id>
+                                    the reviewer's verdict (a finding's id or a thread's)
        fr dismiss [dir] --finding <id|#n> --wontfix | --irrelevant  [--reason R]
        fr dismiss [dir] --undo <id> | --list [--json]
                                     a finding dismissed (it is not shown, and one like
@@ -78,7 +85,7 @@ options:
   --irrelevant      with dismiss: the agent was wrong (also recorded as feedback: wrong)
   --reason R        with dismiss: why, in a sentence
   --undo ID         with dismiss: show that finding again (its id, or the key --list shows)
-  --json            with hunks, check, feedback, comment --list and dismiss --list: JSON
+  --json            with hunks, check, feedback, the lists and round --brief: JSON
   -h, --help        this help
 
 Review state (marks, comments) is kept in <dir>/.feature-review/.`;
@@ -125,6 +132,8 @@ try {
       take: { type: 'string' },
       resolve: { type: 'string' },
       reopen: { type: 'string' },
+      confirm: { type: 'string' },
+      brief: { type: 'boolean' },
       help: { type: 'boolean', short: 'h' },
     },
   });
@@ -138,7 +147,7 @@ if (o.help) {
   process.exit(0);
 }
 const pos = [...args.positionals];
-const cmd = ['hunks', 'check', 'config', 'feedback', 'comment', 'dismiss', 'thread', 'round'].includes(pos[0]) ? pos.shift() : 'view';
+const cmd = ['hunks', 'check', 'config', 'feedback', 'comment', 'dismiss', 'thread', 'round', 'resolution'].includes(pos[0]) ? pos.shift() : 'view';
 let cfg;
 try {
   cfg = loadConfig({ flags: { layout: o.layout, lens: o.lens, highlight: o.highlight } });
@@ -196,6 +205,7 @@ async function check() {
   }
   const st = readState(ws.root);
   setThreads(ann, st); // links to the threads (#thread:<id>) resolve
+  setReview(ann, st, ws.root); // the resolutions: checked against the rounds ended
   const res = await checkAnnotations(ann, ws);
   // a finding like one the reviewer dismissed: the agent drops it, or says what changed
   (Array.isArray(ann.findings) ? ann.findings : []).forEach((f, i) => {
@@ -416,6 +426,24 @@ async function round() {
     for (const r of rs) console.log(`round ${r.n}  ended ${r.at.slice(0, 16).replace('T', ' ')}  ${r.units.length} hunks${r.note ? `  ${r.note}` : ''}\n${r.repos.map((x) => `    ${x.name}  ${x.error ? x.error : `${x.snapshot.slice(0, 9)}${x.snapshot !== x.head ? ` (HEAD ${x.head.slice(0, 9)} + uncommitted)` : ''}  ${x.ref}`}`).join('\n')}`);
     return console.log(`now: round ${rs.length + 1}`);
   }
+  if (o.brief) {
+    const { changedSince } = await import('../src/rounds.mjs');
+    const { brief } = await import('../src/resolutions.mjs');
+    const st = readState(ws.root);
+    const n = st.rounds?.length ?? 0;
+    const { ann } = readAnnotations(ws.root);
+    const b = brief(ws, st, { changed: n ? changedSince(ws, st, n) : new Set(), ids: unitIds(ws), current: Array.isArray(ann?.findings) ? ann.findings : [] });
+    if (o.json) return console.log(JSON.stringify(b, null, 2));
+    if (!b.round) return console.log(b.note);
+    const out = [`round ${b.now}: looking back at round ${b.round} (ended ${b.ended.slice(0, 16).replace('T', ' ')}${b.note ? `, ${b.note}` : ''}); its annotations: ${b.annotations}`];
+    out.push(`changed since: ${b.changed.length ? b.changed.join(' ') : 'nothing'}`, `unchanged: ${b.unchanged.length} hunk(s)`);
+    out.push(`findings of round ${b.round}: ${b.findings.length}`);
+    for (const f of b.findings) out.push(`    ${f.id ?? '(no id)'}  ${f.kind ?? 'finding'}${f.dismissed ? '  (dismissed)' : ''}${f.stillListed ? '  (still in the annotations)' : ''}`);
+    out.push(`dismissed: ${b.dismissed.length}`, `threads to answer: ${b.threads.length}`);
+    for (const t of b.threads) out.push(`    ${t.id}  ${t.author}, ${t.status}${t.file ? `  ${t.repo}/${t.file}:${t.line ?? ''}` : `  ${t.repo ?? ''} (the merge request)`}: ${String(t.text).split('\n')[0].slice(0, 70)}`);
+    if (b.verdicts.length) out.push(`the reviewer's verdicts: ${b.verdicts.map((v) => `${v.key} ${v.verdict}${v.reason ? ` (${v.reason})` : ''}`).join('; ')}`);
+    return console.log(out.join('\n'));
+  }
   const { endRound } = await import('../src/rounds.mjs');
   // (the snapshots are made before the state is written: update() reads, then writes)
   const st = readState(ws.root);
@@ -470,6 +498,33 @@ async function dismiss() {
   console.log(`dismissed ${f.id ? `finding ${f.id}` : `finding #${findings.indexOf(f) + 1}`} (${DISMISS_HOW[how]}${d.reason ? `: ${d.reason}` : ''})${how === 'irrelevant' ? '; recorded as feedback (wrong)' : ''}`);
 }
 
+/**
+ * fr resolution: how each issue of the round before was resolved, as the re-review agent
+ * wrote it (src/resolutions.mjs), and the reviewer's verdict on each: confirmed, reopened.
+ */
+async function resolution() {
+  const ws = await loadWorkspace(dir);
+  const { resolutionsOf, findResolution, setVerdict, STATE_SHOWN } = await import('../src/resolutions.mjs');
+  const modes = ['list', 'confirm', 'reopen', 'undo'].filter((k) => o[k] != null && o[k] !== false);
+  if (modes.length !== 1) throw new Error('resolution: give one of --list, --confirm <id>, --reopen <id>, --undo <id>');
+  const { ann, error } = readAnnotations(ws.root);
+  if (error) throw new Error(error);
+  const list = resolutionsOf(ann, readState(ws.root), ws.root);
+  if (o.list) {
+    const out = list.map((x) => ({ key: x.key, state: x.r.state, how: x.r.how ?? '', refs: x.r.refs ?? [], round: x.round, ...(x.kind === 'finding' ? { finding: x.finding ? { kind: x.finding.kind ?? null, note: x.finding.note ?? '' } : null, current: x.current } : { thread: x.thread ? { author: x.thread.author?.name ?? 'the reviewer', status: statusOf(x.thread), text: x.thread.text } : null }), verdict: x.verdict ? { verdict: x.verdict.verdict, ...(x.verdict.reason ? { reason: x.verdict.reason } : {}) } : null }));
+    if (o.json) return console.log(JSON.stringify(out, null, 2));
+    if (!out.length) return console.log('no resolutions in the annotations');
+    for (const x of out) {
+      const what = x.finding ? `${x.finding.kind ?? 'finding'}${x.current ? '' : ' (no longer listed)'}` : x.thread ? `${x.thread.author}: ${String(x.thread.text).split('\n')[0].slice(0, 60)}` : '(not found)';
+      console.log(`${x.key}  ${STATE_SHOWN[x.state] ?? x.state}  ${what}  ${x.verdict ? `${x.verdict.verdict}${x.verdict.reason ? `: ${x.verdict.reason}` : ''}` : 'to confirm'}\n    ${String(x.how).split('\n')[0].slice(0, 100)}`);
+    }
+    return;
+  }
+  const x = findResolution(list, o.confirm ?? o.reopen ?? o.undo);
+  update(ws.root, (st) => void setVerdict(st, x.r, o.confirm ? 'confirmed' : o.reopen ? 'reopened' : null, o.reason ?? ''));
+  console.log(o.undo ? `${x.key}: verdict taken back` : `${x.key}: ${o.confirm ? 'confirmed' : 'reopened'}${x.kind === 'thread' ? ` (the thread: ${statusOf(readState(ws.root).comments.find((c) => c.id === x.id))})` : ''}`);
+}
+
 async function view() {
   const askTerminal = configureTheme(set);
   const lensWanted = o.lens ?? (cfg.sources['viewer.lens'] === 'default' ? null : set['viewer.lens']);
@@ -479,7 +534,7 @@ async function view() {
     const width = Number(o.width) || process.stdout.columns || 120;
     const { ann, error } = readAnnotations(ws.root);
     if (error) console.error(`fr: ${error}`);
-    withReviewerState(ann, st); // the answers the reviewer deleted, the findings they dismissed, their threads
+    withReviewerState(ann, st, ws.root); // the answers the reviewer deleted, the findings they dismissed, their threads
     const checked = ann ? await checkAnnotations(ann, ws) : null;
     const hl = await highlightFiles(ws, o.plain ? 'none' : set['viewer.highlight']);
     if (o.overview) {
@@ -502,7 +557,7 @@ async function view() {
 }
 
 try {
-  await { hunks, check, config, feedback, comment, dismiss, thread, round, view }[cmd]();
+  await { hunks, check, config, feedback, comment, dismiss, thread, round, resolution, view }[cmd]();
 } catch (e) {
   console.error(`fr: ${e.message}`);
   process.exit(1);

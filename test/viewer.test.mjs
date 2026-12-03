@@ -389,6 +389,27 @@ test('threads in fr: c replies, R resolves (on someone else\'s, twice: taking it
   assert.ok(v.ui.rows.some((r) => /Why a set\?/.test(rowText(r))), 'space: open again');
 });
 
+test('the summary counts the open threads and those needing the reviewer; ]t goes to the next of those', async () => {
+  const before = readState(dir).comments;
+  const { term, v } = await viewer({ rows: 50, cols: 160 });
+  const ws = v.ui.ws;
+  const f = ws.repos.find((r) => r.name === 'refund-service').files.find((x) => x.file.endsWith('RefundService.java'));
+  const line = f.hunks[0].lines.find(([t]) => t === '+')[3];
+  update(dir, (st) => {
+    st.comments = [];
+    importThread(st, ws, { id: 'q1', repo: 'refund-service', file: f.file, side: 'new', line, notes: [{ id: 'a1', author: { name: 'alice' }, body: 'Just a remark.' }] });
+    importThread(st, ws, { id: 'q2', repo: 'refund-service', file: f.file, side: 'new', line, notes: [{ id: 'b1', author: { name: 'bob' }, body: 'Why here?' }, { id: 'b2', author: { name: 'me', me: true }, body: 'See the spec.' }, { id: 'b3', author: { name: 'bob' }, body: 'Which one?' }] });
+  });
+  await term.type('r');
+  await sleep(300);
+  assert.ok(v.ui.rows.some((r) => /2 comments · 2 open · 1 needs you \(\]t\)/.test(rowText(r))));
+  await term.type('g', 'g', ']', 't');
+  assert.match(rowText(v.ui.rows[v.ui.cur]), /bob/);
+  await term.type(']', 't');
+  assert.match(term.screen().join('\n'), /no thread that needs you below/);
+  update(dir, (st) => void (st.comments = before));
+});
+
 test('D: since the last round, the rest folded; without a round it says how to end one', async () => {
   const { term, v } = await viewer({ rows: 40, cols: 130 });
   await term.type('D');
@@ -407,6 +428,34 @@ test('D: since the last round, the rest folded; without a round it says how to e
   await term.type('D');
   assert.match(term.screen().join('\n'), /everything again/);
   update(dir, (s) => void delete s.rounds);
+});
+
+test('R / x on the agent\'s resolution of an earlier finding: confirmed, taken back, reopened with a reason', async () => {
+  const { term, v } = await viewer({ rows: 40, cols: 130 });
+  const annFile = path.join(dir, '.feature-review', 'annotations.json');
+  const ann = sampleAnnotations();
+  ann.findings[0].id = 'negative-refund';
+  fs.mkdirSync(path.join(dir, '.feature-review', 'rounds', '1'), { recursive: true });
+  fs.writeFileSync(path.join(dir, '.feature-review', 'rounds', '1', 'annotations.json'), JSON.stringify(ann));
+  update(dir, (s) => void (s.rounds = [{ n: 1, at: new Date().toISOString(), units: [], repos: [] }]));
+  ann.resolutions = [{ finding: 'negative-refund', state: 'partly', how: 'Checked in the gateway again, not in the service.' }];
+  fs.writeFileSync(annFile, JSON.stringify(ann));
+  await term.type('r');
+  await sleep(400);
+  assert.ok(v.ui.rows.some((r) => /1 resolution to confirm/.test(rowText(r))));
+  await term.type('/', ...'PARTLY RESOLVED', '\r', '\x1b');
+  await term.type('R');
+  assert.match(term.screen().join('\n'), /confirmed/);
+  assert.equal(readState(dir).verdicts['finding:negative-refund'].verdict, 'confirmed');
+  assert.ok(v.ui.rows.some((r) => /✓ you confirmed/.test(rowText(r))));
+  await term.type('R');
+  assert.match(term.screen().join('\n'), /verdict taken back/);
+  await term.type('x', ...'the service still books it', '\r');
+  assert.match(term.screen().join('\n'), /reopened/);
+  assert.deepEqual([readState(dir).verdicts['finding:negative-refund'].verdict, readState(dir).verdicts['finding:negative-refund'].reason], ['reopened', 'the service still books it']);
+  assert.ok(v.ui.rows.some((r) => /✗ you reopened: the service still books it/.test(rowText(r))));
+  fs.writeFileSync(annFile, JSON.stringify(sampleAnnotations(), null, 2));
+  fs.rmSync(path.join(dir, '.feature-review', 'rounds'), { recursive: true, force: true });
 });
 
 test('the cursor’s whole line is highlighted, across the width', async () => {

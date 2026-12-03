@@ -112,6 +112,15 @@ export default function mount(host, atf) {
   }
   const title = el('span', { class: 'fr-title' });
   const status = el('span', { class: 'fr-status meta' });
+  const roundChip = el('span', { class: 'fr-round', hidden: true });
+  /** Which round of review this is: 1 until fr round ends one; the last one ended, in its tooltip. */
+  function syncRound(m) {
+    const rs = m?.state.rounds ?? [];
+    const last = rs.at(-1);
+    roundChip.hidden = !m;
+    roundChip.textContent = `Round ${rs.length + 1}`;
+    roundChip.title = last ? `round ${last.n} ended ${whenText(last.at)}${last.note ? `: ${last.note}` : ''}; ${last.changed.length} hunk${last.changed.length === 1 ? '' : 's'} changed since` : 'the first round: none ended yet (fr round <dir> ends one)';
+  }
   // two-way switches: the side that is on is highlighted
   const seg = (title, options) => {
     const btns = options.map(([label, tip, on, set]) => Object.assign(el('button', { class: 'fr-seg-btn', title: tip, onclick: () => !on() && set() }, label), { on }));
@@ -153,7 +162,7 @@ export default function mount(host, atf) {
   // back and forward: where the reader was before a jump (an entry picked, a link, ⏎ in the peek, u)
   const btnBack = el('button', { class: 'btn fr-nav', title: 'Back: where you were before the last jump (ctrl-o, the mouse’s back button)', disabled: true, onclick: () => navBack() }, '←');
   const btnFwd = el('button', { class: 'btn fr-nav', title: 'Forward (ctrl-i, the mouse’s forward button)', disabled: true, onclick: () => navForward() }, '→');
-  const bar = el('div', { class: 'fr-bar' }, el('span', { class: 'fr-navs' }, btnBack, btnFwd), pickerBox, title, status, el('span', { class: 'fr-grow' }), btnSince, btnNext, layersSlot, btnLayout, btnWhole, btnReload);
+  const bar = el('div', { class: 'fr-bar' }, el('span', { class: 'fr-navs' }, btnBack, btnFwd), pickerBox, title, roundChip, status, el('span', { class: 'fr-grow' }), btnSince, btnNext, layersSlot, btnLayout, btnWhole, btnReload);
   const explorer = el('nav', { class: 'fr-explorer', tabindex: '0' });
   const detail = el('main', { class: 'fr-detail', tabindex: '0' });
   const help = el('div', { class: 'fr-help', hidden: true });
@@ -468,6 +477,9 @@ export default function mount(host, atf) {
     const out = [];
     const progress = (units) => ({ units, done: units.filter(marked).length });
     out.push({ id: 's:overview', title: 'Overview', items: [{ id: 'overview', label: a.intent ? 'Intent and how it works' : 'The change' }] });
+    // how each issue of the round before was resolved, as the agent says: what waits for the reviewer's verdict first
+    const rs = [...(m.resolutions ?? [])].sort((x, y) => Boolean(x.verdict) - Boolean(y.verdict));
+    if (rs.length) out.push({ id: 's:resolved', title: `Resolved since round ${Math.max(...rs.map((x) => x.round))}`, items: rs.map((x) => ({ id: `resolution:${x.key}`, label: resolutionLabel(x), tip: `${RESOLUTION_STATE[x.state] ?? x.state}: ${firstLine(x.how, 300)}`, attn: x.verdict ? 'low' : 'medium', rating: badge(RESOLUTION_STATE[x.state] ?? x.state, RESOLUTION_CLASS[x.state]), badges: [badge(x.kind), x.verdict ? badge(x.verdict.verdict, x.verdict.verdict === 'confirmed' ? 'fr-b-low' : 'fr-b-high') : badge('to confirm', 'fr-b-medium')] })) });
     // the design delta: the map before the slices
     out.push({ id: 's:design', title: 'Design', items: list(a, 'design').map((d, i) => ({ id: `design:${i}`, label: d?.type ?? '?', attn: list(d, 'signals').length ? 'medium' : 'low', badges: [d?.change && badge(d.change), ...list(d, 'signals').slice(0, 1).map((s) => badge(s?.kind, 'fr-b-medium'))] })) });
     const groups = m.groups.map((g, gi) => {
@@ -525,11 +537,19 @@ export default function mount(host, atf) {
     out.push({ id: 's:questions', title: 'Questions', items: qs });
     // the reviewer's comments and the merge requests' threads, in reading order (the merge
     // requests' own first, then by the hunk, then the line); what needs the reviewer marked
-    out.push({ id: 's:comments', title: 'Comments', items: commentsInOrder().map((c) => {
+    // grouped: what needs the reviewer, the rest still open, the resolved (folded in the list)
+    const commentItem = (c) => {
       const ch = changeOfComment(c);
       const sub = c.file == null ? `${c.repo ?? ''} · merge request` : `${c.file.split('/').pop()}${c.loc?.line != null ? `:${c.loc.line}` : c.line != null ? `:${c.line}` : ''}`;
       return { id: `comment:${c.id}`, label: `${c.$mine ? '' : `${c.author.name}: `}${firstLine(c.text)}`, sub, attn: c.$needs ? 'medium' : null, tip: `${c.text}\n\n${c.file == null ? `${c.repo}: the merge request` : `${c.repo}/${c.file}`}${ch ? `\n${ch.label}` : ''}`, badges: [ch ? badge(ch.short) : null, c.$needs ? badge(c.$needs, 'fr-b-medium') : null, c.status === 'resolved' ? badge('resolved', 'fr-b-low') : null, (c.replies ?? []).length ? badge(`${c.replies.length} repl${c.replies.length === 1 ? 'y' : 'ies'}`) : null, SYNC_BADGE[c.$sync] ? badge(SYNC_BADGE[c.$sync], 'fr-b-info') : null, c.loc?.outdated ? badge('outdated', 'fr-b-medium') : null] };
-    }) });
+    };
+    const cs = commentsInOrder();
+    const groupsOfComments = [
+      ['Needs you', cs.filter((c) => c.$needs), null],
+      ['Open', cs.filter((c) => !c.$needs && c.status !== 'resolved'), null],
+      ['Resolved', cs.filter((c) => !c.$needs && c.status === 'resolved'), 'comments:resolved'],
+    ];
+    out.push({ id: 's:comments', title: 'Comments', items: groupsOfComments.flatMap(([head, these, fold]) => (these.length ? [{ head, level: 2, fold, n: these.length }, ...these.map(commentItem)] : [])) });
     // by service, then by kind (code, tests, resources, other), by name within a kind
     const byRepo = new Map();
     for (const f of m.files) byRepo.set(f.repo, [...(byRepo.get(f.repo) ?? []), f]);
@@ -563,6 +583,7 @@ export default function mount(host, atf) {
   let visible = []; // the item ids in the explorer, in order (for j / k)
   // the filter: entries whose text has it (their label, what is beside it, their tooltip)
   let filterText = '';
+  const unfolded = new Set(); // the groups in the list opened (Resolved, under Comments: folded at first)
   function filtered(secs) {
     const q = filterText.trim().toLowerCase();
     if (!q) return secs;
@@ -653,7 +674,8 @@ export default function mount(host, atf) {
           'section',
           { class: 'fr-sec', dataset: { sec: s.id } },
           head,
-          s.items.map((x) => {
+          foldGroups(s.items).map((x) => {
+            if (x.folded || x.fold) return el('div', { class: `fr-kind-head fr-fold-head${x.folded ? ' fr-folded' : ''}`, title: x.folded ? 'show them' : 'fold them', onclick: () => (unfolded.has(x.fold) ? unfolded.delete(x.fold) : unfolded.add(x.fold), drawExplorer()) }, `${x.folded ? '▸' : '▾'} ${x.head}`, el('span', { class: 'fr-fold-n' }, String(x.n)));
             if (x.head) return x.level === 1 ? el('div', { class: 'fr-repo-head' }, el('span', { class: 'fr-repo-name' }, x.head), el('span', { class: 'meta' }, `${x.done}/${x.n} ✓`)) : el('div', { class: 'fr-kind-head' }, x.head);
             visible.push(x.id);
             const state = x.units?.length ? (x.done === x.units.length ? 'fr-st-done' : x.done ? 'fr-st-part' : 'fr-st-todo') : '';
@@ -673,6 +695,21 @@ export default function mount(host, atf) {
     );
     drawIndex(secs);
     centerSelected();
+  }
+  /** A group whose head folds (fold: its key) shows only its head while folded; not while filtering, nor with the selected entry in it. */
+  function foldGroups(items) {
+    const out = [];
+    for (let i = 0; i < items.length; i++) {
+      const x = items[i];
+      if (!x.head || !x.fold) { out.push(x); continue; }
+      let j = i + 1;
+      while (j < items.length && !items[j].head) j++;
+      const inside = items.slice(i + 1, j);
+      const folded = !unfolded.has(x.fold) && !filterText.trim() && !inside.some((y) => y.id === sel);
+      out.push(folded ? { ...x, folded: true } : x, ...(folded ? [] : inside));
+      i = j - 1;
+    }
+    return out;
   }
   /** The selected entry in the middle of the list (as near as the entries above it allow). */
   function centerSelected() {
@@ -1134,9 +1171,76 @@ export default function mount(host, atf) {
       'div',
       { class: `${calloutClass(c)}${c.like ? ' fr-like fr-folded' : ''}` },
       el('div', { class: 'fr-callout-head' }, badge(c.label), like ? [' ', like] : null, c.found_by ? el('span', { class: 'meta' }, ` found by ${c.found_by}`) : null, el('span', { class: 'fr-grow' }), open, askLink((a) => askOnNote(a, c.key, { side: c.side, n: c.to })), finding ? dismissButton(c.anchor.i) : null, fbButton(() => ({ about: c.about ?? `${c.source}:note`, line: { side: c.side, n: c.to } }))),
-      el('div', { class: 'fr-callout-body' }, c.question ? el('div', { class: 'fr-question' }, el('span', { class: 'fr-q' }, 'Q'), ' ', c.question) : null, c.md ? md(c.text) : el('div', { class: 'fr-text' }, c.text), c.ref ? refBlock(c.ref) : null),
+      el('div', { class: 'fr-callout-body' }, c.question ? el('div', { class: 'fr-question' }, el('span', { class: 'fr-q' }, 'Q'), ' ', c.question) : null, c.md ? md(c.text) : el('div', { class: 'fr-text' }, c.text), c.ref ? refBlock(c.ref) : null, finding ? resolutionBox(resolutionOfFinding(c.anchor.i)) : null),
     );
     return box;
+  }
+  // ---------- resolutions: how each issue of the round before was resolved (src/resolutions.mjs) ----------
+  const RESOLUTION_STATE = { resolved: 'resolved', partly: 'partly resolved', not: 'not resolved', obsolete: 'obsolete' };
+  const RESOLUTION_CLASS = { resolved: 'fr-b-low', partly: 'fr-b-medium', not: 'fr-b-high', obsolete: 'fr-b-info' };
+  const resolutionOfFinding = (i) => (M().resolutions ?? []).find((x) => x.kind === 'finding' && x.current && x.findingIndex === i) ?? null;
+  const resolutionOfThread = (id) => (M().resolutions ?? []).find((x) => x.kind === 'thread' && x.id === id) ?? null;
+  function resolutionLabel(x) {
+    if (x.kind === 'finding') return firstLine(x.finding?.note) || human(x.finding?.kind ?? x.id);
+    const c = M().state.comments.find((y) => y.id === x.id);
+    return c ? `${c.$mine ? '' : `${c.author.name}: `}${firstLine(c.text)}` : `thread ${x.id}`;
+  }
+  /**
+   * The agent's resolution, with the reviewer's verdict: confirm, reopen (why, for the next
+   * round); taken back. On a thread they own, that resolves it, or opens it again.
+   */
+  function resolutionBox(x, { head = true } = {}) {
+    if (!x) return null;
+    const ra = A().resolutions?.[x.i] ?? {};
+    const verdict = (v, reason = '') => post('resolution-verdict', { key: x.key, verdict: v, reason });
+    const bar = el('div', { class: 'fr-res-verdict' });
+    const v = x.verdict;
+    if (v) bar.append(el('b', { class: v.verdict === 'confirmed' ? 'fr-res-ok' : 'fr-res-no' }, v.verdict === 'confirmed' ? '✓ You confirmed it' : '✗ You reopened it'), v.reason ? ` · ${v.reason}` : '', el('span', { class: 'fr-grow' }), el('button', { class: 'btn', onclick: () => verdict(null) }, 'Take back'));
+    else {
+      const reopen = el('button', { class: 'btn', title: 'not resolved as it says: the next round looks again' }, 'Reopen…');
+      reopen.onclick = () => {
+        const why = el('input', { class: 'fr-input', placeholder: 'Why not (optional, for the next round); Enter', onkeydown: (e) => void (e.key === 'Enter' ? verdict('reopened', why.value) : e.key === 'Escape' ? why.replaceWith(reopen) : null) });
+        reopen.replaceWith(why);
+        why.focus();
+      };
+      bar.append(el('span', { class: 'meta' }, x.kind === 'thread' ? 'Confirm resolves the thread, if it is yours' : 'The agent says so: is it?'), el('span', { class: 'fr-grow' }), el('button', { class: 'btn primary', onclick: () => verdict('confirmed') }, 'Confirm'), reopen);
+    }
+    return el(
+      'div',
+      { class: `fr-resolution${v ? ` fr-verdict-${v.verdict}` : ''}`, dataset: { resolution: x.key } },
+      head ? el('div', { class: 'fr-callout-head' }, badge(RESOLUTION_STATE[x.state] ?? x.state, RESOLUTION_CLASS[x.state]), el('span', { class: 'meta' }, ` since round ${x.round}, the agent says`)) : null,
+      md(x.how),
+      // (the cited lines only: the hunk itself would show this resolution again, under its thread or finding)
+      list(ra, 'refs').map((r) => refBlock(resOf(r), r, { units: false })),
+      bar,
+    );
+  }
+  /** A resolution's page: the earlier finding (as the round had it) or the thread, then the resolution. */
+  function resolutionView(key) {
+    const x = (M().resolutions ?? []).find((y) => y.key === key);
+    if (!x) return el('p', { class: 'meta' }, 'No such resolution any more: the annotations changed.');
+    const f = x.finding;
+    const ref = f?.ref;
+    const c = x.kind === 'thread' ? M().state.comments.find((y) => y.id === x.id) : null;
+    return el(
+      'div',
+      { class: 'fr-doc' },
+      h2(badge(RESOLUTION_STATE[x.state] ?? x.state, RESOLUTION_CLASS[x.state]), ' ', x.kind === 'finding' ? human(f?.kind ?? 'finding') : 'thread'),
+      x.kind === 'finding'
+        ? [
+            el('div', { class: 'fr-meta' }, el('span', { class: 'meta' }, `the finding of round ${x.round}${ref?.repo ? `, at ${ref.repo}/${ref.file}${ref.lines ? `:${ref.side === 'old' ? '-' : ''}${ref.lines}` : ''}` : ''}`), x.current ? el('a', { class: 'fr-link fr-open', href: '#', onclick: (e) => (e.preventDefault(), select(`finding:${x.findingIndex}`)) }, 'still listed: open it') : null),
+            f ? el('div', { class: 'fr-earlier' }, md(f.note)) : el('p', { class: 'meta' }, `fr does not have finding ${x.id}: no earlier round's annotations have it.`),
+          ]
+        : c
+          ? (() => {
+              const b = commentView(c); // (its resolution under it; opened, though resolved)
+              b.classList.remove('fr-folded');
+              return b;
+            })()
+          : el('p', { class: 'meta' }, `No thread ${x.id} in the review.`),
+      x.kind === 'thread' ? null : el('h3', {}, 'How it was resolved'),
+      x.kind === 'thread' ? null : resolutionBox(x, { head: false }),
+    );
   }
   /**
    * A comment, or a thread (src/threads.mjs): who started it, its state, what it needs from
@@ -1211,7 +1315,7 @@ export default function mount(host, atf) {
         ),
       );
     }
-    box.append(head, el('div', { class: 'fr-thread-body' }, body, replies));
+    box.append(head, el('div', { class: 'fr-thread-body' }, body, replies, resolutionBox(resolutionOfThread(c.id))));
     return box;
   }
   /** Where a thread is on GitLab (the coordinator linked it), or null. */
@@ -1811,6 +1915,7 @@ export default function mount(host, atf) {
         m.repos.map((r) => el('div', { class: 'fr-repo' }, el('b', {}, r.name), ' ', r.error ? el('span', { class: 'meta err' }, r.error) : el('span', { class: 'meta' }, `${r.branch ?? 'detached'} · base ${r.baseRef ?? '?'}${r.dirty ? ` · ${r.dirty} uncommitted` : ''}`))),
       ),
       el('div', { class: 'meta' }, `${m.files.length} files · ${m.order.length} hunks · ${progressText(m.order.map((o) => o.unit))}`),
+      m.state.rounds?.length ? el('div', { class: 'meta' }, `round ${m.state.rounds.length + 1} · ${m.state.rounds.map((r) => `round ${r.n} ended ${whenText(r.at)}${r.note ? ` (${r.note})` : ''}`).join(' · ')}`) : null,
       a.intent ? [el('h3', {}, 'Intent'), md(a.intent)] : null,
       a.overview ? [el('h3', {}, 'How it works'), md(a.overview)] : null,
       !m.ann ? el('p', { class: 'meta' }, 'No annotations yet: the change as it is, by file.') : null,
@@ -1898,6 +2003,7 @@ export default function mount(host, atf) {
       el('div', { class: 'fr-meta' }, f.severity ? el('span', {}, `severity ${f.severity}`) : null, whereEl(res, f.ref, 'fr-where meta'), f.id ? el('span', { class: 'meta' }, `#finding:${f.id}`) : null, el('span', { class: 'fr-grow' }), f.$dismissed ? null : dismissButton(i, 'Dismiss…')),
       dismissBanner(f),
       md(f.note),
+      resolutionBox(resolutionOfFinding(i)),
       refBlock(res, f.ref),
       list(f, 'also').length ? [el('h3', {}, 'Also at'), list(f, 'also').map((r) => refBlock(resOf(r), r))] : null,
     );
@@ -2286,6 +2392,8 @@ export default function mount(host, atf) {
         return findingView(+key);
       case 'dismissed':
         return dismissedView(key);
+      case 'resolution':
+        return resolutionView(key);
       case 'ghost':
         return ghostView(+key);
       case 'test':
@@ -2338,6 +2446,7 @@ export default function mount(host, atf) {
     btnLayout.sync();
     syncSince();
     title.textContent = '';
+    syncRound(null);
     if (!cur) {
       explorer.replaceChildren();
       detail.replaceChildren(
@@ -2366,6 +2475,7 @@ export default function mount(host, atf) {
     marks = new Set(m.state.marks);
     const c = m.check;
     title.textContent = m.name;
+    syncRound(m);
     status.textContent = [c.errors.length ? `${c.errors.length} errors in the annotations` : '', c.stale.length ? 'annotations may be stale' : '', c.annError ?? ''].filter(Boolean).join(' · ');
     status.classList.toggle('err', Boolean(c.errors.length || c.annError));
     drawExplorer();

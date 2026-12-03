@@ -96,7 +96,8 @@ words only ("see the … finding", "as noted in the … group above"): link it i
   "ghosts": [],
   "contracts": [],
   "rollout": null,
-  "explanations": []
+  "explanations": [],
+  "resolutions": []
 }
 ```
 
@@ -287,6 +288,40 @@ Every answer is in the overview's Questions tab, the general ones only there. `f
 state (`deleted`, by `asked`, else by question and answer), not here, so an agent
 rewriting this file cannot bring it back. They are kept apart from `findings`: the prepared review stays as it was
 verified, and a problem found while answering is raised with the reviewer first.
+
+### resolutions: how each issue of the round before was resolved
+
+Written by a re-review, once a round of review has ended (`fr round`) and the authors
+applied their changes (discovery §15): for every finding of the round before and every
+thread that asked for a change, whether it is resolved, how, and the code that does it.
+
+```json
+{"finding": "seen-in-memory", "state": "resolved",
+ "how": "Kept in the `refund_keys` table now; the spec books a second refund with the same key once.",
+ "refs": [{"repo": "refund-service", "file": "src/main/java/shop/refund/RefundService.java", "lines": "12-18"}]}
+{"thread": "9b4eb4a1", "state": "partly", "how": "Renamed in the service, not in the controller."}
+```
+
+`finding`: the id of a finding of an earlier round (`fr round <dir> --brief --json` lists
+them; `.feature-review/rounds/<n>/annotations.json` is that round's file), or `thread`:
+a thread's id (`fr comment --list --json`); one of the two. `state`: `resolved` |
+`partly` | `not` | `obsolete` (the code it was about is gone). `how`: Markdown, short:
+what changed and where, or why it is not resolved. `refs`: the code that resolves it
+(`fr check` warns when a resolved one cites none). `round`: the round it looks back at
+(default: the last one ended).
+
+A finding resolved or obsolete leaves `findings` and shows under *Resolved since round
+n*, as that round had it, with its resolution; one partly or not resolved stays in
+`findings` with its id, and its resolution shows under it. A thread's resolution shows
+under the thread. The reviewer confirms or reopens each (`R`, `x`; in the browser,
+Confirm and Reopen): kept in the review state (`verdicts`), not here. On a thread the
+reviewer owns, confirming resolves it, which goes to GitLab once they confirm that too;
+reopening opens it again. A resolution written again differently asks again.
+
+Once a round has ended, `fr check` warns about what the round before left without a word:
+a finding of it gone from `findings` with no resolution (dismissed ones excepted), a
+thread from an earlier round neither resolved nor answered by a resolution, and a
+finding without an id.
 
 ## Questions settled (2026-11-21: all four as proposed)
 

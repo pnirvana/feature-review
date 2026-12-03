@@ -19,6 +19,8 @@ the implementing agents were done.
 2. Follow the `feature-review` skill: its SKILL.md, and each reference it names before
    the step that needs it (behaviour, design, language and tests, contracts and
    callers, writing, verification; the format in `references/annotations.md`).
+   A re-review (the task says so, or a round has ended since the annotations were
+   written: `fr round <dir> --list`): `references/rereview.md` first.
 3. Finish with `atf done` and a self-contained message: how to open the review
    (`fr <dir>`), the highest risk and why, what needs a real read, what you could not
    trace. Missing intent, a moving change, or a base fr cannot find: `atf block` with

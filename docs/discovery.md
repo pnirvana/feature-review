@@ -647,7 +647,24 @@ Each step usable on its own:
    that diff; the keys already keep the rebase out of what counts as changed.
 5. **Resolutions:** the re-review agent's mode (the delta only, a resolution per finding
    and request, dismissals respected), and the requests to check in fr.
+   **Built (2026-12-03):** `resolutions` in the annotation file (by finding id or thread
+   id; `resolved | partly | not | obsolete`, `how`, `refs`), checked against the round's
+   copy of the annotations and the threads; once a round has ended, `fr check` warns about
+   a finding of the round before gone without one, a thread from an earlier round neither
+   settled nor answered, a finding without an id. The reviewer's verdict (confirmed,
+   reopened with a reason) is kept in the state (`verdicts`), keyed by the issue and
+   bound to the resolution's content: a new resolution asks again. Confirming the
+   resolution of a thread the reviewer owns resolves it, reopening opens it (GitLab gets
+   it through `--pending`, confirmed as always); on another's thread, the verdict only.
+   Shown: *Resolved since round n* (the findings gone, as the round had them), under a
+   finding still listed, under a thread; `R` / `x`, Confirm / Reopen. `fr round --brief`
+   gives the re-review its start (the changed hunk ids, the round's findings, the
+   dismissals, the threads, the verdicts); `references/rereview.md` is its procedure:
+   keep what is on unchanged hunks, review the changed ones, check a resolution in the
+   code rather than trust a reply.
 6. **The coordinator's instructions** (`references/rounds.md`), and the prep agent's.
+   **Built** along the steps above: `rounds.md` (threads, posting, rounds, starting the
+   re-review), `rereview.md`, the pointers in `SKILL.md` and the prep agent.
 
 Not tied to the order: the prep skill's hard rule on builds and test runs (in a copy,
 not forbidden), and a line in the skill that any source of evidence is welcome

@@ -5,6 +5,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { STATE_DIR } from './workspace.mjs';
+import { markResolutions } from './resolutions.mjs';
 
 export const statePath = (root) => path.join(root, STATE_DIR, 'state.json');
 
@@ -269,14 +270,23 @@ export function markDismissed(ann, st) {
 
 /**
  * The annotations as the reviewer sees them (ann changed in place): without the answers
- * they deleted, the findings they dismissed marked, and their threads within reach of a
- * link (`#thread:<id>`, sections.mjs) as `$threads`, a property no walk or JSON sees.
+ * they deleted, the findings they dismissed marked, their threads within reach of a link
+ * (`#thread:<id>`, sections.mjs) as `$threads`, and (root: the feature's folder) the
+ * review's rounds as `$review` (fr check checks the resolutions against them), each
+ * current finding's resolution as `$resolution` (src/resolutions.mjs): properties no walk
+ * or JSON sees.
  */
-export function withReviewerState(ann, st) {
+export function withReviewerState(ann, st, root = null) {
   if (!ann || typeof ann !== 'object') return ann;
   withoutDeleted(ann, st);
   markDismissed(ann, st);
   setThreads(ann, st);
+  if (root) {
+    setReview(ann, st, root);
+    markResolutions(ann, st, root);
+  }
   return ann;
 }
+/** The review's state and folder, for checking the resolutions against the rounds (fr check). */
+export const setReview = (ann, st, root) => ann && typeof ann === 'object' && Object.defineProperty(ann, '$review', { value: { root, st }, enumerable: false, configurable: true, writable: true });
 export const setThreads = (ann, st) => ann && typeof ann === 'object' && Object.defineProperty(ann, '$threads', { value: st?.comments ?? [], enumerable: false, configurable: true, writable: true });

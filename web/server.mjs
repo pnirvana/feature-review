@@ -7,6 +7,7 @@ import { loadReview } from '../src/model.mjs';
 import { peekLines, targetsFor, targetText } from '../src/peek.mjs';
 import { STATE_DIR, parsePatch } from '../src/workspace.mjs';
 import { fileSinceRound } from '../src/rounds.mjs';
+import { resolutionsOf, setVerdict } from '../src/resolutions.mjs';
 import crypto from 'node:crypto';
 import { readState, update, setMarks, addComment, editComment, deleteComment, addQuestion, deleteQuestion, deleteExplanation, explanationId, dismissFinding, restoreFinding, DISMISS_HOW } from '../src/state.mjs';
 import { readAnnotations } from '../src/annotations.mjs';
@@ -168,6 +169,18 @@ export default function routes(atf, { feedbackFile = null } = {}) {
     'POST reply-delete': (q, { root, id, reply } = {}) => change(root, (st) => void wrap(() => deleteReply(st, str(id, 'id'), str(reply, 'reply')))),
     /** POST thread-status {root, id, status: open | resolved}: the owner resolves, or opens it again. */
     'POST thread-status': (q, { root, id, status } = {}) => change(root, (st) => void wrap(() => setStatus(st, str(id, 'id'), status === 'resolved' ? 'resolved' : 'open'))),
+    /**
+     * POST resolution-verdict {root, key, verdict, reason}: the reviewer's verdict on the
+     * agent's resolution of an earlier finding or thread (src/resolutions.mjs): 'confirmed',
+     * 'reopened' (reason: why not), null (taken back).
+     */
+    'POST resolution-verdict': (q, { root, key, verdict, reason } = {}) => {
+      const dir = reviewDir(root);
+      const { ann } = readAnnotations(dir);
+      const x = resolutionsOf(ann, readState(dir), dir).find((y) => y.key === key);
+      if (!x) throw bad('no such resolution (the annotations changed meanwhile? reload)');
+      return change(root, (st) => void wrap(() => setVerdict(st, x.r, verdict ?? null, typeof reason === 'string' ? reason.slice(0, 2000) : '')));
+    },
     /** POST thread-take {root, id}: the reviewer takes over a thread someone else started (resolves it from then on). */
     'POST thread-take': (q, { root, id } = {}) => change(root, (st) => void wrap(() => takeOver(st, str(id, 'id')))),
     /**

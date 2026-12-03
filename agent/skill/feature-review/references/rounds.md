@@ -125,13 +125,20 @@ only when told:
 2. Bring the update in: `git pull` (or fetch and reset to the merge request's branch, if
    it was force-pushed) in each worktree. Do not change the worktrees otherwise.
 3. Import the threads again (above): the authors' replies, what they resolved.
-4. Tell the reviewer: round n+1, how many hunks changed (`fr round <dir> --list`), which
-   threads need them. In fr, `D` (*Since round n* in the browser) shows only what changed
-   since the round, `d` what changed in a file.
+4. Start the re-review: the prep agent (`feature-review-prep`), told it is a re-review of
+   `<dir>` (its skill's `references/rereview.md`). It updates the annotations for what
+   changed and writes how each finding of the round before, and each thread that asked
+   for a change, was resolved. `fr round <dir> --brief` is what it starts from.
+5. Tell the reviewer: round n+1, how many hunks changed, the resolutions to confirm
+   (`fr resolution <dir> --list`), which threads need them. In fr, `D` (*Since round n*
+   in the browser) shows only what changed since the round, `d` what changed in a file;
+   `R` / `x` on a resolution confirm or reopen it.
 
 `fr round <dir> --list --json` gives the rounds: when each ended, each worktree's
 recorded commit. In the own-agents case it is the same: end the round before the agents
 apply what the reviewer asked for.
 
-How each request was met, written for the reviewer by a re-review agent, comes later
-(discovery §15, step 5).
+The resolutions stay in fr: they are not posted. When the reviewer confirms the
+resolution of a thread they own, fr resolves the thread; like any resolved state, it
+shows in `fr thread --pending` and goes to GitLab only once they confirm it there too.
+`fr resolution <dir> --confirm <id>` / `--reopen <id> --reason '…'`, on their word.

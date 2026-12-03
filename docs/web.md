@@ -76,7 +76,9 @@ Each step is usable on its own.
    section to bring one back; discovery §15), the merge requests' threads (replies,
    resolve and take over, what needs the reviewer, how each stands against GitLab; the
    *Discussion* on a merge request as a whole on the Overview), what changed since the
-   last round (*Since round n*, `D`; *what changed* on a hunk, `d`), next not reviewed. Comments and questions are written in a Markdown field (`web/mdedit.mjs`):
+   last round (*Since round n*, `D`; *what changed* on a hunk, `d`), how each issue of the
+   round before was resolved (*Resolved since round n*: Confirm, Reopen; under a thread,
+   under a finding still listed), next not reviewed. Comments and questions are written in a Markdown field (`web/mdedit.mjs`):
    formatted as they will read, or their source (`⌘/`); no editor library, the browser's
    contenteditable with atf's renderer one way and a serializer back to Markdown the other.
 3. **Ask.** Questions on a line, a note or text, waiting and answered in place, as dialogues (the follow-ups in them);

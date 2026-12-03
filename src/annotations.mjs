@@ -8,6 +8,7 @@ import path from 'node:path';
 import { STATE_DIR, git } from './workspace.mjs';
 import { linksIn, resolveSection, unlinkedRefs } from './sections.mjs';
 import { parseDoc } from './md/parse.mjs';
+import { checkResolutions } from './resolutions.mjs';
 
 export const annotationsPath = (root) => path.join(root, STATE_DIR, 'annotations.json');
 export const MAX_REF_LINES = 60;
@@ -174,7 +175,7 @@ export async function checkAnnotations(ann, ws) {
 
   if (!ann || typeof ann !== 'object' || Array.isArray(ann)) return { errors: [{ at: '', msg: 'the file must hold a JSON object' }], warnings, groups: [], ungrouped: ids.map((u) => u.id), multi: [], refs, ids };
   if (ann.version !== 1) err('version', 'must be 1');
-  const known = ['version', 'intent', 'overview', 'written', 'groups', 'findings', 'design', 'names', 'tests', 'ghosts', 'contracts', 'rollout', 'explanations'];
+  const known = ['version', 'intent', 'overview', 'written', 'groups', 'findings', 'design', 'names', 'tests', 'ghosts', 'contracts', 'rollout', 'explanations', 'resolutions'];
   for (const k of Object.keys(ann)) if (!known.includes(k)) warn(k, 'unknown field, ignored');
   for (const k of ['groups', 'findings', 'design', 'names', 'tests', 'ghosts', 'contracts', 'explanations']) if (ann[k] !== undefined && !Array.isArray(ann[k])) err(k, 'must be a list');
 
@@ -300,6 +301,8 @@ export async function checkAnnotations(ann, ws) {
     if (e.ref !== undefined && e.ref !== null) needRef(e.ref, `${at}.ref`);
     if (e.asked !== undefined && !str(e.asked)) err(`${at}.asked`, 'the id of the question fr sent (as in the prompt), or left out');
   });
+  // how each issue of the round before was resolved (src/resolutions.mjs): against the rounds, when fr knows them
+  checkResolutions(ann, err, warn);
   each('ghosts', (g, at) => {
     needRef(g.ref, `${at}.ref`);
     if (!Array.isArray(g.because) || !g.because.length) err(`${at}.because`, 'must cite the change it depends on');

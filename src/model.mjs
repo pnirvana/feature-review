@@ -6,6 +6,7 @@
 import path from 'node:path';
 import { loadWorkspace } from './workspace.mjs';
 import { readAnnotations, checkAnnotations, unitIds } from './annotations.mjs';
+import { resolutionsOf } from './resolutions.mjs';
 import { readState, withReviewerState, locate, pendingQuestions, explanationId } from './state.mjs';
 import { collectCallouts } from './inline.mjs';
 import { changedSince } from './rounds.mjs';
@@ -48,7 +49,7 @@ export async function loadReview(dir) {
   const ws = await loadWorkspace(dir);
   const st = readState(ws.root);
   const { ann, error } = readAnnotations(ws.root);
-  withReviewerState(ann, st); // the answers the reviewer deleted, the findings they dismissed, their threads
+  withReviewerState(ann, st, ws.root); // the answers the reviewer deleted, the findings they dismissed, their threads
   let checked = null;
   let annError = error ?? null;
   try {
@@ -183,6 +184,20 @@ export function toModel(ws, st, checked, annError = null) {
         return { key: d.id ?? d.hash, how: d.how, reason: d.reason, at: d.at, finding: d.finding, i: i >= 0 ? i : null };
       }),
     },
+    // how each issue of the round before was resolved, as the agent says (src/resolutions.mjs):
+    // i (in ann.resolutions), the finding as it was (current: still in ann.findings, at
+    // findingIndex), the thread by its id; verdict: the reviewer's
+    resolutions: resolutionsOf(ann, st, ws.root).map((x) => ({
+      key: x.key,
+      i: x.i,
+      kind: x.kind,
+      id: x.id,
+      state: x.r.state,
+      how: x.r.how ?? '',
+      round: x.round,
+      ...(x.kind === 'finding' ? { finding: x.finding ? { kind: x.finding.kind ?? null, severity: x.finding.severity ?? null, note: x.finding.note ?? '', ref: x.finding.ref ?? null } : null, current: x.current, findingIndex: x.current ? ann.findings.findIndex((f) => f?.id != null && String(f.id) === x.id) : null } : { thread: x.thread ? x.thread.id : null }),
+      verdict: x.verdict ? { verdict: x.verdict.verdict, ...(x.verdict.reason ? { reason: x.verdict.reason } : {}) } : null,
+    })),
     check: {
       errors: checked?.errors ?? [],
       warnings: checked?.warnings ?? [],

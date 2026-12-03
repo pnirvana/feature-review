@@ -15,6 +15,7 @@
 .fr-picker-select { position: absolute; inset: 0; width: 100%; opacity: 0; cursor: pointer; font: inherit; }
 /* the bar: its buttons keep their size; the picker and the review's name give way */
 .fr-bar > :not(.fr-picker, .fr-title, .fr-status, .fr-grow) { flex-shrink: 0; }
+.fr-round { font-size: 12px; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--line); color: var(--fg-dim); white-space: nowrap; }
 .fr-bar .fr-title { flex: 0 1 auto; min-width: 0; }
 .fr-bar .fr-status { flex: 0 1 auto; min-width: 0; }
 .fr-title { font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -40,6 +41,9 @@
 .fr-sec-head + .fr-repo-head { margin-top: 2px; }
 .fr-repo-name { flex: 1; font-weight: 700; font-size: 13.5px; color: var(--fg); font-family: var(--mono); }
 .fr-kind-head { margin: 6px 8px 1px 30px; font-size: 11px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--fg-dim); }
+.fr-fold-head { cursor: pointer; display: flex; gap: 6px; align-items: baseline; }
+.fr-fold-head:hover { color: var(--fg); }
+.fr-fold-n { font-weight: 400; }
 .fr-page-kind { margin: 18px 0 0 !important; font-size: 12px !important; }
 .fr-item { display: grid; grid-template-columns: 16px minmax(0, 1fr); column-gap: 6px; row-gap: 3px; margin: 2px 8px 2px 18px; padding: 5px 8px 5px 6px; cursor: pointer; border-radius: 2px var(--radius) var(--radius) 2px; border-left: 3px solid transparent; }
 .fr-item:hover { background: var(--hover); }
@@ -391,3 +395,12 @@ tr.fr-above > td { padding: 0; }
 .fr-hunk.fr-unchanged .fr-hunk-head { opacity: .75; }
 .fr-since { margin: 6px 0 8px; padding: 6px 10px; border-left: 3px solid var(--yellow); background: color-mix(in srgb, var(--yellow) 7%, transparent); border-radius: var(--radius); }
 .fr-since-btn.fr-on { background: var(--sel); }
+
+/* resolutions: how each issue of the round before was resolved, the agent says; the reviewer's verdict */
+.fr-resolution { margin: 8px 0 2px; padding: 6px 10px; border-left: 3px solid var(--mauve); border-radius: var(--radius); background: color-mix(in srgb, var(--mauve) 8%, transparent); }
+.fr-resolution.fr-verdict-confirmed { border-left-color: var(--green); }
+.fr-resolution.fr-verdict-reopened { border-left-color: var(--red); }
+.fr-res-verdict { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: 6px; font-size: 12.5px; }
+.fr-res-ok { color: var(--green); }
+.fr-res-no { color: var(--red); }
+.fr-earlier { opacity: .8; }

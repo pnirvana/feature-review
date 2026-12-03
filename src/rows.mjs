@@ -17,6 +17,7 @@ import { fileTexts } from './workspace.mjs';
 import { locate, pendingQuestions, DISMISS_HOW } from './state.mjs';
 import { isMe, ownerOf, statusOf, nameOf, needsMe, syncStateOf, syncing } from './threads.mjs';
 import { collectCallouts } from './inline.mjs';
+import { resolutionsOf, awaitingVerdict, STATE_SHOWN } from './resolutions.mjs';
 import { signalLayer } from './signals.mjs';
 import './ui/theme.mjs'; // the theme's named styles, the fallback until the viewer asks the terminal
 
@@ -113,7 +114,7 @@ const SYNC_SHOWN = { unposted: ['not on GitLab yet', 'yellow'], changed: ['chang
  * against GitLab (sync: on when the review syncs), its text, then its replies. A resolved
  * thread shows its head only, unless open (fold false).
  */
-function commentRows(c, loc, width, base, { sync = false, open = null, me = null } = {}) {
+function commentRows(c, loc, width, base, { sync = false, open = null, me = null, resolution = null, refs = null } = {}) {
   const ind = '    ';
   const theirs = !isMe(c.author);
   const st = statusOf(c);
@@ -128,6 +129,8 @@ function commentRows(c, loc, width, base, { sync = false, open = null, me = null
   if (loc?.outdated) head.push([`  outdated: was at ${c.side === 'old' ? '-' : '+'}${c.line}${c.quote ? ` “${c.quote.trim().slice(0, 50)}”` : ''}`, 'yellow']);
   if (loc?.moved) head.push(['  (moved with its line)', 'dim']);
   if (loc?.gone) head.push([`  ${c.repo}/${c.file}${c.line != null ? `:${c.line}` : ''} is no longer in the change`, 'yellow']);
+  // the agent's word on how it was resolved, waiting for the reviewer's
+  if (resolution && !resolution.verdict) head.push([`  ${STATE_SHOWN[resolution.r.state]?.toLowerCase() ?? resolution.r.state}, says the agent · to confirm`, 'magenta']);
   const rows = [{ segs: head, ...base }];
   const textRows = (text, md, pre) =>
     md
@@ -148,7 +151,40 @@ function commentRows(c, loc, width, base, { sync = false, open = null, me = null
     rows.push({ segs: [[ind + '│ ', 'magenta']], ...base }, { segs: [[ind + '├ ', 'magenta'], [nameOf(r.author ?? null), 'magenta'], [`${r.by === 'agent' ? ' · written by the agent' : ''} · ${ago(r.edited ?? r.at)}`, 'dim'], ...(rs && rs !== 'posted' ? [['  ' + SYNC_SHOWN[rs][0], SYNC_SHOWN[rs][1]]] : [])], ...base, reply: r.id });
     rows.push(...textRows(r.text, r.md, ind + '│ ').map((x) => ({ ...x, reply: r.id })));
   }
+  if (resolution) rows.push({ segs: [[ind + '│ ', 'magenta']], ...base }, ...resolutionRows(resolution, width - ind.length - 2, { ...base, kind: 'note' }, refs).map((r) => ({ ...r, segs: [[ind + '│ ', 'magenta'], ...r.segs] })));
   rows.push({ segs: [[ind + '└', 'magenta']], ...base });
+  return rows;
+}
+
+const RESOLUTION_BADGE = { resolved: 'risklow', partly: 'riskmedium', not: 'riskhigh', obsolete: 'factsoft' };
+/**
+ * The agent's resolution of an earlier issue (src/resolutions.mjs): its state, the
+ * reviewer's verdict (or how to give it), how, and the code it cites. The rows carry
+ * resolution (its key): R confirms, x reopens.
+ */
+export function resolutionRows(x, width, base, refs = null) {
+  const v = x.verdict;
+  const b = { ...base, resolution: x.key, about: 'agent:resolution' };
+  const head = [[` ${STATE_SHOWN[x.r.state] ?? String(x.r.state).toUpperCase()} `, RESOLUTION_BADGE[x.r.state] ?? 'agentsoft'], [`  since round ${x.round}`, 'dim']];
+  if (v) head.push(['  ', ''], v.verdict === 'confirmed' ? ['✓ you confirmed', 'green'] : [`✗ you reopened${v.reason ? `: ${v.reason}` : ''}`, 'red']);
+  else head.push(['  R confirms · x reopens', 'magenta']);
+  const rows = [{ ...b, segs: head }];
+  rows.push(...mdRows(String(x.r.how ?? ''), Math.max(10, width), b));
+  for (const ref of Array.isArray(x.r.refs) ? x.r.refs : []) {
+    const res = refs?.get(ref) ?? null;
+    rows.push({ ...b, segs: [['→ ', 'dim'], [refText(res, ref), res && !res.ok ? 'red' : 'bold']] });
+  }
+  return rows;
+}
+
+/** An earlier finding as its resolution recalls it: its kind, where it was, what it said. */
+function earlierFindingRows(x, width, base) {
+  const f = x.finding;
+  const ref = f?.ref;
+  const where = ref?.repo ? `${ref.repo}/${ref.file}${ref.lines ? `:${ref.side === 'old' ? '-' : ''}${ref.lines}` : ''}` : '';
+  const rows = [{ ...base, segs: [[` ${human(f?.kind || 'finding')} `, 'agentsoft'], ['  ', ''], [where, 'dim'], [`  ${x.id}`, 'dim']] }];
+  if (f?.note) rows.push(...mdRows(String(f.note), width, base, { extra: 'dim' }));
+  else if (!f) rows.push({ ...base, segs: [[`finding ${x.id}: fr does not have it (not in an earlier round's annotations)`, 'yellow']] });
   return rows;
 }
 const samePersonShown = (a, b) => (isMe(a) && isMe(b)) || (a && b && a.name === b.name);
@@ -369,7 +405,10 @@ function context(ws, st, opts) {
   const revealed = (c) => Boolean(c.asked && reveal.has(c.asked));
   const callouts = new Map([...byUnit].map(([u, list]) => [u, list.filter((c) => show[c.source === 'agent' ? (c.layer ?? 'agent') : c.layer] || revealed(c))]));
   const notes = show.agent ? notesByUnit(opts.ann, inlined) : new Map();
-  return { ws, st, ...opts, show, revealed, marked, settled, sig, comments, callouts, inlined, shown: new Set(), notes, placed: new Set(), prose, prosePlaced: new Set(), sync: syncing(st), since, sincePlaced: new Set() };
+  // how each issue of the round before was resolved (src/resolutions.mjs): a thread's under it
+  const resolutions = opts.ann?.ann && show.agent ? resolutionsOf(opts.ann.ann, st, ws.root) : [];
+  const threadResolution = new Map(resolutions.filter((x) => x.kind === 'thread').map((x) => [x.id, x]));
+  return { ws, st, ...opts, show, revealed, marked, settled, sig, comments, callouts, inlined, shown: new Set(), notes, placed: new Set(), prose, prosePlaced: new Set(), sync: syncing(st), since, sincePlaced: new Set(), resolutions, threadResolution };
 }
 
 /**
@@ -490,7 +529,7 @@ function segsForFile(ctx, f) {
 
 function commentRowsOf(ctx, x, base) {
   ctx.shown.add(x.c.id);
-  return commentRows(x.c, x.loc, ctx.width, { ...base, kind: 'comment', comment: x.c.id }, { sync: ctx.sync, me: ctx.st.gitlabUser ?? null, open: ctx.fold.has(`t:${x.c.id}`) ? !ctx.fold.get(`t:${x.c.id}`) : null });
+  return commentRows(x.c, x.loc, ctx.width, { ...base, kind: 'comment', comment: x.c.id }, { sync: ctx.sync, me: ctx.st.gitlabUser ?? null, open: ctx.fold.has(`t:${x.c.id}`) ? !ctx.fold.get(`t:${x.c.id}`) : null, resolution: ctx.threadResolution?.get(x.c.id) ?? null, refs: ctx.ann?.refs });
 }
 
 /** Does a callout or comment (side, from..to) cover this diff row? */
@@ -613,6 +652,12 @@ function calloutBody(ctx, c, base, indent) {
   if (body.length === 1 && !c.ref && !asked.length && headW + 2 + plain(body[0].segs).length <= w) rows[0].segs.push(['  ', ''], ...body[0].segs);
   else for (const r of body) rows.push({ ...meta, segs: [...pre, ...r.segs] });
   if (c.found_by) rows.push({ ...meta, segs: [...pre, ['found by ', 'dim'], [c.found_by, 'dim italic']] });
+  // a finding of the round before, still here: the agent's word on how far it was resolved
+  const res = /^finding:\d+$/.test(c.key) && c.src?.$resolution;
+  if (res) {
+    const x = { key: res.key, r: res, round: res.round, verdict: res.verdict };
+    rows.push({ ...meta, segs: [...pre] }, ...resolutionRows(x, w, { ...meta }, ctx.ann?.refs).map((r) => ({ ...r, segs: [...pre, ...r.segs] })));
+  }
   if (open) for (const r of citedRows({ ...ctx, width: w }, c.expand, base)) rows.push({ ...r, ...meta, segs: [...pre, ...r.segs] });
   return rows;
 }
@@ -811,12 +856,24 @@ function summary(ctx, extra = []) {
       ['   reviewed ', 'dim'],
       [`${done}/${all.length}`, all.length && done === all.length ? 'green bold' : 'bold'],
       ...(st.comments.length ? [[`   ${plural(st.comments.length, 'comment')}`, 'magenta']] : []),
+      // the threads: how many still open, how many need the reviewer (]t goes to the next)
+      ...threadCounts(st),
       // the round under review; looking at what changed since one (D)
       ...((st.rounds ?? []).length ? [[`   round ${st.rounds.length + 1}`, 'cyan']] : []),
       ...(ctx.since ? [[`   since round ${ctx.since.n}: ${plural(all.filter((u) => ctx.since.changed.has(u)).length, 'hunk')} changed`, 'yellow bold']] : []),
+      // the agent's resolutions of the round before that wait for the reviewer's verdict
+      ...(awaitingVerdict(ctx.resolutions ?? []).length ? [[`   ${plural(awaitingVerdict(ctx.resolutions).length, 'resolution')} to confirm`, 'magenta']] : []),
       ...extra,
     ],
   };
+}
+
+/** In the summary: the open threads (the reviewer's comments with replies, and the others'), and those needing the reviewer. */
+function threadCounts(st) {
+  const me = st.gitlabUser ?? null;
+  const open = st.comments.filter((c) => statusOf(c) !== 'resolved' && c.resolvable !== false && (!isMe(c.author) || (c.replies ?? []).length || (c.links ?? []).length));
+  const needs = st.comments.filter((c) => needsMe(c, me)).length;
+  return [...(open.length ? [[` · ${open.length} open`, 'dim']] : []), ...(needs ? [[` · ${needs} need${needs === 1 ? 's' : ''} you (]t)`, 'magenta bold']] : [])];
 }
 
 const progress = (done, n) => [`${done}/${n} reviewed`, n && done === n ? 'green bold' : ''];
@@ -1078,6 +1135,18 @@ export function buildRows(ws, st, { width = 120, layout = 'auto', fold = new Map
   if (mr.length) {
     top.push(spacer(), { kind: 'note', segs: [['Discussion', 'bold'], [`  ${plural(mr.length, 'thread')} on the merge request${new Set(mr.map((y) => y.c.repo)).size > 1 ? 's' : ''}`, 'dim']] });
     for (const x of mr) top.push({ kind: 'note', segs: [[`  ${x.c.repo ?? 'the change'}`, 'dim']] }, ...commentRowsOf(ctx, x, {}));
+  }
+  // the findings of the round before, gone from the annotations: how each was resolved
+  const gone = ctx.resolutions.filter((x) => x.kind === 'finding' && !x.current);
+  if (gone.length) {
+    const n = Math.max(...gone.map((x) => x.round));
+    const wait = awaitingVerdict(gone).length;
+    top.push(spacer(), { kind: 'note', about: 'agent:resolution', segs: [[`Resolved since round ${n}`, 'bold'], [`  ${plural(gone.length, 'finding')} of the round before`, 'dim'], ...(wait ? [[`  ${wait} to confirm`, 'magenta']] : [])] });
+    for (const x of gone) {
+      const pre = [['  ', ''], ['┃ ', x.verdict?.verdict === 'reopened' ? 'delfg' : 'agentbar']];
+      top.push(spacer());
+      for (const r of [...earlierFindingRows(x, width - 6, { kind: 'note', resolution: x.key, about: 'agent:resolution' }), ...resolutionRows(x, width - 6, { kind: 'note' }, ann?.refs)]) top.push({ ...r, segs: [...pre, ...r.segs] });
+    }
   }
   // what the feature is for (Markdown), in either lens
   if (ann?.ann?.intent) {

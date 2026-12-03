@@ -1,13 +1,15 @@
 ---
 name: feature-review
-description: Prepare a feature's change for human review with fr (feature review). Investigates the change across the feature's worktrees (behaviour, design, language and tests, contracts and callers) and writes the annotation file fr shows beside the diff, as groups in reading order, findings at their lines, tests as a specification, unchanged callers, contracts and rollout. Use when assigned to prepare a review of a feature directory, usually as an ATF task started by the coordinator after the implementing agents are done. Also use when answering the questions of a reviewer reading a feature in fr (the ask key), and when coordinating a review whose merge requests' threads go to and from GitLab (or to the implementing agents).
+description: Prepare a feature's change for human review with fr (feature review). Investigates the change across the feature's worktrees (behaviour, design, language and tests, contracts and callers) and writes the annotation file fr shows beside the diff, as groups in reading order, findings at their lines, tests as a specification, unchanged callers, contracts and rollout. Use when assigned to prepare a review of a feature directory, usually as an ATF task started by the coordinator after the implementing agents are done. Also use for a re-review after a round of review (how each earlier finding and request was resolved), when answering the questions of a reviewer reading a feature in fr (the ask key), and when coordinating a review whose merge requests' threads go to and from GitLab (or to the implementing agents).
 ---
 
 # Prepare a feature review
 
 (Started by fr's ask key to answer the reviewer's questions instead? Read
 `references/answering.md`: that is your task, not the procedure below. The coordinator of
-a review, keeping fr and the merge requests in step? `references/rounds.md`.)
+a review, keeping fr and the merge requests in step? `references/rounds.md`. A
+re-review, after a round ended and the authors applied changes? `references/rereview.md`
+first: it changes the procedure below.)
 
 You prepare a change for a human reviewer. You did not write the change, and you do not
 approve, fix or edit it. The reviewer reads the diff in `fr`, the feature-review viewer,
@@ -33,6 +35,7 @@ The references in this skill folder, read each before the step that needs it:
 | `references/contracts.md` | unchanged callers, contracts, consumers, rollout |
 | `references/verification.md` | the last pass: try to refute what you wrote |
 | `references/answering.md` | later, beside fr: answering the reviewer's questions |
+| `references/rereview.md` | a re-review: the round after, how each earlier issue was resolved |
 | `references/rounds.md` | the coordinator: the merge requests' threads, to and from GitLab |
 
 ## Evidence: use everything you can reach

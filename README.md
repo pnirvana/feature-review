@@ -325,7 +325,7 @@ explain what fr has verified.
 | `V` | the whole file reviewed (again: not reviewed) |
 | `tab` | lens: the agent's groups, or the services |
 | `m` | the overview: design, names, contracts, rollout, questions |
-| `]]` `[[` · `]h` `[h` · `]g` `[g` · `]c` `[c` | file (or part) · hunk · group (or service) · comment |
+| `]]` `[[` · `]h` `[h` · `]g` `[g` · `]c` `[c` · `]t` `[t` | file (or part) · hunk · group (or service) · comment · thread that needs you |
 | `gt` | from code to its test in the change, or back (`⏎` on a `TESTS` line: that file) |
 | `⏎` | on an unchanged caller in the diff: show its code, or hide it |
 | `f` | show or hide kinds of markers, notes and marks: `1` agent · `2` fr · `3` coverage · `4` your comments · `5` questions · `6` threads others started · `0` all (`f` `1` `2` `4`: coverage alone) |
@@ -335,6 +335,7 @@ explain what fr has verified.
 | `c` · `e` · `x` | comment on the line (on a file line: the file) · edit · delete (`x` on an answer or a waiting question: delete it, twice) |
 | `D` · `d` | since the last round (`fr round` ended it): only the hunks changed since then open, the rest folded · on a changed hunk: what changed in its file since the round; see "Rounds of review" |
 | `c` · `R` on a comment or thread | reply · resolve it, or open it again (the owner resolves: on someone else's, `R` twice takes it over); `space` opens a resolved one; see "Threads and the merge requests" |
+| `R` · `x` on a resolution | confirm it · reopen it (then why); again: taken back; see "Rounds of review" |
 | `x` on a finding | dismiss it: `w` won't fix (a deliberate choice) · `n` not relevant (the agent was wrong), then why; see "Dismissing a finding" |
 | `o` | open the line in `$EDITOR` |
 | `p` | peek at the code a note points at, in a pane below; see "Peeking at what a note cites" |
@@ -400,7 +401,10 @@ your thread on GitLab: yours to verify) or **resolved**. Whoever opened a thread
 it, unless you take it over (a colleague asked your opinion and it became yours). fr marks
 what needs you: a thread to verify, one awaiting your reply, one you took over. Reply
 (`c` on it, *reply* in the browser), resolve or reopen (`R`, *resolve*). A resolved
-thread folds to its head.
+thread folds to its head. In the browser's list, *Comments* holds your comments and the
+threads in three groups: *Needs you*, *Open*, and *Resolved* (folded: a click on it opens
+it). The bar shows which round of review it is (*Round 2*; its tooltip: when the last one
+ended).
 
 fr does not talk to GitLab: the plan's coordinator does (`references/rounds.md` in the
 skill). It imports the discussions, as GitLab's API gives them, and sends what you wrote,
@@ -443,6 +447,27 @@ the worktree. From then on:
 ```sh
 fr round <dir> --note 'first pass'      # end the round under review
 fr round <dir> --list [--json]          # the rounds ended, and each worktree's recorded code
+fr round <dir> --brief [--json]         # what a re-review starts from
+```
+
+Then a re-review: the prep agent (`agent/skill/feature-review/references/rereview.md`)
+updates the annotations for what changed and writes, for every finding of the round
+before and every thread that asked for a change, whether it is resolved, partly, not, or
+obsolete, how, and the code that does it (`resolutions`, docs/annotations.md). You check
+each and give your verdict:
+
+- A finding resolved or obsolete leaves the list and shows under *Resolved since round
+  n*, at the top in `fr` (an entry of its own in the browser), as the round had it, with
+  how it was resolved. One partly or not resolved stays, its resolution under it.
+- A thread's resolution shows under the thread.
+- `R` confirms one, `x` reopens it (why, in a sentence: the next round reads it); again,
+  taken back. In the browser: Confirm, Reopen. On a thread of yours, confirming resolves
+  it (sent to GitLab once you confirm, as any resolved state) and reopening opens it again.
+- The summary counts the resolutions to confirm. They stay in fr: never posted.
+
+```sh
+fr resolution <dir> --list [--json]     # the resolutions, and your verdicts
+fr resolution <dir> --confirm <id> | --reopen <id> [--reason '…'] | --undo <id>
 ```
 
 ### Dismissing a finding
