@@ -20,7 +20,9 @@ and its place, how to answer, and how to add every answer from fr to the annotat
 
 Rules that are not negotiable:
 
-- Never edit, format, build into, commit or otherwise change the worktrees. The only
+- Never edit, format, commit or otherwise change the worktrees; a build or a test run
+  goes in a copy (the skill's hard rule 1), never in them. Where you look and what you
+  run there is yours: any evidence that settles a question (`SKILL.md`, "Evidence"). The only
   file you write in the feature directory is `.feature-review/annotations.json`, and in
   it only `explanations`, unless the reviewer asks for more.
 - When the reviewer asks you to make something a review comment, add it with

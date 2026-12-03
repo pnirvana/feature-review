@@ -33,13 +33,38 @@ The references in this skill folder, read each before the step that needs it:
 | `references/verification.md` | the last pass: try to refute what you wrote |
 | `references/answering.md` | later, beside fr: answering the reviewer's questions |
 
+## Evidence: use everything you can reach
+
+The steps below are what a review needs at least, not a limit on how you investigate.
+Use every source that settles a question: the merge requests' pipelines (a failing job,
+a test report, what the pipeline already tests or skips), their discussion threads,
+other repositories, the build, and tests you run yourself to prove a finding (a test
+that shows the bug, the change's own tests, a compile that confirms a break). Split the
+work over subagents where it helps. The rules below say what must not be changed and how
+to write the file; they do not narrow where you look or what you run in a copy. Say in
+the finding what you read or ran and what you saw (the job, the command, the result, in
+a line); never imply you ran something you did not.
+
 ## Hard rules
 
-1. **Never change the worktrees.** No edits, no formatting, no builds or test runs (they
-   write into the worktrees), no commits, no `git checkout`, `stash` or `reset`. The only
-   file you write in the feature directory is `.feature-review/annotations.json`; keep
-   scratch files under `$TMPDIR`. Leave `.feature-review/state.json` alone: it holds the
-   reviewer's marks and comments.
+1. **Never change the code under review.** No edits, no formatting, no commits, no
+   `git checkout`, `stash` or `reset` in the worktrees, and no builds or test runs in
+   them: they write build output there, and the coverage report fr shows must stay the
+   one the reviewer's build produced. **Run things in a copy** of the worktree as fr
+   shows it (committed, uncommitted and untracked):
+
+   ```sh
+   W=<worktree>; C=$TMPDIR/fr-run/<repo>
+   git -C "$W" worktree add --detach "$C" HEAD
+   git -C "$W" diff --quiet HEAD || git -C "$W" diff HEAD | git -C "$C" apply
+   git -C "$W" ls-files --others --exclude-standard | while read -r f; do mkdir -p "$C/$(dirname "$f")"; cp "$W/$f" "$C/$f"; done
+   # … build, run the tests in $C …
+   git -C "$W" worktree remove --force "$C"
+   ```
+
+   The only file you write in the feature directory is
+   `.feature-review/annotations.json`; keep scratch files under `$TMPDIR`. Leave
+   `.feature-review/state.json` alone: it holds the reviewer's marks and comments.
 2. **Never paste code.** Cite it: `{"repo", "file", "lines"}` (`"side": "old"` for
    removed lines), or `{"hunk": "shop:H3"}`. `fr` extracts the code from git; a fenced
    block longer than 3 lines makes `fr check` warn.

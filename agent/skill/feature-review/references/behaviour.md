@@ -26,10 +26,11 @@ code. Writes: `findings` (at the changed lines), and the `requested` and `risk` 
    - state kept in memory that must be shared (per instance, lost on restart).
 6. Find the test that demonstrates each change, and name it in the finding (by its
    name; its lines are cited in `tests`). None: say "no test" and raise the risk.
-7. Do not build or run tests: builds write into the worktrees, and the reviewer's
-   coverage report must stay the one their build produced. If the task says a build is
-   allowed, say exactly what you ran and what you saw. Never imply you ran something
-   you did not.
+7. Prove what you can by running it, in a copy (`../SKILL.md`, hard rule 1), never in
+   the worktrees: a test that shows the bug, the change's own tests, a compile that
+   confirms a break. The merge requests' pipelines count too: a failing job, a test the
+   pipeline runs or skips. Say exactly what you ran or read and what you saw; never
+   imply you ran something you did not.
 8. Changed or deleted tests: a weakened assertion, a removed test or a test switched off
    is a behaviour change, at least medium (`language.md` says how to describe the test).
 9. Hunks that change no behaviour (renames, moves, formatting, imports) need no finding;
