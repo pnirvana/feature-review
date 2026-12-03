@@ -187,6 +187,24 @@ test('fr comment: the agent writes a Markdown comment at a line of the diff, a f
   assert.deepEqual([c.line, c.text], [line[3], 'From the answer.']);
   update(d, (st) => st.questions.push({ id: 'q-2', question: 'on text', prose: 'a paragraph' }));
   assert.throws(() => fr(['--question', 'q-2', '--text', 'x']), /not on code: name the place with --at/);
+  // the agent changes and deletes its own comments, never the reviewer's
+  const mine = readState(d).comments.at(-1).id;
+  assert.match(fr(['--edit', mine], '**Rewritten.**\n'), new RegExp(`^edited comment ${mine} on refund-service/`));
+  c = readState(d).comments.find((x) => x.id === mine);
+  assert.deepEqual([c.text, c.md, c.by, c.line, typeof c.edited], ['**Rewritten.**', true, 'agent', line[3], 'string']);
+  update(d, (st) => addComment(st, { repo: 'refund-service', file: f.file, side: 'new', line: line[3], quote: line[1], hunk: f.hunks[0].key }, 'Mine.'));
+  const theirs = readState(d).comments.at(-1).id;
+  assert.throws(() => fr(['--edit', theirs, '--text', 'x']), /the reviewer's comment: only they change it/);
+  assert.throws(() => fr(['--delete', theirs]), /the reviewer's comment/);
+  assert.throws(() => fr(['--edit', 'nope', '--text', 'x']), /no comment nope \(fr comment --list/);
+  assert.throws(() => fr(['--edit', mine, '--at', `refund-service/${f.file}`, '--text', 'x']), /give one of/);
+  const list = JSON.parse(fr(['--list', '--json']));
+  assert.deepEqual(list.find((x) => x.id === mine), { id: mine, by: 'agent', place: `refund-service/${f.file}:+${line[3]}`, text: '**Rewritten.**' });
+  assert.equal(list.find((x) => x.id === theirs).by, 'reviewer');
+  assert.match(fr(['--list']), new RegExp(`${mine}  agent +refund-service/.*\\n +\\*\\*Rewritten`));
+  assert.match(fr(['--delete', mine]), new RegExp(`deleted comment ${mine}`));
+  assert.equal(readState(d).comments.some((x) => x.id === mine), false);
+  assert.equal(readState(d).comments.some((x) => x.id === theirs), true);
 });
 
 test('rows: reviewed hunks fold away, comments sit below their line', async () => {

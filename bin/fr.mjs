@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { loadWorkspace } from '../src/workspace.mjs';
-import { readState, withoutDeleted, update, addComment, commentPlace, questionPlace } from '../src/state.mjs';
+import { readState, withoutDeleted, update, addComment, editComment, deleteComment, commentPlace, questionPlace, locate } from '../src/state.mjs';
 import { buildRows, highlightFiles } from '../src/rows.mjs';
 import { annotationsPath, readAnnotations, checkAnnotations, unitIds, hunkRange, stamp } from '../src/annotations.mjs';
 import { fit, plain } from '../src/md/term.mjs';
@@ -20,6 +20,8 @@ const USAGE = `usage: fr [dir] [options]          the viewer (or --print)
        fr feedback [--since 2w] [--json]  what the feedback key (!) recorded, by kind
        fr comment [dir] --at <repo>/<file>[:<line>] | --question <q-id>  [--text T]
                                     a review comment, in Markdown, from the text or stdin
+       fr comment [dir] --edit <id> [--text T] | --delete <id> | --list [--json]
+                                    change, delete one the agent wrote; list them all
 
 <dir> (default: the current directory) is a parent directory with one git worktree
 per service, or a single worktree. Each worktree is compared from its merge base with
@@ -48,7 +50,10 @@ options:
                     removed line, at the base), or repo/file (the whole file)
   --question ID     with comment: where the reviewer asked that question (q-…)
   --text T          with comment: the comment (Markdown); else read from stdin
-  --json            with hunks, check and feedback: JSON output
+  --edit ID         with comment: replace that comment's text (one the agent wrote)
+  --delete ID       with comment: delete that comment (one the agent wrote)
+  --list            with comment: the comments, with their ids, places and authors
+  --json            with hunks, check, feedback and comment --list: JSON output
   -h, --help        this help
 
 Review state (marks, comments) is kept in <dir>/.feature-review/.`;
@@ -71,6 +76,9 @@ try {
       at: { type: 'string' },
       question: { type: 'string' },
       text: { type: 'string' },
+      edit: { type: 'string' },
+      delete: { type: 'string' },
+      list: { type: 'boolean' },
       help: { type: 'boolean', short: 'h' },
     },
   });
@@ -193,11 +201,25 @@ function feedback() {
  * to (kept in the review state, marked as the agent's, its text Markdown).
  */
 async function comment() {
-  if (!o.at === !o.question) throw new Error('comment: give --at <repo>/<file>[:<line>] or --question <q-id>');
+  const modes = ['at', 'question', 'edit', 'delete', 'list'].filter((k) => o[k] != null);
+  if (modes.length !== 1) throw new Error('comment: give one of --at <repo>/<file>[:<line>], --question <q-id>, --edit <id>, --delete <id>, --list');
+  if (o.list) return listComments();
+  if (o.delete) {
+    const root = (await loadWorkspace(dir)).root;
+    ownComment(readState(root), o.delete);
+    update(root, (st) => deleteComment(st, o.delete));
+    return console.log(`deleted comment ${o.delete}`);
+  }
   const text = o.text ?? (process.stdin.isTTY ? '' : fs.readFileSync(0, 'utf8'));
   if (!text.trim()) throw new Error('comment: the comment is empty (--text, or the text on stdin)');
   if (text.length > 20000) throw new Error('comment: at most 20000 characters');
   const ws = await loadWorkspace(dir);
+  if (o.edit) {
+    ownComment(readState(ws.root), o.edit);
+    let c;
+    update(ws.root, (st) => (c = editComment(st, o.edit, text.trim(), true)));
+    return console.log(`edited comment ${c.id} on ${placeOf(c)}`);
+  }
   let want;
   if (o.question) {
     const { ann } = readAnnotations(ws.root);
@@ -212,7 +234,37 @@ async function comment() {
   const at = commentPlace(ws, want);
   let c;
   update(ws.root, (st) => (c = addComment(st, { ...at, by: 'agent', md: true }, text.trim())));
-  console.log(`comment ${c.id} on ${at.repo}/${at.file}${at.line != null ? `:${at.side === 'old' ? '-' : '+'}${at.line}` : ''}`);
+  console.log(`comment ${c.id} on ${placeOf(c)}`);
+}
+
+const placeOf = (c) => `${c.repo}/${c.file}${c.line != null ? `:${c.side === 'old' ? '-' : '+'}${c.line}` : ''}`;
+
+/**
+ * A comment the agent may change: one it wrote. The reviewer's own comments are theirs
+ * (they edit them in fr); throws, saying so, otherwise.
+ */
+function ownComment(st, id) {
+  const c = st.comments.find((x) => x.id === id);
+  if (!c) throw new Error(`comment: no comment ${id} (fr comment --list shows them)`);
+  if (c.by !== 'agent') throw new Error(`comment: ${id} is the reviewer's comment: only they change it (write a new one, or ask them)`);
+  return c;
+}
+
+/** fr comment --list: every comment, where it is now, who wrote it, its first line. */
+async function listComments() {
+  const ws = await loadWorkspace(dir);
+  const list = readState(ws.root).comments.map((c) => {
+    const at = locate(c, ws);
+    const where = !at ? 'gone' : at.outdated ? 'outdated' : null;
+    const now = at && !at.outdated ? { ...c, side: at.side, line: at.line } : c;
+    return { id: c.id, by: c.by === 'agent' ? 'agent' : 'reviewer', place: placeOf(now), ...(where ? { state: where } : {}), text: c.text };
+  });
+  if (o.json) return console.log(JSON.stringify(list, null, 2));
+  if (!list.length) return console.log('no comments');
+  for (const c of list) {
+    const first = c.text.split('\n').find((l) => l.trim()) ?? '';
+    console.log(`${c.id}  ${c.by.padEnd(8)}  ${c.place}${c.state ? ` (${c.state})` : ''}\n          ${first.length > 100 ? first.slice(0, 99) + '…' : first}`);
+  }
 }
 
 async function view() {

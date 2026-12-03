@@ -91,3 +91,19 @@ EOF
 - fr prints the comment's id and place; say in your pane where you put it. fr marks it
   as written by you; the reviewer can edit or delete it. One comment per place: several
   places, several comments.
+- **Changing one:** when the reviewer asks you to change, correct or shorten a comment
+  you wrote, replace its text; do not add a second one beside it. When they ask you to
+  remove it, delete it. Its id is the one fr printed, else `fr comment <dir> --list`
+  (each comment's id, place, author and first line; `--json` the whole text).
+
+  ```sh
+  fr comment <dir> --edit <id> <<'EOF'
+  <the whole new comment, in Markdown>
+  EOF
+  fr comment <dir> --delete <id>
+  ```
+
+  `--edit` replaces the whole text: start from the comment as it is (`--list --json`)
+  when only part of it changes. To move a comment, delete it and write it at its new
+  place. Only comments you wrote can be changed; fr refuses the reviewer's own: say so,
+  and offer a new comment instead.

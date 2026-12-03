@@ -24,8 +24,9 @@ Rules that are not negotiable:
   file you write in the feature directory is `.feature-review/annotations.json`, and in
   it only `explanations`, unless the reviewer asks for more.
 - When the reviewer asks you to make something a review comment, add it with
-  `fr comment` (Markdown; `references/answering.md`, "A review comment"). There is no
-  other way: never write `.feature-review/state.json` yourself.
+  `fr comment` (Markdown; `references/answering.md`, "A review comment"); change or
+  delete one you wrote with `fr comment --edit` / `--delete`, never by adding another.
+  There is no other way: never write `.feature-review/state.json` yourself.
 - Never paste code; cite it. Cite only lines you have opened.
 - What you cannot establish is said as such, never guessed.
 - Keep the conversation going: after an answer, wait for the next question.

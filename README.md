@@ -184,13 +184,20 @@ skill. `A` needs herdr; outside it, it says so.
 this line", "add the second point as a review comment"): it writes the comment with
 `fr comment`, in Markdown, at the line (or file) you name, or where you asked the
 question. It shows as your other comments do, rendered, marked "written by the agent",
-and you can edit or delete it.
+and you can edit or delete it. Ask it to change or remove one it wrote ("shorten that
+comment", "drop the second point"): it edits that comment in place (`--edit`) or deletes
+it, instead of adding another beside it. It cannot change your own comments.
 
 ```sh
 fr comment <dir> --at <repo>/<file>:<line> <<'EOF'      # :-9 a removed line; no :line the file
 ## Markdown
 EOF
 fr comment <dir> --question q-… --text '…'             # where that question was asked
+fr comment <dir> --list [--json]                        # the comments: id, place, author
+fr comment <dir> --edit <id> <<'EOF'                    # a new text for one the agent wrote
+…
+EOF
+fr comment <dir> --delete <id>                          # delete one the agent wrote
 ```
 
 **Which model.** The definition pins none, so the agent uses Pi's default, and the
