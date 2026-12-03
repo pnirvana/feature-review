@@ -326,8 +326,9 @@ Built in this order, each step usable on its own:
      records it) and may be offered once tried on real reviews.
 
 Later: running the changed tests against the base, mutation testing on the changed
-lines, posting comments to the per-service PRs, and comments as questions answered in
-place (collected while reading, answered in one go).
+lines, and comments as questions answered in place (collected while reading, answered
+in one go). Comments in the per-service merge requests, and several rounds of review:
+§15.
 
 ## 13. Decisions on the former open questions (2026-11-21)
 
@@ -434,3 +435,196 @@ place (collected while reading, answered in one go).
   `report.md`; it has no viewer.
 - **`~/Dev/ai-review`:** an earlier, simpler attempt: a finding list in quickfix format,
   opened in Neovim, and a fix agent. Not the intent here.
+
+## 15. Several rounds of review, and the merge requests (discussed 2026-12-03)
+
+Not built yet. The design, from a real review at work, with the decisions taken and what
+was rejected.
+
+### The problem
+
+A review is not one pass. The merge requests for a topic are opened (several when the
+feature spans repositories, one per service), reviewed, usually with changes requested;
+the authors apply them, and the change is reviewed again: to verify that each request
+was incorporated, and to find new issues. fr knows only one state of the code. Some of
+it already carries over: reviewed marks are keyed by the hunk's content (a hunk the
+authors did not touch stays reviewed, a changed one comes back), comments follow their
+line or turn outdated, the annotations are stamped. What is missing: where one round
+ends, what changed since, which requests were met and how, and the discussion in the
+merge requests.
+
+### The two cases
+
+| | Reviewing colleagues' merge requests | Reviewing your own agents' work |
+|---|---|---|
+| The ATF plan | one plan for the review, across all its rounds | the feature's plan |
+| Requests go to | the GitLab threads of the merge requests | the implementing agents, as tasks |
+| Replies come from | colleagues, in GitLab | the agents, in their reports |
+| A round is | new commits on the branches (usually; a rebase and force-push are allowed) | the agents' commits, sometimes uncommitted work |
+
+In the first case, the review plan's coordinator has proved to work well: it knows every
+round, it starts fr's updates, and, asked to, it puts fr's comments into the right merge
+request and keeps them in sync. In the second, the reviewer reviews what their agents
+built before opening the merge requests for colleagues; the coordinator decides how the
+comments are tackled (which tasks it opens, several comments in one task or one comment
+in several).
+
+### Decisions
+
+- **The agents gather evidence freely; fr's instructions never narrow that.** The review
+  plan's coordinator, with subagents, made the reviews this good by using everything it
+  could reach: the merge requests' pipelines and their test results (what fails, what
+  the pipeline already tests), tests it chose to run locally to prove a finding, the
+  discussion in the threads, other repositories. fr's skill and the agent definitions
+  say how to write the annotations and where the guardrails are (the code under review
+  is not changed; nothing goes to GitLab unconfirmed); they do not list the sources an
+  agent may use or the steps it must take, and they say so: any source that settles a
+  question is welcome, and the finding says what was run or read (a pipeline's job, a
+  test run and its result). The prep skill's first hard rule contradicts this today: it
+  forbids builds and test runs, because they write into the worktrees. The rule to keep
+  is that the code is not changed and the reviewer's tree is not disturbed: an agent
+  runs a build or tests in a copy (a worktree of its own under `$TMPDIR` at the same
+  commit, with the uncommitted changes applied), not in the reviewed worktree, where a
+  partial test run would also overwrite the coverage report fr shows.
+- **fr does not talk to GitLab.** The coordinator is the link, in both cases (GitLab,
+  or ATF tasks). fr holds the review and its rounds, and gives the coordinator what it
+  needs to keep the two in step reliably: until now it matched comments to notes by
+  guessing. Rejected: a GitLab client in fr (a token and an API on the corporate
+  machine, and a second case for the own-agents review, for what the coordinator
+  already does well).
+- **Every thread of the merge requests is in the review**, not only the reviewer's.
+  Threads others started matter: the agent's analysis often refers to them ("discussed
+  there; decided to keep X"). Each thread sits under its line, as comments do; a thread
+  on the merge request as a whole goes in a Discussion section. The agent cites a thread
+  as it cites a finding (`#thread:<id>`, resolved by `fr check`, opened in the peek).
+  Rejected: only the threads the reviewer started or replied in (it lost exactly that
+  context).
+- **A thread has an owner: whoever resolves it.** The one who opened it, or someone who
+  took it over (a colleague asks the reviewer's opinion on a finding, and the reviewer
+  becomes responsible). In GitLab the reviewer usually resolves the threads they opened,
+  so a thread resolved by its owner is resolved in fr; one the author resolved on the
+  reviewer's thread is "addressed, to verify". What needs the reviewer (the threads they
+  own and that are open, those that ask them something, those addressed to verify) is a
+  filter over all of them, not the scope.
+- **A comment or thread keeps its links** to the other side: GitLab notes, or ATF tasks;
+  a list, since the coordinator may put several comments in one task or one in several.
+  The coordinator sets them (`fr comment --link`), and replies and states come in
+  through fr's CLI (`--reply`, a status); `fr comment --list --json` gives it all,
+  rounds included. fr shows each comment's sync state from its links: not on GitLab yet,
+  changed since it was posted, on GitLab.
+- **Dismissing a finding.** Some findings are not relevant, or there is a deliberate
+  choice not to fix them; today they stay through the whole review, and an agent may
+  raise them again in the next round. The reviewer dismisses one: *won't fix* (a
+  deliberate choice; optionally the thread where it was decided) or *not relevant* (the
+  agent was wrong: also recorded as `!` feedback), with a sentence of reason. It is kept
+  in the review state, not in the annotation file (the agent rewrites that file; as for
+  a deleted explanation). Against its coming back, two layers: the re-review agent is
+  given the dismissals with their reasons and raises one again only when the code it
+  rests on changed in a way that matters, citing the dismissal; and fr marks a new
+  finding with a dismissed finding's id, or citing the same lines with the same kind,
+  as "like one you dismissed" and shows it folded, never deletes it (overlapping lines
+  are a hint, not proof; matching by wording stays rejected, §13). A won't-fix on a
+  finding that has a thread is replied there and the thread resolved (after the
+  reviewer confirms, below); without a thread it stays in fr, and can start one when
+  the colleagues should know the decision (not by default: most dismissals are noise
+  only the reviewer saw). In the own-agents case, a dismissed finding gets no task.
+- **Rounds.** `fr round` ends one: per worktree it records the state of the code, under
+  a ref of its own (`refs/feature-review/round-<n>`, so a force-push or `gc` loses
+  nothing), with uncommitted work captured by `git stash create`; it keeps a copy of the
+  round's annotations and dismissals, and comments record the round they were made in.
+  The coordinator runs it when it pulls the authors' update, the moment it already
+  starts fr's updates.
+- **Since round n.** A lens (terminal and web) with only what changed since a round's
+  end, each change with its diff against that round's version. Two feature diffs are
+  compared file by file (as `git range-diff` compares commits), not the two heads, so a
+  rebase onto a newer base does not show the base's changes as new. The marks already
+  reset on exactly these hunks.
+- **How each issue was resolved.** The re-review agent writes, for every earlier finding
+  and every request thread, whether it is resolved, partly, not, or obsolete (the code
+  is gone); how it was resolved, in Markdown; and citations to the code that does it
+  (a `resolutions` list in the annotation file, keyed by finding id or thread id;
+  findings therefore always carry an id, kept across rounds). Its rounds annotate only
+  the change since the last round and keep the notes on hunks that did not change. A
+  resolved finding moves to "Resolved since round n" with its explanation, rather than
+  disappearing. A request shows the agent's resolution under its thread, beside the
+  change at its place; the reviewer confirms or reopens: the reviewer resolves. Only the
+  resolved state goes to GitLab: reviewers hardly ever write why a thread is resolved,
+  so there is no reply draft. Rejected: posting the agent's resolution as the
+  reviewer's reply.
+- **Nothing goes to GitLab without the reviewer's confirmation:** no comment, edit,
+  delete, reply or resolved state. The coordinator lists what it would post, change,
+  delete or resolve, per merge request, with each text and place, and posts what the
+  reviewer confirms. The reviewer can ask it to post anything at any time, and it may
+  suggest posting something; that too is shown and confirmed first. The coordinator's
+  instructions must not restrict or confuse this: the model already does it well; they
+  only keep what it writes short.
+
+### The coordinator's instructions (to write as `references/rounds.md` in fr's skill)
+
+ATF is not changed: the instructions are fr's. They cover the sync of every thread both
+ways, the owner and resolved rules, when to run `fr round` and start the re-review, the
+tasks in the own-agents case (the coordinator's decision), and dismissed findings (never
+raised again, no task). Posting, as agreed:
+
+> **Posting to GitLab**
+>
+> Nothing goes to GitLab without the reviewer's confirmation: no comment, edit, delete,
+> reply or resolved state. When there is something to sync (new or changed comments in
+> fr, threads resolved there), list it first: per merge request, what you would post,
+> change, delete or resolve, each with its text and its place. Post only what the
+> reviewer confirms; they may confirm all of it, some of it, or change the wording. The
+> reviewer can also ask you to post anything at any time, and you may suggest posting
+> something; it is still shown and confirmed before it goes out. What you write
+> yourself, you write as below, unless the reviewer gives you the words.
+>
+> - Post the reviewer's comment as written. Do not rephrase, expand, add context, or sum
+>   up what it asks: the comment in fr is the message.
+> - Without being asked, only the reviewer's comments go out: findings, resolutions and
+>   other analysis stay in fr.
+> - When you write something yourself (a won't-fix reply from a dismissal's reason): one
+>   or two sentences, at most 300 characters; the decision first, then the reason; no
+>   greeting, no "I've looked at…", no restating the finding, no closing offer, no
+>   thanks. If it does not fit, it is not yours to write: ask the reviewer.
+> - Plain text: no headings, lists, bold or emoji unless the reviewer's text has them.
+>   Cite code as `File.java:42` or a link to the line; never paste code the reviewer did
+>   not.
+> - One issue per thread: do not merge comments into one note, nor split one.
+> - An edit changes the note it was posted as; never post a corrected copy. A deleted
+>   comment deletes its note.
+>
+> Too long: *"Thanks for the discussion! After reviewing this together, we've decided
+> that we won't be changing the retry logic at this point, since the current behaviour
+> is consistent with how the other services handle it and changing it would require a
+> broader refactoring."* Right: *"Won't fix: matches the retry handling in payment and
+> order; changing it means changing all three."*
+
+The concrete limit and the bad and good example carry the rule; an adjective ("concise")
+alone is read generously.
+
+### Build order
+
+Each step usable on its own:
+
+1. **Dismissing findings**, with the reasons and the "like one you dismissed" mark:
+   useful at once, before there are rounds, and the problem met most often.
+2. **Threads:** all of them, their owner, state, replies and links, the CLI and JSON
+   for the coordinator, the sync state shown in fr.
+3. **Rounds:** `fr round`, the refs, the copies of the annotations and dismissals.
+4. **Since round n:** the lens, terminal and web.
+5. **Resolutions:** the re-review agent's mode (the delta only, a resolution per finding
+   and request, dismissals respected), and the requests to check in fr.
+6. **The coordinator's instructions** (`references/rounds.md`), and the prep agent's.
+
+Not tied to the order: the prep skill's hard rule on builds and test runs (in a copy,
+not forbidden), and a line in the skill that any source of evidence is welcome
+(pipelines, test results, threads, test runs), said as such in the finding.
+
+### Still open
+
+- How a thread's place maps between GitLab (a position in a merge request's diff, per
+  repository) and fr (repository, file, side, line, quote), and what happens when it no
+  longer maps (outdated in GitLab, outdated in fr).
+- Where the review plan's coordinator keeps the map from worktree to merge request (the
+  plan, or a `[mr]` table in `feature-review.toml` that fr can show as links).
+- Whether a round can be ended without a coordinator (the reviewer runs `fr round`, or a
+  key) and what fr shows when no round was ever ended.
