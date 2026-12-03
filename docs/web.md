@@ -46,7 +46,7 @@ popovers and the mouse.
 5. **The list is also the checklist.** The objection to an explorer: `fr` is one document
    so that nothing is skipped unnoticed, and a list makes skipping easy. Against that:
    every entry that has code shows whether it is reviewed, every section shows how many
-   are, and `n` goes to the next entry not reviewed yet, in reading order. A group's detail
+   are, and `u` goes to the next entry not reviewed yet, in reading order. A group's detail
    still shows all its hunks.
 6. **Links peek.** `[text](#finding:id)`, the hunk ids (`gateway:H3`) and cited ranges
    open in the peek, over the lower part of the page, where the reader is; `⏎` goes

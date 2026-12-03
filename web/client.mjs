@@ -118,10 +118,10 @@ export default function mount(host, atf) {
     ['Inline', 'Removed and added lines one under the other (s)', () => layout !== 'split', () => toggleLayout()],
     ['Side by side', 'The base on the left, the change on the right (s)', () => layout === 'split', () => toggleLayout()],
   ]);
-  const btnNext = el('button', { class: 'btn', title: 'The next hunk not reviewed, in reading order (n)', onclick: () => nextUnreviewed() }, 'Next not reviewed');
+  const btnNext = el('button', { class: 'btn', title: 'The next hunk not reviewed, in reading order (u)', onclick: () => nextUnreviewed() }, 'Next not reviewed');
   const btnReload = el('button', { class: 'btn', title: 'Read the change and the annotations again (r)', onclick: () => load(true) }, 'Reload');
   const layersSlot = el('span', { class: 'fr-layers-slot' }); // Layers (below, with the layers)
-  // back and forward: where the reader was before a jump (an entry picked, a link, ⏎ in the peek, n)
+  // back and forward: where the reader was before a jump (an entry picked, a link, ⏎ in the peek, u)
   const btnBack = el('button', { class: 'btn fr-nav', title: 'Back: where you were before the last jump (ctrl-o, the mouse’s back button)', disabled: true, onclick: () => navBack() }, '←');
   const btnFwd = el('button', { class: 'btn fr-nav', title: 'Forward (ctrl-i, the mouse’s forward button)', disabled: true, onclick: () => navForward() }, '→');
   const bar = el('div', { class: 'fr-bar' }, el('span', { class: 'fr-navs' }, btnBack, btnFwd), pickerBox, title, status, el('span', { class: 'fr-grow' }), btnNext, layersSlot, btnLayout, btnWhole, btnReload);
@@ -648,7 +648,7 @@ export default function mount(host, atf) {
   /**
    * A jump within the page (from a test's intent to its method, and back): there in the
    * middle of the pane, the cursor on its first line, the keys in the pane, and recorded
-   * (back returns). Picking an entry, a link, ⏎ in the peek, n do the same through select.
+   * (back returns). Picking an entry, a link, ⏎ in the peek, u do the same through select.
    */
   function jumpTo(node) {
     if (!node?.isConnected) return;
@@ -915,7 +915,7 @@ export default function mount(host, atf) {
   }
 
   // ---------- back and forward ----------
-  // A jump (an entry picked, a link followed, ⏎ in the peek, n, the whole review switched)
+  // A jump (an entry picked, a link followed, ⏎ in the peek, u, the whole review switched)
   // records the place it leaves: the entry, the whole review or not, the scroll, the cursor.
   // Moving in the list (j k) and scrolling are not jumps. One list per review.
   const hist = { back: [], fwd: [] };
@@ -2378,8 +2378,8 @@ export default function mount(host, atf) {
     ['J K', 'next, previous hunk in the detail (the cursor)'],
     ['v', 'the hunk reviewed, on to the next one not reviewed (again: not reviewed)'],
     ['V', 'everything shown reviewed (again: not)'],
-    ['n', 'the next hunk not reviewed, in reading order'],
-    ['ctrl-o ctrl-i', 'back, forward: where you were before a jump (an entry picked, a link, ⏎ in the peek, n); also ← → and the mouse’s buttons'],
+    ['u', 'the next hunk not reviewed, in reading order (as fr’s ]u; n is atf-web’s Needs you)'],
+    ['ctrl-o ctrl-i', 'back, forward: where you were before a jump (an entry picked, a link, ⏎ in the peek, u); also ← → and the mouse’s buttons'],
     ['!', 'feedback on the hunk: helped, missing, wrong'],
     ['A', 'ask the agent at the cursor: a line of code, a note, a line of text (shown under its paragraph)'],
     ['p', 'peek at what the cursor’s line points at (a line of code: its whole file); in the peek: n N or 1-9 another place, ⏎ go there, o editor, esc close. A link or a cited place: click it (⌘-click a link: go there)'],
@@ -2438,7 +2438,7 @@ export default function mount(host, atf) {
       case 'r':
         load(true);
         return true;
-      case 'n':
+      case 'u':
         nextUnreviewed();
         return true;
       case '?':
@@ -2545,6 +2545,7 @@ export default function mount(host, atf) {
     });
   });
   atf.key('w', 'Review: the whole review ⇄ the selected item', () => toggleWhole());
+  atf.key('u', 'Review: the next hunk not reviewed', () => nextUnreviewed());
 
   applyLayers();
   draw();

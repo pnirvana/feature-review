@@ -50,7 +50,7 @@ writes the same files as `fr`, so the two agree and you can switch between them.
 - **Reviewing**, into the same `state.json` as `fr`: each hunk has a *Reviewed* switch, a
   group or file one for all of it (and the ○ beside an entry in the list). `v` marks the
   hunk under the cursor (`J` `K` move it, a click puts it there) and goes on to the next
-  one not reviewed; `n` (or *Next not reviewed*) goes there in reading order, across
+  one not reviewed; `u` (or *Next not reviewed*; `n` stays atf-web's *Needs you*) goes there in reading order, across
   groups. **Comments:** click a line number; a file's view has *Comment on the file*;
   each comment can be edited or deleted. A comment (and a question) is Markdown, written
   formatted as it will read: a toolbar (bold, italic, struck, code, link, heading, lists,
@@ -69,7 +69,7 @@ writes the same files as `fr`, so the two agree and you can switch between them.
   in a session of atf-web's own, listed under Shells in its terminal panel. Ask about
   anything with the cursor, as in `fr`: it is on a line of the review pane (a line of
   code, or a line of text as the pane wraps it). `j` `k` move it, a click puts it on a
-  line; picking an entry in the list, a link or `n` puts it on the first line of what is
+  line; picking an entry in the list, a link or `u` puts it on the first line of what is
   shown (the entry, the hunk). `A` asks there: on a line of code, that line; in a note, the note; on text,
   that line, the question shown under its paragraph (kept as `fr` keeps it, so each
   viewer shows it there). Or ask on a line number (click it: the field comments or
@@ -122,11 +122,11 @@ writes the same files as `fr`, so the two agree and you can switch between them.
   `p` work at once; `j` `k` in the list keep them there). `Tab` and `⇧Tab` go from pane to
   pane (the list, the review, the peek when open), not through every button.
 - **Back and forward:** ← → in the bar, `ctrl-o` `ctrl-i`, or the mouse's buttons: where
-  you were before a jump (an entry picked, a link followed, `⏎` in the peek, `n`, the
+  you were before a jump (an entry picked, a link followed, `⏎` in the peek, `u`, the
   whole review switched), with its scroll and cursor; moving in the list and scrolling
   are not jumps.
 - Keys while the list or the detail has the focus: `j` `k`, `J` `K` (the hunk cursor),
-  `⏎` `←` (between the two), `v` `V` `n` `!` `A` `p` `o`, `w`, `s`, `r` (read again), `?`.
+  `⏎` `←` (between the two), `v` `V` `u` `!` `A` `p` `o`, `w`, `s`, `r` (read again), `?`.
 
 `install.sh` links `web/` to `~/.config/atf/workspaces/feature-review`; reload atf-web's
 page. After an update of `web/server.mjs` or `src/`, restart atf-web.
