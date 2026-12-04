@@ -146,7 +146,7 @@
 .fr-focus { box-shadow: inset 3px 0 0 var(--accent); }
 .fr-split td.fr-code:nth-child(2) { border-right: 1px solid var(--line); }
 .fr-m-agent { border-right-color: var(--teal); }
-.fr-m-fr { border-right-color: var(--blue); }
+.fr-m-fr, .fr-m-analysis { border-right-color: var(--blue); }
 .fr-m-comment, .fr-m-thread { border-right-color: var(--pink); }
 .fr-m-questions { border-right-color: var(--mauve); }
 .fr-below > td { padding: 4px 12px 8px 4.8em !important; font-family: var(--ui); font-size: 13px; line-height: 1.5; white-space: normal; }
@@ -278,12 +278,12 @@ td.fr-num[data-line]:hover { color: var(--accent); background: color-mix(in srgb
 .fr-nav { padding: 2px 9px; font-size: 14px; line-height: 1.2; }
 .fr-nav:disabled { opacity: .4; cursor: default; }
 /* layers hidden (f, a, h): notes, badges and gutter marks of that kind */
-.fr-hide-agent .fr-l-agent, .fr-hide-fr .fr-l-fr, .fr-hide-coverage .fr-l-coverage, .fr-hide-comments .fr-l-comments, .fr-hide-questions .fr-l-questions, .fr-hide-threads .fr-l-threads { display: none !important; }
-.fr-hide-agent tr.fr-below:has(> td > .fr-l-agent), .fr-hide-fr tr.fr-below:has(> td > .fr-l-fr), .fr-hide-coverage tr.fr-below:has(> td > .fr-l-coverage), .fr-hide-comments tr.fr-below:has(> td > .fr-l-comments), .fr-hide-questions tr.fr-below:has(> td > .fr-l-questions), .fr-hide-threads tr.fr-below:has(> td > .fr-l-threads) { display: none; }
-.fr-hide-agent .fr-m-agent, .fr-hide-fr .fr-m-fr, .fr-hide-coverage .fr-m-coverage, .fr-hide-comments .fr-m-comment, .fr-hide-questions .fr-m-questions, .fr-hide-threads .fr-m-thread { border-right-color: transparent; }
+.fr-hide-agent .fr-l-agent, .fr-hide-fr .fr-l-fr, .fr-hide-coverage .fr-l-coverage, .fr-hide-comments .fr-l-comments, .fr-hide-questions .fr-l-questions, .fr-hide-threads .fr-l-threads, .fr-hide-analysis .fr-l-analysis { display: none !important; }
+.fr-hide-agent tr.fr-below:has(> td > .fr-l-agent), .fr-hide-fr tr.fr-below:has(> td > .fr-l-fr), .fr-hide-coverage tr.fr-below:has(> td > .fr-l-coverage), .fr-hide-comments tr.fr-below:has(> td > .fr-l-comments), .fr-hide-questions tr.fr-below:has(> td > .fr-l-questions), .fr-hide-threads tr.fr-below:has(> td > .fr-l-threads), .fr-hide-analysis tr.fr-below:has(> td > .fr-l-analysis) { display: none; }
+.fr-hide-agent .fr-m-agent, .fr-hide-fr .fr-m-fr, .fr-hide-coverage .fr-m-coverage, .fr-hide-comments .fr-m-comment, .fr-hide-questions .fr-m-questions, .fr-hide-threads .fr-m-thread, .fr-hide-analysis .fr-m-analysis { border-right-color: transparent; }
 /* a: the notes in and around the code; h: those of one hunk (the gutter marks and comments stay) */
-.fr-hide-notes .fr-hunk :is(.fr-l-agent, .fr-l-fr, .fr-l-coverage):not(span, .fr-tests, .fr-tests *, .fr-test-hint), .fr-hunk.fr-notes-off :is(.fr-l-agent, .fr-l-fr, .fr-l-coverage, .fr-l-questions):not(span) { display: none !important; }
-.fr-hide-notes .fr-hunk tr.fr-below:has(> td > :is(.fr-l-agent, .fr-l-fr, .fr-l-coverage):not(.fr-test-hint)), .fr-hunk.fr-notes-off tr.fr-below:has(> td > :is(.fr-l-agent, .fr-l-fr, .fr-l-coverage, .fr-l-questions)) { display: none; }
+.fr-hide-notes .fr-hunk :is(.fr-l-agent, .fr-l-fr, .fr-l-coverage, .fr-l-analysis):not(span, .fr-tests, .fr-tests *, .fr-test-hint), .fr-hunk.fr-notes-off :is(.fr-l-agent, .fr-l-fr, .fr-l-coverage, .fr-l-analysis, .fr-l-questions):not(span) { display: none !important; }
+.fr-hide-notes .fr-hunk tr.fr-below:has(> td > :is(.fr-l-agent, .fr-l-fr, .fr-l-coverage, .fr-l-analysis):not(.fr-test-hint)), .fr-hunk.fr-notes-off tr.fr-below:has(> td > :is(.fr-l-agent, .fr-l-fr, .fr-l-coverage, .fr-l-analysis, .fr-l-questions)) { display: none; }
 .fr-notes-off .fr-notes-toggle { color: var(--accent); }
 /* Layers: a dropdown, like the plan picker */
 .fr-layers-btn { display: inline-flex; align-items: center; gap: 6px; background: var(--surface0); color: var(--fg); border: 1px solid var(--line); border-radius: var(--radius); padding: 3px 8px; font: inherit; font-size: 12.5px; cursor: pointer; }

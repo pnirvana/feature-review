@@ -290,12 +290,13 @@ function mdRows(text, width, base, { extra = '' } = {}) {
 }
 
 /** The kinds of markers the reader can show or hide (f): their notes and their marks. */
-// threads: the merge requests' discussions others started (src/threads.mjs); comments: the reviewer's own
-export const LAYERS = ['agent', 'fr', 'coverage', 'comments', 'questions', 'threads'];
+// threads: the merge requests' discussions others started (src/threads.mjs); comments: the reviewer's own;
+// analysis: the issues static analysers found on the changed lines (src/analysis.mjs)
+export const LAYERS = ['agent', 'fr', 'coverage', 'comments', 'questions', 'threads', 'analysis'];
 
 /** What every lens needs: the options, marks, located comments, highlighting. */
 function context(ws, st, opts) {
-  const show = { agent: true, fr: true, coverage: true, comments: true, questions: true, threads: true, ...opts.show };
+  const show = { agent: true, fr: true, coverage: true, comments: true, questions: true, threads: true, analysis: true, ...opts.show };
   const marked = (k) => Boolean(st.marks[k]);
   // the reviewer's comments (comments), and the threads others started (threads): each its own layer
   const comments = st.comments.filter((c) => (isMe(c.author) ? show.comments : show.threads)).map((c) => ({ c, loc: locate(c, ws) }));
@@ -891,6 +892,15 @@ function coverageNote(ws, r) {
   return [[`coverage: ${plural(reps.length, 'report')}, ${h < 1 ? `${Math.round(h * 60)}m` : h < 48 ? `${Math.round(h)}h` : `${Math.round(h / 24)}d`} old`, 'dim'], ['   ', '']];
 }
 
+/** A service's static analysis reports (SARIF), for its heading: only when there are some (it is optional). */
+function analysisNote(ws, r) {
+  const reps = ws.signals?.analysis?.get(r.name) ?? [];
+  if (!reps.length) return [];
+  const bad = reps.filter((x) => x.error).length;
+  const h = Math.max(0, Date.now() - Math.max(...reps.map((x) => x.mtime))) / 3600000;
+  return [[`analysis: ${plural(reps.length, 'report')}, ${h < 1 ? `${Math.round(h * 60)}m` : h < 48 ? `${Math.round(h)}h` : `${Math.round(h / 24)}d`} old`, 'dim'], ...(bad ? [[` (${bad} unreadable)`, 'yellow']] : []), ['   ', '']];
+}
+
 function servicesLens(ctx) {
   const { ws, width, fold, marked } = ctx;
   const rows = [];
@@ -911,6 +921,7 @@ function servicesLens(ctx) {
           ...(r.error ? [] : [[`${plural(r.files.length, 'file')}  `, ''], [`+${add}`, 'addfg'], [' ', ''], [`−${del}`, 'delfg'], ['   ', '']]),
           ...(r.dirty ? [[`● ${r.dirty} uncommitted`, 'yellow'], ['   ', '']] : []),
           ...coverageNote(ws, r),
+          ...analysisNote(ws, r),
           ...(units.length ? [progress(rd, units.length)] : []),
         ],
         width,
@@ -1150,7 +1161,7 @@ export function buildRows(ws, st, { width = 120, layout = 'auto', fold = new Map
  * resolveSection().
  */
 export function sectionRows(ws, checked, sec, { width = 100 } = {}) {
-  const ctx = { width, fold: new Map(), show: { agent: true, fr: true, coverage: true, comments: true, questions: true, threads: true } };
+  const ctx = { width, fold: new Map(), show: { agent: true, fr: true, coverage: true, comments: true, questions: true, threads: true, analysis: true } };
   if (sec.kind === 'finding') {
     const f = sec.item;
     const res = checked?.refs?.get(f.ref) ?? null;

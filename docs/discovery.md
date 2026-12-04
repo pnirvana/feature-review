@@ -273,6 +273,22 @@ Built in this order, each step usable on its own:
    added lines (`src/coverage.mjs`: reports found or configured, merged, not trusted when
    older than the file). Step 3 is complete.
 
+   **Added (2026-12-04): static analysis of the changed lines** (`src/analysis.mjs`).
+   The company's Sonar runs in CI and does not comment on the merge requests; reading its
+   results needs a personal token, which stays off the devpod. Instead, fr reads SARIF,
+   which most analysers write (SpotBugs, PMD/CPD, Checkstyle, ruff, Semgrep,
+   ansible-lint, kube-linter): one reader, polyglot. As Sonar's "new code": only the
+   issues on lines the change added, under their line, a layer of their own (`f 7`);
+   not on mechanical hunks; not trusted when older than the file. Rejected: running
+   Sonar's own analyser locally (no supported command line: fragile), and a baseline run
+   on the base commit (lines the change added are already what Sonar calls new). Open:
+   which analysers and rule sets come close to the company's Sonar profile without
+   noise (PMD's defaults are noisy). Decided the same day: the prep agent runs the
+   analysers (in a copy; skill `references/analysis.md`), since no repository can be
+   relied on to have them configured; its reports go in `.feature-review/analysis/
+   <worktree>/`, and `fr check` warns when a service with changed code has none or an
+   old one.
+
    **Decided while building (2026-11-21): findings sit in the diff.** The reader looks at
    a change and is made aware there of everything smelly about it. fr's line signals,
    the agent's `findings` (new section), test flags and unchanged callers that cite

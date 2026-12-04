@@ -68,8 +68,9 @@ a line); never imply you ran something you did not.
    git -C "$W" worktree remove --force "$C"
    ```
 
-   The only file you write in the feature directory is
-   `.feature-review/annotations.json`; keep scratch files under `$TMPDIR`. Leave
+   The only things you write in the feature directory are
+   `.feature-review/annotations.json` and the analysers' reports in
+   `.feature-review/analysis/` (`references/analysis.md`); keep scratch files under `$TMPDIR`. Leave
    `.feature-review/state.json` alone: it holds the reviewer's marks and comments.
 2. **Never paste code.** Cite it: `{"repo", "file", "lines"}` (`"side": "old"` for
    removed lines), or `{"hunk": "shop:H3"}`. `fr` extracts the code from git; a fenced
@@ -81,9 +82,12 @@ a line); never imply you ran something you did not.
 5. **Cover every hunk**: each in a group (`fr check` lists the ones in none).
 6. **Don't repeat fr.** `fr hunks --json` marks the hunks fr verified as mechanical
    (`"mechanical": true`) and lists fr's own `signals` (tests paired with code, weakened
-   assertions, coverage of changed lines). Those are on screen already. Add only what fr
+   assertions, coverage of changed lines, static analysers' issues on changed lines
+   from SARIF reports: kind `analysis`). Those are on screen already. Add only what fr
    cannot know: why it matters here, that it is a false alarm and why, or that a hunk fr
-   calls mechanical still breaks something (fr checks content, not meaning).
+   calls mechanical still breaks something (fr checks content, not meaning). An
+   analyser (SpotBugs, PMD, ruff, …) run in your copy is evidence like a test run: cite
+   what it says in your finding; don't copy its reports into the worktrees.
 7. **Label how you found things.** Callers and consumers found by text search say so.
 8. **Say what you could not establish**: reflection, wiring by type, AOP, behaviour
    driven by configuration, code in no checkout, repositories you could not read
@@ -123,6 +127,8 @@ cannot be judged: `atf block <task> -m "need the intent: …"` (or ask), and sto
    `fr --print --plain --lens services --layout unified --width 160 <dir>`. The base of
    each worktree is in its heading (`base origin/main 19c2622`). Note each worktree's
    `git rev-parse HEAD` and `git status --porcelain` (compared again in step 7).
+   Start the static analysis now, in a copy, while you read →
+   `references/analysis.md`; its issues show in fr under their lines, evidence for step 2.
 2. **Behaviour** → `references/behaviour.md`. Findings at the changed lines.
 3. **Design** → `references/design.md`. `design` entries; findings for decisions.
 4. **Language and tests** → `references/language.md`. `names`, `tests`.
@@ -151,6 +157,7 @@ cannot be judged: `atf block <task> -m "need the intent: …"` (or ask), and sto
    - which groups and findings need a real read, in order;
    - what you checked and found nothing in (contracts, consumers, callers: where);
    - what you could not trace;
+   - the static analysis: which analysers ran on which services, which could not and why;
    - the verification: kept, lowered, removed, added.
 
 Code that does not compile (a missing import, a class not matching its file) is a finding

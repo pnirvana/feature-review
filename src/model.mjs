@@ -78,6 +78,12 @@ export async function loadReview(dir) {
 /** A file's coverage (JaCoCo, src/coverage.mjs) as JSON: {stale, lines: {n: covered|partly|missed}, branches: {n: {missed, taken}}} | null. */
 const coverageOf = (c) => (c ? { stale: Boolean(c.stale), lines: Object.fromEntries(c.lines ?? []), branches: Object.fromEntries(c.branches ?? []) } : null);
 
+/** A service's static analysis reports (SARIF): {reports, newest, unreadable: [file]}, or null (none: it is optional). */
+function analysisOf(ws, r) {
+  const reps = ws.signals?.analysis?.get(r.name) ?? [];
+  if (!reps.length) return null;
+  return { reports: reps.length, newest: Math.max(...reps.map((x) => x.mtime)), unreadable: reps.filter((x) => x.error).map((x) => path.relative(r.dir, x.file)) };
+}
 /** A service's coverage reports, for its files: {reports, newest} (none: JVM code changed and no report), or null (no JVM code). */
 function reportsOf(ws, r) {
   if (!r.files.some((f) => /\.(java|kt|groovy|scala)$/.test(f.file))) return null;
@@ -152,7 +158,7 @@ export function toModel(ws, st, checked, annError = null) {
     name: ws.name,
     root: ws.root,
     single: Boolean(ws.single),
-    repos: ws.repos.map((r) => ({ name: r.name, path: path.relative(ws.root, r.dir) || '.', ...(r.error ? { error: r.error } : {}), branch: r.branch ?? null, base: r.base ?? null, baseRef: r.baseRef ?? null, head: r.head ?? null, dirty: r.dirty ?? 0, coverage: reportsOf(ws, r) })),
+    repos: ws.repos.map((r) => ({ name: r.name, path: path.relative(ws.root, r.dir) || '.', ...(r.error ? { error: r.error } : {}), branch: r.branch ?? null, base: r.base ?? null, baseRef: r.baseRef ?? null, head: r.head ?? null, dirty: r.dirty ?? 0, coverage: reportsOf(ws, r), analysis: analysisOf(ws, r) })),
     files,
     groups,
     ungrouped,

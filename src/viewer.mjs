@@ -13,7 +13,7 @@ import crypto from 'node:crypto';
 import { resolveSection } from './sections.mjs';
 import { sectionRows, buildRows, highlightFiles, fid, unitsOf, readingOrder, groupFoldId, UNGROUPED, LAYERS, proseText } from './rows.mjs';
 
-const LAYER_NAMES = { agent: 'agent', fr: 'fr', coverage: 'coverage', comments: 'comments', questions: 'questions', threads: 'threads' };
+const LAYER_NAMES = { agent: 'agent', fr: 'fr', coverage: 'coverage', comments: 'comments', questions: 'questions', threads: 'threads', analysis: 'analysis' };
 import { annotationsPath, readAnnotations, checkAnnotations } from './annotations.mjs';
 import { queryColors, applyTheme } from './ui/theme.mjs';
 import { overviewRows, tabBar, TABS, rowText } from './overview.mjs';
@@ -66,7 +66,7 @@ const HELP = [
   'space           on a note (a finding, an answer): fold it to one line, or open it; the header counts them',
   '!               feedback on what is under the cursor: h helped  m missing here  w wrong, then a note (fr feedback reads it back)',
   's               side by side ↔ inline',
-  'f               show or hide kinds of markers, notes and marks: 1 agent  2 fr  3 coverage  4 comments  5 questions  6 threads  0 all',
+  'f               show or hide kinds of markers, notes and marks: 1 agent  2 fr  3 coverage  4 comments  5 questions  6 threads  7 analysis  0 all',
   'h               hide every note in the diff block under the cursor (its title counts them); again: show',
   'a               hide the annotations in and around the code (findings, fr\'s notes, test intents; their',
   '                gutter marks stay); the intent and the groups\' reasons stay. Again: show them',
@@ -110,7 +110,7 @@ export async function runViewer({ hlBudget = 40_000, feedbackFile = feedbackPath
     highlighting: false,
     ov: null, // the overview when open: {tab, rows, cur, top, expanded}
     quiet: false, // annotations hidden (a): the code alone
-    show: { agent: true, fr: true, coverage: true, comments: true, questions: true, threads: true }, // the kinds of markers shown (f)
+    show: { agent: true, fr: true, coverage: true, comments: true, questions: true, threads: true, analysis: true }, // the kinds of markers shown (f)
     layers: null, // the f menu, when open: {cur, top} kept
     fb: null, // the feedback key, when asked: {target} (what the entry is about)
     dm: null, // x on a finding: {f, row} until w or n says how it is dismissed

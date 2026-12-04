@@ -36,7 +36,8 @@ you left it), not from nothing.
   `fr check <dir>`: a citation whose lines moved does not resolve, or cites the wrong
   line; fix it (open the line again). Do not re-investigate them.
 - **Changed hunks:** the usual procedure (`../SKILL.md`), for them and for what they
-  reach (callers, consumers, tests, contracts). A new hunk goes in a group; a group whose
+  reach (callers, consumers, tests, contracts). Run the static analysis again
+  (`analysis.md`): the round before's reports are older than the code. A new hunk goes in a group; a group whose
   hunks changed gets its `why` and `risk` checked. New findings get new ids.
 
 ## Resolutions

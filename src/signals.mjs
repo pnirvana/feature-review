@@ -12,11 +12,13 @@ import path from 'node:path';
 import { git, fileTexts } from './workspace.mjs';
 import { testSignals } from './asserts.mjs';
 import { repoCoverage } from './coverage.mjs';
+import { repoAnalysis } from './analysis.mjs';
 import { unitIds } from './annotations.mjs';
 
-/** The layer a signal belongs to, for showing or hiding it (f in the viewer): coverage, or fr's other checks. */
+/** The layer a signal belongs to, for showing or hiding it (f in the viewer): coverage, static analysis, or fr's other checks. */
 const COVERAGE_KINDS = new Set(['covered', 'not-covered', 'partly-covered', 'branch-not-taken', 'coverage-stale']);
-export const signalLayer = (s) => (COVERAGE_KINDS.has(s.kind) ? 'coverage' : 'fr');
+const ANALYSIS_KINDS = new Set(['analysis', 'analysis-stale']);
+export const signalLayer = (s) => (COVERAGE_KINDS.has(s.kind) ? 'coverage' : ANALYSIS_KINDS.has(s.kind) ? 'analysis' : 'fr');
 
 /** Line numbers as short spans: [7, 14, 18, 19] → "7, 14, 18-19". */
 export function spans(ns) {
@@ -250,7 +252,8 @@ async function repoFiles(r) {
  * → {units: Map unit → [signal], files: Map "repo\0file" → [signal], mechanical: Set of units,
  *    codeOfTest: Map test file → [its code files in the change], testsOfCode: the other way,
  *    coverage: Map file → {lines: Map new line → 'covered'|'partly'|'missed', stale},
- *    reports: Map repo → [{file, mtime}] (the JaCoCo reports found)}
+ *    reports: Map repo → [{file, mtime}] (the JaCoCo reports found),
+ *    analysis: Map repo → [{file, mtime, error?}] (the SARIF reports found)}
  * A signal is {kind, label (a badge), text, level: 'fact' | 'warn' | 'info', pair?: [file]
  * (the paired test or code, a jump target)}; files are "repo\0file".
  */
@@ -261,6 +264,7 @@ export async function computeSignals(ws) {
   const codeOfTest = new Map();
   const coverage = new Map();
   const reports = new Map();
+  const analysis = new Map();
   const testsOfCode = new Map();
   const add = (map, k, s) => map.set(k, [...(map.get(k) ?? []), s]);
   const ids = new Map(unitIds(ws).map((u) => [u.unit, u.id]));
@@ -354,6 +358,35 @@ export async function computeSignals(ws) {
     }
   }
 
+  // static analysis of the changed lines, from the SARIF reports a build or linter left (src/analysis.mjs)
+  for (const r of repos) {
+    const an = repoAnalysis(r, ws.manifest ?? {}, ws.root);
+    analysis.set(r.name, an.reports);
+    for (const f of r.files) {
+      const k = `${r.name}\0${f.file}`;
+      const a = an.files.get(k);
+      if (!a) continue;
+      if (a.stale) {
+        add(files, k, { kind: 'analysis-stale', label: 'ANALYSIS OUT OF DATE', text: `the report (${ago(a.reportTime)}) is older than this file: run the analysis again to see its issues`, level: 'info' });
+        continue;
+      }
+      for (const h of f.hunks) {
+        if (mechanical.has(h.key)) continue; // moved or reformatted: whatever it has, it had before
+        const lines = new Set(h.lines.filter(([t]) => t === '+').map(([, , , n]) => n));
+        for (const i of a.issues.filter((x) => lines.has(x.line)))
+          add(units, h.key, {
+            kind: 'analysis',
+            label: i.tool.toUpperCase(),
+            text: `${i.rule ? `${i.rule}: ` : ''}${i.text}`,
+            level: i.level === 'note' ? 'info' : 'warn',
+            severity: i.level,
+            at: { side: 'new', line: i.line },
+            ...(i.help ? { help: i.help } : {}),
+          });
+      }
+    }
+  }
+
   // tests and code, per repository (a test lives with its code)
   await Promise.all(
     repos.map(async (r) => {
@@ -421,5 +454,5 @@ export async function computeSignals(ws) {
       }
     }),
   );
-  return { units, files, mechanical, codeOfTest, testsOfCode, coverage, reports };
+  return { units, files, mechanical, codeOfTest, testsOfCode, coverage, reports, analysis };
 }

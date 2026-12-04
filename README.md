@@ -110,9 +110,9 @@ writes the same files as `fr`, so the two agree and you can switch between them.
   is the first line the test cites, or, cited by its whole hunk, the method found there by
   the test's name (Spock's `def 'name'()`, `@DisplayName("name")`, `nameInCamelCase()`,
   `test_name_in_snake_case`, `Class#method`); none found: the box only.
-- **Layers**, as in `fr`: *Layers* in the bar, or `f` then `1`-`6` shows or hides a kind
+- **Layers**, as in `fr`: *Layers* in the bar, or `f` then `1`-`7` shows or hides a kind
   of notes and their gutter marks (agent, fr, coverage, your comments, questions, the
-  threads others started on the merge requests; `f` `0`
+  threads others started on the merge requests, static analysis; `f` `0`
   all); `a` hides the notes in and around the code (their gutter marks stay); `h` the
   notes of the cursor's hunk (also *notes* on the hunk). Kept in this browser (not `h`).
   `←` goes to the list.
@@ -335,6 +335,27 @@ comments magenta), not the kind of fact. Only git is needed.
   SKIPPED`. Elsewhere the `◐` alone says it. Several reports are merged. A report
   older than a file marks nothing in it (`COVERAGE OUT OF DATE`: its line numbers may
   have moved). The service's heading says how old the reports are, or that there is none.
+- **Static analysis of the changed lines**, from SARIF reports, which most analysers
+  write: SpotBugs, PMD, Checkstyle, ruff, ansible-lint, kube-linter, … one reader for all
+  of them. **The prep agent runs them** in a copy of each worktree, since no repository
+  can be relied on to have them configured, and leaves the reports in
+  `<dir>/.feature-review/analysis/<worktree>/` (its skill's `references/analysis.md`);
+  their paths are the copy's, matched to the change's files by their end. fr also reads
+  what a build left in a worktree (`*.sarif`, `*.sarif.json` or `*sarif*.json` under
+  `target/` or `build/` of any module, or at its top), or `[analysis] <worktree> =
+  ["path/to/report.sarif"]` in `<dir>/feature-review.toml`. As Sonar's *new code*: only
+  the issues on lines the change added, each under its line (`SPOTBUGS
+  NP_NULL_ON_SOME_PATH: …`: the tool, its rule and message); the whole file's are the
+  CI's quality gate. An issue spanning lines shows on the first added one; mechanical
+  hunks (moved, reformatted) get none; suppressed issues and those a baseline marks
+  absent are left out. A report older than a file shows nothing in it (`ANALYSIS OUT OF
+  DATE`). The service's heading says how old the reports are. Its own layer (`f` `7`).
+  In the browser, an analyser's **errors** (its serious issues; warnings and notes stay
+  in the code only) are also listed in *To check* (`ANALYSIS: SPOTBUGS`), until a finding
+  of the agent cites their line: the agent judges each, real or a false alarm, so one
+  issue is never listed twice. Its page shows the rule, a link to it, and the hunk.
+  `fr check` warns about a service whose code changed with no report, an unreadable
+  report, or reports older than the code (a re-review runs them again).
 
 `fr hunks` lists the signals too (`mechanical: true` in `--json`), so the agent need not
 explain what fr has verified.
@@ -351,7 +372,7 @@ explain what fr has verified.
 | `]]` `[[` · `]h` `[h` · `]g` `[g` · `]c` `[c` · `]t` `[t` | file (or part) · hunk · group (or service) · comment · thread that needs you |
 | `gt` | from code to its test in the change, or back (`⏎` on a `TESTS` line: that file) |
 | `⏎` | on an unchanged caller in the diff: show its code, or hide it |
-| `f` | show or hide kinds of markers, notes and marks: `1` agent · `2` fr · `3` coverage · `4` your comments · `5` questions · `6` threads others started · `0` all (`f` `1` `2` `4`: coverage alone) |
+| `f` | show or hide kinds of markers, notes and marks: `1` agent · `2` fr · `3` coverage · `4` your comments · `5` questions · `6` threads others started · `7` analysis · `0` all (`f` `1` `2` `4`: coverage alone) |
 | `h` | hide every note in the diff block under the cursor (findings, fr's notes, answers, the test's intent; the gutter marks and your comments stay); its `@@` title says how many; again: show them |
 | `a` | hide the annotations in and around the code: findings in the diff, fr's notes, test intents (their gutter marks stay; the intent, the groups' reasons and your comments stay); again: show them |
 | `space` `z` `Z` | fold the hunk (on a note: the note, to one line, counted in the header) · the file or group · all of them |

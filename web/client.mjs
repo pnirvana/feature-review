@@ -500,7 +500,7 @@ export default function mount(host, atf) {
     // the agent looked at and found fine (a test with no flag, a name that fits, a
     // compatible contract, a caller still fine) are under "Nothing flagged".
     const RANK = { high: 0, medium: 1, low: 2 };
-    const KIND_ORDER = ['finding', 'contract', 'caller', 'test', 'name'];
+    const KIND_ORDER = ['finding', 'analysis', 'contract', 'caller', 'test', 'name'];
     const kindTag = (k, what) => badge(what ? `${k}: ${human(what)}` : k, 'fr-b-kind');
     const flagged = [];
     const fine = [];
@@ -525,6 +525,11 @@ export default function mount(host, atf) {
       const bad = n?.flag && n.flag !== 'ok';
       const x = { kind: 'name', i, id: `name:${i}`, label: n?.name ?? '?', attn: bad ? 'medium' : 'low', badges: [kindTag('name', bad ? n.flag : null)] };
       (bad ? flagged : fine).push(x);
+    });
+    // the analysers' errors on changed lines no finding of the agent covers (src/analysis.mjs)
+    analysisToCheck().forEach((x, i) => {
+      const where = `${x.f.file.split('/').pop()}:${x.s.at.line}`;
+      flagged.push({ kind: 'analysis', i, id: `analysis:${x.key}`, label: `${x.message} (${where})`, tip: `${x.tool} ${x.rule}: ${x.message}\n${x.f.repo}/${x.f.file}:${x.s.at.line}\nan analyser's error on a changed line; no finding of the agent is on it`, attn: 'medium', badges: [kindTag('analysis', x.tool)], ...progress([x.h.key]) });
     });
     const byAttention = (x, y) => (RANK[x.attn] ?? 3) - (RANK[y.attn] ?? 3) || KIND_ORDER.indexOf(x.kind) - KIND_ORDER.indexOf(y.kind) || x.i - y.i;
     out.push({ id: 's:tocheck', title: 'To check', items: flagged.sort(byAttention) });
@@ -756,8 +761,8 @@ export default function mount(host, atf) {
     if (/^s:(questions|comments|files)$/.test(id)) detail.scrollTop = 0;
   }
   // ---------- layers: what is shown, as fr's f, a and h ----------
-  // f 1-6: a kind of notes and marks shown or hidden (agent, fr, coverage, comments, threads,
-  // questions; 0 all); a: the notes in and around the code hidden, their marks in the gutter
+  // f 1-7: a kind of notes and marks shown or hidden (agent, fr, coverage, comments, threads,
+  // questions, analysis; 0 all); a: the notes in and around the code hidden, their marks in the gutter
   // stay; h: the notes of the cursor's hunk. Kept in this browser (not h).
   const LAYER_NAMES = [
     ['agent', 'Agent', 'the agent’s notes: findings, callers to check, test intents'],
@@ -766,8 +771,9 @@ export default function mount(host, atf) {
     ['comments', 'Comments', 'your comments'],
     ['questions', 'Questions', 'questions and answers'],
     ['threads', 'Threads', 'the merge requests’ discussions others started'],
+    ['analysis', 'Analysis', 'issues static analysers (SpotBugs, PMD, ruff, … as SARIF) found on the changed lines'],
   ];
-  const shown = { agent: true, fr: true, coverage: true, comments: true, questions: true, threads: true, ...store.get('layers', {}) };
+  const shown = { agent: true, fr: true, coverage: true, comments: true, questions: true, threads: true, analysis: true, ...store.get('layers', {}) };
   let notesHidden = Boolean(store.get('notesHidden', false));
   const notesOff = new Set(); // hunks whose notes are hidden (h)
   function applyLayers() {
@@ -776,7 +782,7 @@ export default function mount(host, atf) {
     const off = LAYER_NAMES.filter(([k]) => !shown[k]).length + (notesHidden ? 1 : 0);
     btnLayers.classList.toggle('fr-on', off > 0);
     btnLayers.firstChild.textContent = off ? `Layers · ${off} hidden` : 'Layers';
-    btnLayers.title = off ? `${off} kind${off === 1 ? '' : 's'} of notes hidden: show or hide them (f 1-6, a, h)` : 'Show or hide kinds of notes (f 1-6, a, h)';
+    btnLayers.title = off ? `${off} kind${off === 1 ? '' : 's'} of notes hidden: show or hide them (f 1-7, a, h)` : 'Show or hide kinds of notes (f 1-7, a, h)';
     store.set('layers', shown);
     store.set('notesHidden', notesHidden);
     if (!layersPop.hidden) drawLayersPop();
@@ -802,7 +808,7 @@ export default function mount(host, atf) {
     if (!u) return;
     notesOff.has(u) ? notesOff.delete(u) : notesOff.add(u);
     h.classList.toggle('fr-notes-off', notesOff.has(u));
-    const n = h.querySelectorAll('.fr-l-agent, .fr-l-fr, .fr-l-coverage:not(.fr-cov), .fr-l-questions').length;
+    const n = h.querySelectorAll('.fr-l-agent, .fr-l-fr, .fr-l-coverage:not(.fr-cov), .fr-l-analysis, .fr-l-questions').length;
     const t = h.querySelector('.fr-notes-toggle');
     if (t) t.textContent = notesOff.has(u) ? `notes (${n} hidden)` : 'notes';
     linesKey = '';
@@ -820,7 +826,7 @@ export default function mount(host, atf) {
       el('div', { class: 'meta fr-layer-tip' }, el('kbd', {}, 'h'), ' the notes of one hunk; ', el('kbd', {}, 'f 0'), ' all'),
     );
   }
-  const btnLayers = el('button', { class: 'btn fr-layers-btn', title: 'Show or hide kinds of notes (f 1-6, a, h)', onclick: (e) => {
+  const btnLayers = el('button', { class: 'btn fr-layers-btn', title: 'Show or hide kinds of notes (f 1-7, a, h)', onclick: (e) => {
     e.stopPropagation();
     if (!layersPop.hidden) return (layersPop.hidden = true), btnLayers.setAttribute('aria-expanded', 'false');
     drawLayersPop();
@@ -846,7 +852,7 @@ export default function mount(host, atf) {
       if (e.key === 'Escape') return true;
     }
     fPending = 0;
-    if (e.key === 'f') return (fPending = performance.now()), atf.toast('show or hide: 1 agent · 2 fr · 3 coverage · 4 comments · 5 questions · 0 all'), true;
+    if (e.key === 'f') return (fPending = performance.now()), atf.toast('show or hide: 1 agent · 2 fr · 3 coverage · 4 comments · 5 questions · 6 threads · 7 analysis · 0 all'), true;
     if (e.key === 'a') return toggleNotes(), true;
     return false;
   }
@@ -1435,10 +1441,11 @@ export default function mount(host, atf) {
   }
 
   // ---------- the code, with what is said about it ----------
-  /** The layer a note belongs to, as fr's f shows or hides it: agent, fr, coverage, comments, questions. */
-  const layerOf = (c) => (c.layer === 'questions' ? 'questions' : c.source === 'fr' ? (c.layer === 'coverage' ? 'coverage' : 'fr') : 'agent');
+  /** The layer a note belongs to, as fr's f shows or hides it: agent, fr, coverage, analysis, comments, questions. */
+  const layerOf = (c) => (c.layer === 'questions' ? 'questions' : c.source === 'fr' ? (c.layer === 'coverage' || c.layer === 'analysis' ? c.layer : 'fr') : 'agent');
   const COVERAGE_KINDS = new Set(['covered', 'not-covered', 'partly-covered', 'branch-not-taken', 'coverage-stale']);
-  const signalLayerOf = (s) => (COVERAGE_KINDS.has(s.kind) ? 'coverage' : 'fr');
+  const ANALYSIS_KINDS = new Set(['analysis', 'analysis-stale']);
+  const signalLayerOf = (s) => (COVERAGE_KINDS.has(s.kind) ? 'coverage' : ANALYSIS_KINDS.has(s.kind) ? 'analysis' : 'fr');
   const calloutClass = (c) => `fr-callout fr-from-${c.layer === 'questions' ? 'questions' : c.source} fr-level-${c.level} fr-l-${layerOf(c)}`;
   /** A note in the code, and the questions asked on it (with their answers) under it. */
   const calloutView = (c) => (c.anchor?.kind === 'explanation' ? [dialogueView({ i: c.anchor.i })] : [noteKeyed(calloutBox(c), c.key), ...qaUnder(c.key)]);
@@ -2108,6 +2115,15 @@ export default function mount(host, atf) {
     const legend = '● a test runs the line · ◐ some of its branches not · ○ no test runs it';
     return el('span', { class: 'meta fr-l-coverage', title: `JaCoCo, ${r.reports} report${r.reports === 1 ? '' : 's'} in ${f.repo}, the newest ${age} old\n${legend}` }, `coverage ${age} old`);
   };
+  /** That the file's service has static analysis reports (SARIF), and how old: only when it has (it is optional). */
+  const analysisNote = (f) => {
+    const r = M().repos.find((x) => x.name === f.repo)?.analysis;
+    if (!r) return null;
+    const h = Math.max(0, Date.now() - r.newest) / 3600000;
+    const age = h < 1 ? `${Math.round(h * 60)}m` : h < 48 ? `${Math.round(h)}h` : `${Math.round(h / 24)}d`;
+    const bad = r.unreadable?.length ? `\nunreadable: ${r.unreadable.join(', ')}` : '';
+    return el('span', { class: 'meta fr-l-analysis', title: `static analysis (SARIF), ${r.reports} report${r.reports === 1 ? '' : 's'} in ${f.repo}, the newest ${age} old: its issues on the changed lines show under them${bad}` }, `analysis ${age} old`);
+  };
   const notesOf = (unit) => {
     const ns = (M().notes[unit] ?? []).filter((n) => n.kind !== 'test');
     return ns.length ? el('div', { class: 'fr-notes fr-l-agent' }, ns.map(noteView)) : null;
@@ -2194,6 +2210,45 @@ export default function mount(host, atf) {
     if (!res.ok) return el('div', { class: 'meta err' }, `${where(null, raw)}: ${res.error}`);
     if (units && res.units?.length) return el('div', { class: 'fr-ref' }, res.units.map((u) => unitView(u, { focus: res })));
     return el('div', { class: 'fr-ref' }, el('div', { class: 'fr-hunk-head' }, whereEl(res, null, 'fr-path'), res.external ? el('span', { class: 'meta' }, 'outside the change') : null), res.code?.length ? codeTable(atf, res.code, res.file) : null);
+  }
+
+  /**
+   * The analysers' errors on lines the change added that no finding of the agent cites
+   * (a dismissed one too: the reviewer has decided): "To check" lists them. Warnings and
+   * notes stay under their line only (PMD's and the like are many).
+   * → [{key, f, h, s (the signal), tool, rule, message}]
+   */
+  function analysisToCheck() {
+    const m = M();
+    const cited = new Set();
+    for (const fd of list(A(), 'findings'))
+      for (const r of [fd?.ref, ...list(fd, 'also')]) {
+        const res = resOf(r);
+        if (res?.ok && res.side !== 'old') for (let n = res.from; n <= res.to; n++) cited.add(`${res.repo}\0${res.file}\0${n}`);
+      }
+    const out = [];
+    for (const f of m.files)
+      for (const h of f.hunks ?? [])
+        (h.signals ?? []).forEach((s, k) => {
+          if (s.kind !== 'analysis' || s.severity !== 'error' || !s.at || cited.has(`${f.repo}\0${f.file}\0${s.at.line}`)) return;
+          const [, rule, message] = /^([^:\s]+): ([\s\S]*)$/.exec(s.text) ?? [null, '', s.text];
+          out.push({ key: `${h.key}:${s.at.line}:${k}`, f, h, s, tool: s.label, rule, message });
+        });
+    return out;
+  }
+  function analysisView(key) {
+    const x = analysisToCheck().find((y) => y.key === key);
+    if (!x) return el('p', { class: 'meta' }, 'Not in the analysis any more: the code changed, a finding now covers it, or the report was run again.');
+    const res = { ok: true, repo: x.f.repo, file: x.f.file, side: 'new', from: x.s.at.line, to: x.s.at.line, units: [x.h.key] };
+    return el(
+      'div',
+      { class: 'fr-doc' },
+      h2(badge(x.tool, 'fr-b-medium'), ' ', whereEl(res, null, 'fr-where', true)),
+      el('div', { class: 'fr-meta' }, el('span', {}, x.rule || 'issue'), el('span', { class: 'meta' }, 'error'), whereEl(res, null, 'fr-where meta'), x.s.help ? el('a', { href: x.s.help, target: '_blank', rel: 'noopener' }, 'the rule') : null),
+      el('p', {}, x.message),
+      el('p', { class: 'meta' }, `${x.tool} reports it on a line the change added. No finding of the agent is on this line: whether it is real is yours to judge (a comment, or the agent asked).`),
+      refBlock(res),
+    );
   }
 
   // ---------- the detail ----------
@@ -2637,7 +2692,7 @@ export default function mount(host, atf) {
       'div',
       { class: 'fr-doc' },
       h2(f.file.split('/').pop(), el('span', { class: 'meta' }, `  ${f.repo}/${f.file.split('/').slice(0, -1).join('/')}`)),
-      el('div', { class: 'fr-meta' }, f.status !== 'M' ? badge(f.status === 'A' ? 'new' : f.status === 'D' ? 'deleted' : `renamed from ${f.old}`) : null, el('span', { class: 'fr-add-n' }, `+${f.add}`), el('span', { class: 'fr-del-n' }, `−${f.del}`), el('span', { class: 'meta' }, progressText(units)), ...f.signals.map((s) => el('span', { class: `fr-l-${signalLayerOf(s)}`, title: s.text }, badge(s.label, s.level === 'fact' ? 'fr-b-fact' : 'fr-b-fr'))), coverageNote(f), el('span', { class: 'fr-grow' }), el('button', { class: 'btn', onclick: (e) => e.currentTarget.closest('.fr-meta').after(editor('', (t) => post('comment', { at: { repo: f.repo, file: f.file, side: 'new', line: null }, text: t }), 'Comment')) }, 'Comment on the file'), markButton(units, 'File reviewed', 'V')),
+      el('div', { class: 'fr-meta' }, f.status !== 'M' ? badge(f.status === 'A' ? 'new' : f.status === 'D' ? 'deleted' : `renamed from ${f.old}`) : null, el('span', { class: 'fr-add-n' }, `+${f.add}`), el('span', { class: 'fr-del-n' }, `−${f.del}`), el('span', { class: 'meta' }, progressText(units)), ...f.signals.map((s) => el('span', { class: `fr-l-${signalLayerOf(s)}`, title: s.text }, badge(s.label, s.level === 'fact' ? 'fr-b-fact' : 'fr-b-fr'))), coverageNote(f), analysisNote(f), el('span', { class: 'fr-grow' }), el('button', { class: 'btn', onclick: (e) => e.currentTarget.closest('.fr-meta').after(editor('', (t) => post('comment', { at: { repo: f.repo, file: f.file, side: 'new', line: null }, text: t }), 'Comment')) }, 'Comment on the file'), markButton(units, 'File reviewed', 'V')),
       fileComments.map(commentView),
       units.map((u) => unitView(u)),
     );
@@ -2689,6 +2744,8 @@ export default function mount(host, atf) {
         return ungroupedView();
       case 'finding':
         return findingView(+key);
+      case 'analysis':
+        return analysisView(key);
       case 'dismissed':
         return dismissedView(key);
       case 'resolution':
@@ -3086,7 +3143,7 @@ export default function mount(host, atf) {
     ['S', 'search the whole review (also Search in the bar): the code (folded hunks, removed lines too), the notes, findings, the agent’s prose, comments, answers; the results by chapter, with their excerpt; ⏎ goes there, the term marked; then ctrl-j ctrl-k the next, previous result; esc clears the marks'],
     ['tab · shift-tab', 'the next, the previous pane: the list, the review, the peek (when open)'],
     ['←', 'back to the list'],
-    ['f 1-6 · f 0', 'show or hide a kind of notes and marks: agent, fr, coverage, your comments, questions, the threads others started; all (also: Layers in the bar)'],
+    ['f 1-7 · f 0', 'show or hide a kind of notes and marks: agent, fr, coverage, your comments, questions, the threads others started, static analysis; all (also: Layers in the bar)'],
     ['a', 'hide the notes in and around the code (their gutter marks stay); again: show them'],
     ['h', 'hide the notes in the cursor’s hunk; again: show them'],
     ['w', 'the whole review ⇄ the selected item'],

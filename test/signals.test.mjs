@@ -251,6 +251,105 @@ test('coverage of the changed lines: marked in the gutter, summed per hunk; an o
   fs.rmSync(path.join(wt, 'target'), { recursive: true, force: true });
 });
 
+// ---------- static analysis (SARIF) ----------
+
+import { parseSarif, findSarif } from '../src/analysis.mjs';
+import { pathToFileURL } from 'node:url';
+
+const sarif = (tool, results, { rules = [], bases } = {}) => JSON.stringify({ version: '2.1.0', $schema: 'https://json.schemastore.org/sarif-2.1.0.json', runs: [{ tool: { driver: { name: tool, rules } }, ...(bases ? { originalUriBaseIds: bases } : {}), results }] });
+const at = (uri, startLine, endLine, extra = {}) => ({ physicalLocation: { artifactLocation: { uri, ...extra }, region: { startLine, ...(endLine ? { endLine } : {}) } } });
+
+test('SARIF: issues with their rule, level and message; suppressed and absent ones left out; reports found in builds', () => {
+  const rules = [{ id: 'NP_NULL', shortDescription: { text: 'Possible null' }, messageStrings: { default: { text: 'Null passed to {0} in {1}' } }, defaultConfiguration: { level: 'error' }, helpUri: 'https://x/np' }];
+  const list = parseSarif(
+    sarif('SpotBugs', [
+      { ruleIndex: 0, message: { id: 'default', arguments: ['of', 'Price'] }, locations: [at('a/Price.java', 4)] },
+      { ruleId: 'NP_NULL', message: {}, locations: [at('src/Price.java', 9, 11, { uriBaseId: 'SRC' })] },
+      { ruleId: 'NP_NULL', message: { text: 'kept quiet' }, suppressions: [{ kind: 'inSource' }], locations: [at('a/Price.java', 5)] },
+      { ruleId: 'NP_NULL', message: { text: 'fixed' }, baselineState: 'absent', locations: [at('a/Price.java', 6)] },
+      { ruleId: 'Style', level: 'note', message: { text: 'a note' }, locations: [at('file:///w/a/B.java', 2)] },
+    ], { rules, bases: { SRC: { uri: 'file:///w/svc/' } } }),
+  );
+  assert.deepEqual(list.map((i) => [i.path, i.line, i.endLine, i.level, i.rule, i.text]), [
+    ['a/Price.java', 4, 4, 'error', 'NP_NULL', 'Null passed to of in Price'],
+    ['/w/svc/src/Price.java', 9, 11, 'error', 'NP_NULL', 'Possible null'],
+    ['/w/a/B.java', 2, 2, 'note', 'Style', 'a note'],
+  ]);
+  assert.equal(list[0].help, 'https://x/np');
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'fr-sarif-'));
+  write(d, { 'core/target/spotbugsSarif.json': sarif('SpotBugs', []), 'api/build/reports/pmd/main.sarif': sarif('PMD', []), 'semgrep.sarif': sarif('Semgrep', []), 'core/src/test/resources/x.sarif': sarif('X', []), 'core/target/other.json': '{"a":1}', 'core/target/fake.sarif.json': '{"a":1}' });
+  assert.deepEqual(findSarif(d).map((f) => path.relative(d, f)).sort(), ['api/build/reports/pmd/main.sarif', 'core/target/spotbugsSarif.json', 'semgrep.sarif']);
+  fs.rmSync(d, { recursive: true, force: true });
+});
+
+test('static analysis of the changed lines: under the line, its own layer; unchanged lines and an older report are left out', async () => {
+  const wt = path.join(top, 'feature', 'svc');
+  write(wt, {
+    // SpotBugs names files from the source root; PMD with an absolute URI; ruff relative to the worktree
+    'target/spotbugsSarif.json': sarif('SpotBugs', [
+      { ruleId: 'IM_MULT', message: { text: 'Integer multiplication may overflow' }, locations: [at('a/Price.java', 4)] },
+      { ruleId: 'IM_MULT', message: { text: 'Integer multiplication may overflow' }, locations: [at('a/Price.java', 4)] }, // twice: once
+      { ruleId: 'OLD', message: { text: 'on a line the change did not touch' }, locations: [at('a/Price.java', 3)] },
+    ]),
+    'target/pmd.sarif.json': sarif('PMD', [{ ruleId: 'AvoidLiteralsInIfCondition', message: { text: 'Avoid using literals in if' }, locations: [at(pathToFileURL(path.join(wt, 'src/main/java/a/Gate.java')).href, 4, 6)] }]),
+    'ruff.sarif': sarif('ruff', [{ ruleId: 'F821', level: 'error', message: { text: 'Undefined name `done`' }, locations: [at('app.py', 4)] }]),
+  });
+  const later = new Date(Date.now() + 60_000);
+  for (const f of ['target/spotbugsSarif.json', 'target/pmd.sarif.json', 'ruff.sarif']) fs.utimesSync(path.join(wt, f), later, later);
+  try {
+    const w = await loadWorkspace(path.join(top, 'feature'));
+    const an = (file) => (w.signals.units.get(w.repos[0].files.find((f) => f.file === file).hunks[0].key) ?? []).filter((x) => x.kind === 'analysis').map((x) => `${x.label} ${x.at.line}: ${x.text}`);
+    assert.deepEqual(an('src/main/java/a/Price.java'), ['SPOTBUGS 4: IM_MULT: Integer multiplication may overflow']);
+    // a range starting on an unchanged line: shown on its first added line
+    assert.deepEqual(an('src/main/java/a/Gate.java'), ['PMD 5: AvoidLiteralsInIfCondition: Avoid using literals in if']);
+    assert.deepEqual(an('app.py'), ['RUFF 4: F821: Undefined name `done`']);
+    assert.equal(w.signals.analysis.get('svc').length, 3);
+    const rows = buildRows(w, { marks: {}, comments: [] }, { width: 140, tint: false, lens: 'services' });
+    const text = rows.map((r) => plain(r.segs)).join('\n');
+    assert.match(text, /analysis: 3 reports, 0m old/);
+    const callout = rows.findIndex((r) => /SPOTBUGS +IM_MULT: Integer multiplication may overflow/.test(plain(r.segs)));
+    assert.ok(callout > 0);
+    assert.equal(rows[callout - 1].at?.new, 4); // under its line
+    // its own layer (f 7): hidden, the rest stays
+    const off = buildRows(w, { marks: {}, comments: [] }, { width: 140, tint: false, lens: 'services', show: { analysis: false } }).map((r) => plain(r.segs)).join('\n');
+    assert.doesNotMatch(off, /SPOTBUGS|RUFF|PMD /);
+    assert.match(off, /TEST NOT CHANGED/);
+
+    // a report older than the file: its lines may have moved, nothing is shown
+    const earlier = new Date(Date.now() - 3_600_000 * 5);
+    fs.utimesSync(path.join(wt, 'ruff.sarif'), earlier, earlier);
+    const w2 = await loadWorkspace(path.join(top, 'feature'));
+    assert.ok((w2.signals.files.get('svc\0app.py') ?? []).some((x) => x.kind === 'analysis-stale'));
+    assert.ok(!(w2.signals.units.get(w2.repos[0].files.find((f) => f.file === 'app.py').hunks[0].key) ?? []).some((x) => x.kind === 'analysis'));
+  } finally {
+    fs.rmSync(path.join(wt, 'target'), { recursive: true, force: true });
+    fs.rmSync(path.join(wt, 'ruff.sarif'), { force: true });
+  }
+});
+
+test("the prep agent's analysis: its reports in .feature-review/analysis, paths of its copy; fr check says when it is missing or old", async () => {
+  const { analysisGaps } = await import('../src/analysis.mjs');
+  const root = path.join(top, 'feature');
+  const gaps0 = analysisGaps(await loadWorkspace(root));
+  assert.ok(gaps0.some((m) => /^svc: no static analysis report for its \d+ changed code file/.test(m)), gaps0.join('\n'));
+  const dir = path.join(root, '.feature-review', 'analysis', 'svc');
+  write(dir, { 'spotbugs.sarif': sarif('SpotBugs', [{ ruleId: 'IM_MULT', message: { text: 'may overflow' }, locations: [at('file:///tmp/fr-run/svc/src/main/java/a/Price.java', 4)] }]) });
+  const later = new Date(Date.now() + 60_000);
+  fs.utimesSync(path.join(dir, 'spotbugs.sarif'), later, later);
+  try {
+    const w = await loadWorkspace(root);
+    const sig = w.signals.units.get(w.repos[0].files.find((f) => f.file === 'src/main/java/a/Price.java').hunks[0].key) ?? [];
+    assert.deepEqual(sig.filter((x) => x.kind === 'analysis').map((x) => x.text), ['IM_MULT: may overflow']);
+    assert.deepEqual(analysisGaps(w), []);
+    // run before the code changed again: to run again
+    const earlier = new Date(Date.now() - 3_600_000);
+    fs.utimesSync(path.join(dir, 'spotbugs.sarif'), earlier, earlier);
+    assert.ok(analysisGaps(await loadWorkspace(root)).some((m) => /^svc: the analysis is older than \d+ changed file/.test(m)));
+  } finally {
+    fs.rmSync(path.join(root, '.feature-review', 'analysis'), { recursive: true, force: true });
+  }
+});
+
 // ---------- assertion heuristics ----------
 
 import { testSignals, assertionLines } from '../src/asserts.mjs';
