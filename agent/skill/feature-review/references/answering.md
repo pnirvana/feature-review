@@ -26,6 +26,12 @@ Each question comes as a prompt from fr:
   the change as a whole.
 - A question typed straight into your pane names no place: read
   `.feature-review/cursor.json` for where the reviewer's cursor is now.
+- **A rule, not a question** ("for this feature, we never …", "check that every …"):
+  add it to the feature's guidelines, `<dir>/.feature-review/guidelines/reviewer.md`
+  (one bullet, in their words, dated), and say so in your pane. It holds from the next
+  (re-)review; the guidelines' levels: `fr guidelines <dir>`. One meant for every review
+  (not only this feature): show the reviewer the text for
+  `~/.config/feature-review/guidelines/`, and write it there only on their word.
 
 Before the first answer, read `annotations.json` (the intent, the overview, the groups and
 findings about the place) and `annotations.md` (beside this file) for the format. Then read the code the

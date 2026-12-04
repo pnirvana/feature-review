@@ -1,13 +1,14 @@
 ---
 name: feature-review
-description: Prepare a feature's change for human review with fr (feature review). Investigates the change across the feature's worktrees (behaviour, design, language and tests, contracts and callers) and writes the annotation file fr shows beside the diff, as groups in reading order, findings at their lines, tests as a specification, unchanged callers, contracts and rollout. Use when assigned to prepare a review of a feature directory, usually as an ATF task started by the coordinator after the implementing agents are done. Also use for a re-review after a round of review (how each earlier finding and request was resolved), when answering the questions of a reviewer reading a feature in fr (the ask key), and when coordinating a review whose merge requests' threads go to and from GitLab (or to the implementing agents).
+description: Prepare a feature's change for human review with fr (feature review). Investigates the change across the feature's worktrees (behaviour, design, language and tests, contracts and callers) and writes the annotation file fr shows beside the diff, as groups in reading order, findings at their lines, tests as a specification, unchanged callers, contracts and rollout. Use when assigned to prepare a review of a feature directory, usually as an ATF task started by the coordinator after the implementing agents are done. Also use for a re-review after a round of review (how each earlier finding and request was resolved), when answering the questions of a reviewer reading a feature in fr (the ask key), and when coordinating a review: before starting the prep agent (writing the feature's own review rules, which `fr guidelines` lists), and after it (the first pass over the findings, the merge requests' threads to and from GitLab or the implementing agents).
 ---
 
 # Prepare a feature review
 
 (Started by fr's ask key to answer the reviewer's questions instead? Read
 `references/answering.md`: that is your task, not the procedure below. The coordinator of
-a review, keeping fr and the merge requests in step? `references/rounds.md`. A
+a review: before starting the prep agent (the feature's rules) and after it (the first
+pass, the merge requests)? `references/rounds.md`. A
 re-review, after a round ended and the authors applied changes? `references/rereview.md`
 first: it changes the procedure below.)
 
@@ -36,7 +37,7 @@ The references in this skill folder, read each before the step that needs it:
 | `references/verification.md` | the last pass: try to refute what you wrote |
 | `references/answering.md` | later, beside fr: answering the reviewer's questions |
 | `references/rereview.md` | a re-review: the round after, how each earlier issue was resolved |
-| `references/rounds.md` | the coordinator: the merge requests' threads, to and from GitLab |
+| `references/rounds.md` | the coordinator: the feature's rules, the first pass, the merge requests' threads |
 
 ## Evidence: use everything you can reach
 
@@ -98,9 +99,23 @@ a line); never imply you ran something you did not.
    `#contract:<name>`, `#thread:<id>` (a discussion of the merge requests, `fr comment
    --list` gives the ids), or a hunk id (`shop:H3`). The reviewer peeks at a link with `p`;
    "see the … finding above" leaves them searching (`fr check` warns about it).
-10. **The codebase is the reference** for names and design, not your taste. Report an
-   inconsistency with a citation of the precedent; never call a name "wrong". Your
-   judgement goes in `opinion` fields, apart from the facts.
+10. **The guidelines and the codebase are the reference**, not your taste.
+   `fr guidelines <dir>` lists the rules this review holds the change to: the
+   organisation's, what the coding agents that wrote the change were told (their own
+   instruction files on this machine and above the worktrees), each repository's own
+   (`AGENTS.md`, `CONTRIBUTING.md`, ADRs, a module's `AGENTS.md`, …) and the feature's
+   (put there by the coordinator or the reviewer). Read them all. From the agents'
+   files take only the rules about the code (how they should work, commit or talk is
+   not the change's business); a change that breaks a rule its authors were given is
+   worth a finding even when the codebase does the same elsewhere. Where they
+   are silent, the codebase's precedent decides. A finding that rests on a guideline says
+   so: `found_by: "guideline: <file> § <heading>"`, the rule in a few words in the note.
+   Where a guideline and the repository's practice disagree, say so in the finding,
+   citing both; don't pick one. A feature's rule wins over the repository's, which wins
+   over the organisation's and the agents'. Formatting and what the build's own checks enforce: not
+   yours. Report an inconsistency with a citation of the precedent; never call a name
+   "wrong". Your judgement goes in `opinion` fields, apart from the facts. A guideline
+   file the change itself edits: hold the change to the base's version, and say so.
 11. **The reviewer's dismissals stand.** Run `fr dismiss <dir> --list --json` before
    writing findings: the findings the reviewer dismissed, as *won't fix* (a deliberate
    choice) or *not relevant* (wrong), with their reason and the code they cited then. Do
@@ -129,7 +144,10 @@ cannot be judged: `atf block <task> -m "need the intent: …"` (or ask), and sto
    `git rev-parse HEAD` and `git status --porcelain` (compared again in step 7).
    Start the static analysis now, in a copy, while you read →
    `references/analysis.md`; its issues show in fr under their lines, evidence for step 2.
-2. **Behaviour** → `references/behaviour.md`. Findings at the changed lines.
+   Read the guidelines (`fr guidelines <dir>`, hard rule 10) before step 2: every later
+   step holds the change to them.
+2. **Behaviour** → `references/behaviour.md`. Findings at the changed lines: what the
+   system now does differently, and the defects in the new code (its step 6).
 3. **Design** → `references/design.md`. `design` entries; findings for decisions.
 4. **Language and tests** → `references/language.md`. `names`, `tests`.
 5. **Contracts and callers** → `references/contracts.md`. `ghosts`, `contracts`,
@@ -158,6 +176,7 @@ cannot be judged: `atf block <task> -m "need the intent: …"` (or ask), and sto
    - what you checked and found nothing in (contracts, consumers, callers: where);
    - what you could not trace;
    - the static analysis: which analysers ran on which services, which could not and why;
+   - the guidelines you held it to (`fr guidelines`), and how many findings rest on one;
    - the verification: kept, lowered, removed, added.
 
 Code that does not compile (a missing import, a class not matching its file) is a finding

@@ -16,6 +16,8 @@ import { feedbackPath, readFeedback, feedbackReport, parseSince, dismissalFeedba
 
 const USAGE = `usage: fr [dir] [options]          the viewer (or --print)
        fr hunks [dir] [--json]      the hunks with their ids, for citing them
+       fr guidelines [dir] [--json] the rules the review holds the change to (organisation,
+                                    the coding agents', repository, feature)
        fr check [dir] [--stamp]     check the annotation file
        fr config [init]             the settings in effect; init writes the settings file
        fr feedback [--since 2w] [--json]  what the feedback key (!) recorded, by kind
@@ -59,6 +61,12 @@ origin's default branch to its working tree (uncommitted and untracked files
 included). Override the base in <dir>/feature-review.toml: base = "origin/x", or per
 worktree: [base] <worktree> = "origin/x".
 
+Guidelines: Markdown files in ~/.config/feature-review/guidelines/ (every review),
+what the coding agents are told (~/.pi/agent/AGENTS.md, ~/.copilot/, ~/.claude/CLAUDE.md, …, and the
+AGENTS.md above the worktrees), the worktrees' own (AGENTS.md, CONTRIBUTING.md, ADRs,
+…), and the feature's in
+<dir>/.feature-review/guidelines/ or guidelines = ["…"] in <dir>/feature-review.toml.
+
 Settings (vi mode, layout, theme, editor, …): ~/.config/feature-review/config.toml;
 fr config shows them, fr config init writes the file with every option explained.
 
@@ -95,7 +103,7 @@ options:
   --proposals       with dismiss: the dismissals proposed, and what the reviewer decided
   --accept ID       with dismiss: the reviewer accepts a proposal (the finding is dismissed)
   --reject ID       with dismiss: the reviewer rejects it (the finding stays; not proposed again)
-  --json            with hunks, check, feedback, the lists and round --brief: JSON
+  --json            with hunks, guidelines, check, feedback, the lists and round --brief: JSON
   -h, --help        this help
 
 Review state (marks, comments) is kept in <dir>/.feature-review/.`;
@@ -162,7 +170,7 @@ if (o.help) {
   process.exit(0);
 }
 const pos = [...args.positionals];
-const cmd = ['hunks', 'check', 'config', 'feedback', 'comment', 'dismiss', 'thread', 'round', 'resolution'].includes(pos[0]) ? pos.shift() : 'view';
+const cmd = ['hunks', 'guidelines', 'check', 'config', 'feedback', 'comment', 'dismiss', 'thread', 'round', 'resolution'].includes(pos[0]) ? pos.shift() : 'view';
 let cfg;
 try {
   cfg = loadConfig({ flags: { layout: o.layout, lens: o.lens, highlight: o.highlight } });
@@ -207,6 +215,15 @@ async function hunks() {
       console.log(`  ${x.id.padEnd(w)}  ${x.status} ${x.file}  ${lines}  +${x.add} −${x.del}${x.context ? `  ${x.context}` : ''}${x.uncommitted ? '  (uncommitted)' : ''}${x.signals ? `  [${x.signals.join('; ')}]` : ''}`);
     }
   }
+}
+
+async function guidelinesCmd() {
+  const { discover, readManifest } = await import('../src/workspace.mjs');
+  const { guidelines, guidelinesText } = await import('../src/guidelines.mjs');
+  const ws = discover(dir);
+  const list = guidelines(ws, readManifest(ws.root));
+  if (o.json) return console.log(JSON.stringify(list, null, 2));
+  console.log(guidelinesText(ws, list));
 }
 
 async function check() {
@@ -603,7 +620,7 @@ async function view() {
 }
 
 try {
-  await { hunks, check, config, feedback, comment, dismiss, thread, round, resolution, view }[cmd]();
+  await { hunks, guidelines: guidelinesCmd, check, config, feedback, comment, dismiss, thread, round, resolution, view }[cmd]();
 } catch (e) {
   console.error(`fr: ${e.message}`);
   process.exit(1);

@@ -164,6 +164,9 @@ Shown under the last cited line, in the diff, with the cited lines marked in the
 this finding from other text (`#finding:<id>`). Give one always, and keep it when the file
 is revised: the reviewer's dismissals match a finding by it (below). `also`: optional, more citations of changed lines where the same problem shows (a cause in
 one service, its effect in another): each is marked too, with a pointer to the finding.
+`found_by`: optional, how it was found, shown beside the badge: an analyser and its
+rule (`spotbugs ES_COMPARING_STRINGS_WITH_EQ`), a test run, or a guideline it breaks
+(`guideline: payments.md § Amounts`, from `fr guidelines <dir>`).
 `kind`: a few words, shown as the badge (`deleted-check`, `money`, `transaction`,
 `changed-exception-handling`, `concurrency`, …: the signals of discovery §4, at their
 line). `severity`: `high` | `medium` | `low` (low is shown as information). Cite changed

@@ -24,21 +24,28 @@ code. Writes: `findings` (at the changed lines), and the `requested` and `risk` 
    - persistence and queries; caching;
    - null and empty handling, default values, feature flags;
    - state kept in memory that must be shared (per instance, lost on restart).
-6. Find the test that demonstrates each change, and name it in the finding (by its
+6. **Review the new code as a code reviewer would.** Beyond what changed against the
+   base: read every changed line for defects, as you would in any code review (wrong
+   conditions, the wrong variable, a null or an exception a caller reaches, a leak, a
+   query that grows with the data, an unsafe input, and whatever else you know to look
+   for), and for breaches of the guidelines (`../SKILL.md`, hard rule 10). A finding only
+   with a concrete failure: these inputs or this state, this wrong result. No style: the
+   build's checks and the CI's analysis judge that.
+7. Find the test that demonstrates each change, and name it in the finding (by its
    name; its lines are cited in `tests`). None: say "no test" and raise the risk.
-7. Prove what you can by running it, in a copy (`../SKILL.md`, hard rule 1), never in
+8. Prove what you can by running it, in a copy (`../SKILL.md`, hard rule 1), never in
    the worktrees: a test that shows the bug, the change's own tests, a compile that
    confirms a break. The merge requests' pipelines count too: a failing job, a test the
    pipeline runs or skips. Say exactly what you ran or read and what you saw; never
    imply you ran something you did not.
-8. Changed or deleted tests: a weakened assertion, a removed test or a test switched off
+9. Changed or deleted tests: a weakened assertion, a removed test or a test switched off
    is a behaviour change, at least medium (`language.md` says how to describe the test).
-9. Hunks that change no behaviour (renames, moves, formatting, imports) need no finding;
+10. Hunks that change no behaviour (renames, moves, formatting, imports) need no finding;
    the group's `mechanical` says why. **Check a rename is complete before calling it
    mechanical**: every reference renamed, and in Java a public class still matching its
    file name. fr verifies some renames itself, by content only; a hunk fr calls
    mechanical can still deserve a finding.
-10. **Before calling a build break**, look at the base: a mismatch that was already there
+11. **Before calling a build break**, look at the base: a mismatch that was already there
    (a class not matching its file at the base too) is not this change's break; mention it
    only if the change makes it worse.
 

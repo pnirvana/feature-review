@@ -9,6 +9,48 @@ How you investigate, what you read and what you run is yours (pipelines, test re
 the threads, other repositories, tests run in a copy: `../SKILL.md`, "Evidence"). What
 follows is only how fr's review and the merge requests stay in step.
 
+## Before the review is prepared: the feature's rules
+
+The prep agent holds the change to the guidelines `fr guidelines <dir>` lists: the
+organisation's (`~/.config/feature-review/guidelines/`, the reviewer's own), each
+repository's (`AGENTS.md`, `CONTRIBUTING.md`, ADRs) and the **feature's**. The feature's
+are yours to write, before you start the prep agent:
+
+```sh
+mkdir -p <dir>/.feature-review/guidelines
+$EDITOR <dir>/.feature-review/guidelines/feature.md     # Markdown, one rule per bullet
+```
+
+What goes there: what this feature's review must check that neither the organisation's
+nor the repositories' rules say, from the plan, the issue, the reviewer or the
+implementing agents' decisions. **And the coding rules you gave the implementing agents**
+that are not in a file `fr guidelines` already lists: the constraints in their tasks'
+prompts and the plan, and the agent definitions they ran as (`~/.pi/agent/agents/<name>.md`:
+name those in `guidelines = [...]`; fr cannot know which ones ran). The agents'
+instruction files on this machine and above the worktrees are listed already (level
+*agents*). For example, "the old endpoint stays until the mobile
+app moves: no removal", "amounts are `Money`, never `BigDecimal`, in the new module",
+"this migration must run on a live table". Each rule in a line, with where it comes from
+(the plan, the issue, the reviewer's word). Not the intent (the task carries that), and
+nothing the other levels already say. A rule kept elsewhere (a team's repository, a
+shared folder): name it in `<dir>/feature-review.toml` instead, `guidelines =
+["../team-rules/payments.md"]` (files or folders, relative to `<dir>`); `fr check` warns
+when one is missing.
+
+- **The reviewer gives a rule** at any time ("for this feature, …"): add it to that
+  file, and say so. Asked for one that should hold for every review: it belongs in the
+  organisation's folder, outside the feature: show the reviewer the text and where, and
+  write it only on their word.
+- **A rule added after the review was prepared** holds from the next (re-)review. If the
+  reviewer wants it applied now, start the prep agent for a pass over that rule (the
+  task says which rule, and that the rest of the annotations stand).
+- **The same dismissal again and again** (`fr dismiss <dir> --list`: several findings
+  dismissed for one reason): a guideline is missing or wrong. Suggest the rule to the
+  reviewer, with the level it belongs to; write it on their word.
+
+Starting the prep agent: its task names the feature directory, the intent, any other
+checkouts to search, and that the feature's rules are in `fr guidelines <dir>`.
+
 ## The threads in fr
 
 Every thread of the merge requests belongs in the review, not only the reviewer's: what a

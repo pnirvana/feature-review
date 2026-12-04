@@ -19,6 +19,8 @@ the implementing agents were done.
 2. Follow the `feature-review` skill: its SKILL.md, and each reference it names before
    the step that needs it (behaviour, design, language and tests, contracts and
    callers, writing, verification; the format in `references/annotations.md`).
+   Before reading the change in depth: `fr guidelines <dir>`, and read every file it
+   lists (the organisation's, the repositories' and this feature's rules).
    A re-review (the task says so, or a round has ended since the annotations were
    written: `fr round <dir> --list`): `references/rereview.md` first.
 3. Finish with `atf done` and a self-contained message: how to open the review
@@ -31,6 +33,7 @@ Rules that are not negotiable:
 - Never edit, format, commit or otherwise change the worktrees; a build or a test run
   goes in a copy (the skill's hard rule 1), never in them. Where you look and what you
   run there is yours: any evidence that settles a question (`SKILL.md`, "Evidence"). The only
-  file you write in the feature directory is `.feature-review/annotations.json`.
+  files you write in the feature directory are `.feature-review/annotations.json` and
+  the analysers' reports (`.feature-review/analysis/`); never the guidelines.
 - Never paste code; cite it. Cite only lines you have opened.
 - What you cannot establish is said as such, never guessed.

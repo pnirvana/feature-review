@@ -27,6 +27,10 @@ fr round <dir> --brief --json
 
 `fr round <dir> --list` shows when the round ended; in fr, `D` shows only what changed.
 
+Read `fr guidelines <dir>` again: the reviewer or the coordinator may have added a rule
+for this feature since. A rule new since the round applies to the changed hunks as
+usual; for the unchanged ones, only when the task asks for a pass over it.
+
 ## The annotations: keep what still holds, review what changed
 
 Start from the current `annotations.json` (the round's own file, as the agent before

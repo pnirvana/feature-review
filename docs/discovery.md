@@ -703,6 +703,28 @@ repeated fix rounds before the reviewer (churn, delay; what the re-review finds 
 the reviewer). A colleague's merge request is never changed: there the pass only
 proposes. Instructions: the skill's `references/rounds.md`, *The first pass*.
 
+### Guidelines: the team's rules, and the basic review (2026-12-04)
+
+The reviewer asked whether there is a step like a code-review agent's. There was none as
+such: the behaviour step describes what changed, and nothing asked for the defects in
+new code. A checklist of defects was considered and rejected: a capable model knows what
+a code review looks for, and a list mostly narrows it. Decided: one step in
+`behaviour.md` (review every changed line as a code reviewer would; a finding only with a
+concrete failure, no style), and the real gap, the **team's own rules**, as guidelines at
+four levels: organisation (`~/.config/feature-review/guidelines/`), the coding agents'
+(what the agents that wrote the change were told: Pi's `~/.pi/agent/AGENTS.md` and
+`APPEND_SYSTEM.md`, Copilot CLI's (`~/.copilot/`), Claude's, Codex's, …, and the `AGENTS.md` above the worktrees, which
+Pi loads from every parent directory), repository (what it already has: `AGENTS.md`,
+`CONTRIBUTING.md`, ADRs, a module's `AGENTS.md`, …) and feature
+(`<dir>/.feature-review/guidelines/`, `guidelines = [...]` in `feature-review.toml`).
+fr only finds them (`fr guidelines`); the agents read them. The coordinator writes the
+feature's before the prep agent starts, with the coding constraints it gave the
+implementing agents in their tasks (fr cannot see those, nor which agent definitions ran); the ask agent adds the reviewer's "for this
+feature, …"; the organisation's only on the reviewer's word. A finding resting on one
+says so (`found_by: "guideline: …"`); a guideline that contradicts the repository's
+practice is reported, not settled by the agent. Later, perhaps: the coordinator
+suggesting a rule from repeated dismissals (instructed, not built into fr).
+
 ### Still open
 
 - How a thread's place maps between GitLab (a position in a merge request's diff, per

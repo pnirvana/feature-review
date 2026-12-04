@@ -10,6 +10,7 @@ import { linksIn, resolveSection, unlinkedRefs } from './sections.mjs';
 import { parseDoc } from './md/parse.mjs';
 import { checkResolutions } from './resolutions.mjs';
 import { analysisGaps } from './analysis.mjs';
+import { guidelineGaps } from './guidelines.mjs';
 
 export const annotationsPath = (root) => path.join(root, STATE_DIR, 'annotations.json');
 export const MAX_REF_LINES = 60;
@@ -352,6 +353,7 @@ export async function checkAnnotations(ann, ws) {
 
   // the static analysis the prep agent runs (src/analysis.mjs): missing or out of date
   for (const m of analysisGaps(ws)) warn('analysis', m);
+  for (const m of guidelineGaps(ws)) warn('guidelines', m);
 
   return { errors, warnings, groups, ungrouped, multi, refs, ids, stale };
 }

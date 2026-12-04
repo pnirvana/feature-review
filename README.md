@@ -172,6 +172,31 @@ and tests, contracts and callers, then a verification pass that tries to refute 
 `writing.md` says where each result goes in fr's file. The skill uses
 the Agent Skills format, so harnesses other than Pi can load it too.
 
+### Guidelines: your team's rules
+
+Besides what a code review always looks for (the behaviour step reads every changed
+line for defects), the agent holds the change to the rules `fr guidelines <dir>` lists,
+plain Markdown at four levels; the narrower wins:
+
+| level | where | written by |
+|---|---|---|
+| organisation | `~/.config/feature-review/guidelines/*.md` | you, once: every review |
+| agents | what the coding agents that wrote the change are told: `~/.pi/agent/AGENTS.md` (or `CLAUDE.md`, `AGENTS.override.md`), `APPEND_SYSTEM.md`, Copilot CLI's `~/.copilot/copilot-instructions.md` and `~/.copilot/instructions/**/*.instructions.md` (`COPILOT_HOME`, and the folders in `COPILOT_CUSTOM_INSTRUCTIONS_DIRS`), `~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`, opencode's, Gemini's, and the `AGENTS.md` / `CLAUDE.md` in the feature directory and above it | you, for your agents |
+| repository | what the worktree has: `AGENTS.md`, `CLAUDE.md`, `CONTRIBUTING.md`, `.pi/APPEND_SYSTEM.md`, `.github/copilot-instructions.md`, `.github/instructions/**/*.instructions.md`, Cursor's, Junie's, Cline's rules, ADRs (`docs/adr/`), and a module's own `AGENTS.md` | the team, committed |
+| feature | `<dir>/.feature-review/guidelines/*.md`, and `guidelines = ["…"]` in `<dir>/feature-review.toml` (files or folders, relative to `<dir>`) | the coordinator, from the plan and your word; you |
+
+From the agents' files the prep agent takes only the rules about code (not how to
+commit or talk); a change that breaks a rule its authors were given is a finding even
+where the codebase does the same elsewhere. The coordinator writes the feature's rules,
+and the coding constraints it gave the implementing agents in their tasks, before it
+starts the prep agent
+(`references/rounds.md`, *Before the review is prepared*). Tell it, or the ask agent
+(`A`), "for this feature, …" and the rule goes there; a rule for every review goes to
+your folder only on your word. A finding that rests on a guideline says which, as
+*found by guideline: … § …* beside its badge. Leave out formatting and what the build's
+checks enforce already. `fr check` warns about a file `guidelines` names that is not
+there.
+
 ## Asking while you review
 
 `A` asks an agent about the line under the cursor. In the overview it asks about the

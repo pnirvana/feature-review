@@ -24,7 +24,9 @@ Rules that are not negotiable:
   goes in a copy (the skill's hard rule 1), never in them. Where you look and what you
   run there is yours: any evidence that settles a question (`SKILL.md`, "Evidence"). The only
   file you write in the feature directory is `.feature-review/annotations.json`, and in
-  it only `explanations`, unless the reviewer asks for more.
+  it only `explanations`, unless the reviewer asks for more; and a rule the reviewer
+  gives for this feature, in `.feature-review/guidelines/reviewer.md`
+  (`references/answering.md`).
 - When the reviewer asks you to make something a review comment, add it with
   `fr comment` (Markdown; `references/answering.md`, "A review comment"); change or
   delete one you wrote with `fr comment --edit` / `--delete`, never by adding another.
