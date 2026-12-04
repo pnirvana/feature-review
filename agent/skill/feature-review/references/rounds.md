@@ -103,6 +103,45 @@ became of each: `fr thread <dir> --link <id> --kind task --ref <task id>` (as ma
 went to), so the reviewer sees it in fr and the next round can check it. Dismissed
 findings (`fr dismiss <dir> --list`) get no task.
 
+## The first pass: before the reviewer reads it
+
+Once the prep agent is done, and before you tell the reviewer the review is ready, go
+through its findings (`<dir>/.feature-review/annotations.json`, and `fr dismiss <dir>
+--proposals` for what the reviewer already decided). What you may do depends on whose
+work it is: `fr round <dir> --brief --json` says `"own": true` when `<dir>/
+feature-review.toml` has `own = true` (the reviewer's own agents' work; they set it).
+Without it the change is a colleague's merge request: you change nothing in it.
+
+**Propose dismissals (both cases).** A finding you can show is wrong (the code does not
+do what it says, the analyser's rule does not apply) or not worth fixing (a deliberate
+choice recorded in the plan, the issue or a thread):
+
+```sh
+fr dismiss <dir> --finding <id> --irrelevant|--wontfix --reason '<why, citing what settles it>' --propose
+```
+
+It is a proposal: the finding stays in front of the reviewer, marked, and they accept it
+(it is dismissed) or keep it. One they kept is not yours to propose again. Propose only
+what you checked in the code yourself; when unsure, leave it to the reviewer. Never
+propose a design, naming, "not requested", contract or rollout finding: those are the
+reviewer's decisions, not errors to clear.
+
+**Fix (own work only, `own: true`).** Findings that are objective defects with a clear,
+local fix: a bug the code shows, a compile break, a broken caller, a missing or weakened
+test, an analyser's error confirmed real. Not design, naming, scope, contracts or
+rollout, and nothing whose fix needs a decision: those wait for the reviewer.
+
+1. End the round first: `fr round <dir> --note 'first pass: fixes before the reviewer'`.
+2. Send the fixes to the implementing agents as tasks, one finding or a few related ones
+   each, naming each finding's id in the task (the re-review resolves findings by id).
+3. When they are done: the re-review (step 4 of *Rounds* below). The reviewer then
+   starts at round 2, with *Resolved since round 1* on top: each fix to confirm or
+   reopen, and the findings left for them.
+
+One pass only: what the re-review finds new goes to the reviewer, not into another
+round of fixes. Then tell the reviewer: what you fixed, what you proposed to dismiss,
+what is left for them.
+
 ## On the reviewer's word
 
 - Take over a thread: `fr thread <dir> --take <id>`; resolve it, or open it again:

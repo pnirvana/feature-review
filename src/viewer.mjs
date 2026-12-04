@@ -8,7 +8,7 @@ import { loadWorkspace } from './workspace.mjs';
 import { changedSince, hunkSinceRound } from './rounds.mjs';
 import { resolutionsOf, markResolutions, setVerdict } from './resolutions.mjs';
 import { isMe, ownerOf, statusOf, nameOf, replyTo, editReply, deleteReply, setStatus, takeOver, needsMe } from './threads.mjs';
-import { readState, update, setMarks, addComment, editComment, deleteComment, addQuestion, pendingQuestions, deleteExplanation, deleteQuestion, withReviewerState, setThreads, markDismissed, dismissFinding, DISMISS_HOW } from './state.mjs';
+import { readState, update, setMarks, addComment, editComment, deleteComment, addQuestion, pendingQuestions, deleteExplanation, deleteQuestion, withReviewerState, setThreads, markDismissed, dismissFinding, DISMISS_HOW, acceptProposal, rejectProposal } from './state.mjs';
 import crypto from 'node:crypto';
 import { resolveSection } from './sections.mjs';
 import { sectionRows, buildRows, highlightFiles, fid, unitsOf, readingOrder, groupFoldId, UNGROUPED, LAYERS, proseText } from './rows.mjs';
@@ -53,6 +53,8 @@ const HELP = [
   'x               on a finding of the agent\'s: dismiss it, w won\'t fix (a deliberate choice) or n not relevant (the',
   '                agent was wrong: also feedback), then why; it is not shown again, and one like it comes folded',
   '                (fr dismiss --list shows them, --undo brings one back)',
+  'R · x k         on a finding whose dismissal the coordinator proposed: accept it (dismissed) · keep it (why: for',
+  '                the coordinator; it is not proposed again); x also offers a (accept)',
   'o               open the line in $EDITOR',
   'p               peek: the code a note points at (its citations, files and types named in it) and the',
   '                parts of the review it links to (a finding, a group, an overview entry, a hunk id), in a pane',
@@ -350,7 +352,7 @@ export async function runViewer({ hlBudget = 40_000, feedbackFile = feedbackPath
     if (ui.dm) {
       const f = ui.dm.f;
       return [
-        [[' dismiss the finding ', 'bold yellow'], [String(f.kind ?? 'finding'), 'bold'], ["   w won't fix (a deliberate choice)   n not relevant (the agent was wrong)", ''], ['   esc cancel', 'dim']],
+        [[' dismiss the finding ', 'bold yellow'], [String(f.kind ?? 'finding'), 'bold'], ["   w won't fix (a deliberate choice)   n not relevant (the agent was wrong)", ''], ...(f.$proposed ? [['   a accept the proposal   k keep it', 'cyan']] : []), ['   esc cancel', 'dim']],
         [[' ', ''], [`│ ${String(f.note ?? '').replace(/\s+/g, ' ').trim()}`, 'gray']],
       ];
     }
@@ -1111,6 +1113,8 @@ export async function runViewer({ hlBudget = 40_000, feedbackFile = feedbackPath
   function resolveAt() {
     const r = ui.rows[ui.cur];
     if (r?.resolution) return verdictAt(r.resolution, 'confirmed');
+    // a finding whose dismissal the coordinator proposed: accepted
+    if (r?.kind === 'note' && r.src?.$proposed && ui.ann?.ann?.findings?.includes(r.src)) return decideProposal(r, 'accept');
     const c = r?.comment && ui.st.comments.find((x) => x.id === r.comment);
     if (!c) return flash('R resolves a thread: put the cursor on one (]c: the next one)', 'yellow');
     if (c.resolvable === false) return flash('a single comment on GitLab, not a thread: nothing to resolve', 'yellow');
@@ -1294,11 +1298,35 @@ export async function runViewer({ hlBudget = 40_000, feedbackFile = feedbackPath
     }
     return t;
   }
+  /** The reviewer's word on a dismissal the coordinator proposed: accept (dismissed) or reject (kept). */
+  function decideProposal(row, verdict, reason = '') {
+    const key = row.src.$proposed.key;
+    const at = ui.rows.slice(0, ui.cur).findLastIndex((x) => x.hunk === row.hunk && (x.kind === 'code' || x.kind === 'hunk'));
+    let d = null;
+    keepInPlace(at >= 0 ? at : ui.cur, () => {
+      if (!save((st) => (verdict === 'accept' ? (d = acceptProposal(st, key, ui.ann.ann.findings).d) : rejectProposal(st, key, reason)))) return;
+      markDismissed(ui.ann.ann, ui.st);
+    });
+    if (verdict === 'accept' && d) {
+      try {
+        dismissalFeedback(feedbackFile, d, ui.ws.root);
+      } catch {}
+      flash(`dismissed, as proposed · fr dismiss --undo ${d.id ?? d.hash} brings it back`);
+    } else if (verdict === 'reject') flash('kept: it is not proposed again');
+  }
+
   // ---------- dismissing a finding (discovery §15) ----------
   /** After x on a finding: w won't fix, n not relevant, then why; saved in the review state. */
   function dismissKey(k) {
     const how = { w: 'wontfix', 1: 'wontfix', n: 'irrelevant', 2: 'irrelevant' }[k];
     if (k === '\x1b' || k === 'q' || k === 'x') return void ((ui.dm = null), draw());
+    // a proposed dismissal: a accepts it, k keeps the finding (and why)
+    if ((k === 'a' || k === 'k') && ui.dm.f.$proposed) {
+      const row = ui.dm.row;
+      ui.dm = null;
+      if (k === 'a') return decideProposal(row, 'accept');
+      return ask({ label: 'keep it · why (for the coordinator, optional): ', multiline: false, onSubmit: (why) => decideProposal(row, 'reject', why), onCancel: () => flash('nothing decided', 'dim') });
+    }
     if (!how) return;
     const { f, row } = ui.dm;
     ui.dm = null;

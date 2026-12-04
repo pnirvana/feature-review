@@ -689,6 +689,20 @@ Not tied to the order: the prep skill's hard rule on builds and test runs (in a 
 not forbidden), and a line in the skill that any source of evidence is welcome
 (pipelines, test results, threads, test runs), said as such in the finding.
 
+### The coordinator's first pass (2026-12-04)
+
+The reviewer asked whether the coordinator could act on the findings before they read
+them. Decided: it may **propose** dismissals (any review: no code changes; the reviewer
+accepts or keeps each, a kept one is not proposed again; `fr dismiss --propose`,
+`st.proposals`), and on the reviewer's **own** agents' work (`own = true` in
+`feature-review.toml`, set by them; never guessed) also **fix** objective defects in one
+pass: a round ended, tasks to the implementing agents, the re-review's resolutions. Design,
+naming, scope, contracts and rollout stay the reviewer's. Rejected: the coordinator
+dismissing on its own (self-review bias: a wrong dismissal hides a real bug), and
+repeated fix rounds before the reviewer (churn, delay; what the re-review finds goes to
+the reviewer). A colleague's merge request is never changed: there the pass only
+proposes. Instructions: the skill's `references/rounds.md`, *The first pass*.
+
 ### Still open
 
 - How a thread's place maps between GitLab (a position in a merge request's diff, per

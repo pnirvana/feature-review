@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { loadWorkspace } from '../src/workspace.mjs';
-import { readState, withReviewerState, setThreads, setReview, update, addComment, editComment, deleteComment, commentPlace, questionPlace, locate, dismissFinding, restoreFinding, dismissalOf, DISMISS_HOW } from '../src/state.mjs';
+import { readState, withReviewerState, setThreads, setReview, update, addComment, editComment, deleteComment, commentPlace, questionPlace, locate, dismissFinding, restoreFinding, dismissalOf, DISMISS_HOW, proposeDismissal, acceptProposal, rejectProposal, findingHash } from '../src/state.mjs';
 import { buildRows, highlightFiles } from '../src/rows.mjs';
 import { annotationsPath, readAnnotations, checkAnnotations, unitIds, hunkRange, stamp } from '../src/annotations.mjs';
 import { fit, plain } from '../src/md/term.mjs';
@@ -47,6 +47,11 @@ const USAGE = `usage: fr [dir] [options]          the viewer (or --print)
        fr dismiss [dir] --undo <id> | --list [--json]
                                     a finding dismissed (it is not shown, and one like
                                     it is folded); undo it; the dismissed findings
+       fr dismiss [dir] --finding <id|#n> --wontfix | --irrelevant --reason R --propose [--by B]
+                                    the coordinator proposes it: the finding stays shown,
+                                    marked, until the reviewer accepts or rejects it
+       fr dismiss [dir] --proposals [--json] | --accept <id> | --reject <id> [--reason R]
+                                    the proposals and the reviewer's decisions; decide one
 
 <dir> (default: the current directory) is a parent directory with one git worktree
 per service, or a single worktree. Each worktree is compared from its merge base with
@@ -85,6 +90,11 @@ options:
   --irrelevant      with dismiss: the agent was wrong (also recorded as feedback: wrong)
   --reason R        with dismiss: why, in a sentence
   --undo ID         with dismiss: show that finding again (its id, or the key --list shows)
+  --propose         with dismiss --finding: a proposal for the reviewer, not a dismissal
+  --by B            with --propose: who proposes it (default: coordinator)
+  --proposals       with dismiss: the dismissals proposed, and what the reviewer decided
+  --accept ID       with dismiss: the reviewer accepts a proposal (the finding is dismissed)
+  --reject ID       with dismiss: the reviewer rejects it (the finding stays; not proposed again)
   --json            with hunks, check, feedback, the lists and round --brief: JSON
   -h, --help        this help
 
@@ -134,6 +144,11 @@ try {
       reopen: { type: 'string' },
       confirm: { type: 'string' },
       brief: { type: 'boolean' },
+      propose: { type: 'boolean' },
+      by: { type: 'string' },
+      proposals: { type: 'boolean' },
+      accept: { type: 'string' },
+      reject: { type: 'string' },
       help: { type: 'boolean', short: 'h' },
     },
   });
@@ -433,13 +448,15 @@ async function round() {
     const n = st.rounds?.length ?? 0;
     const { ann } = readAnnotations(ws.root);
     const b = brief(ws, st, { changed: n ? changedSince(ws, st, n) : new Set(), ids: unitIds(ws), current: Array.isArray(ann?.findings) ? ann.findings : [] });
+    b.own = Boolean(ws.manifest?.own); // the reviewer's own agents' work (references/rounds.md, the first pass)
     if (o.json) return console.log(JSON.stringify(b, null, 2));
-    if (!b.round) return console.log(b.note);
+    if (!b.round) return console.log(`${b.note}${b.own ? '\nown work: the coordinator may fix findings before the reviewer reads them' : ''}`);
     const out = [`round ${b.now}: looking back at round ${b.round} (ended ${b.ended.slice(0, 16).replace('T', ' ')}${b.note ? `, ${b.note}` : ''}); its annotations: ${b.annotations}`];
     out.push(`changed since: ${b.changed.length ? b.changed.join(' ') : 'nothing'}`, `unchanged: ${b.unchanged.length} hunk(s)`);
     out.push(`findings of round ${b.round}: ${b.findings.length}`);
     for (const f of b.findings) out.push(`    ${f.id ?? '(no id)'}  ${f.kind ?? 'finding'}${f.dismissed ? '  (dismissed)' : ''}${f.stillListed ? '  (still in the annotations)' : ''}`);
     out.push(`dismissed: ${b.dismissed.length}`, `threads to answer: ${b.threads.length}`);
+    if (b.own) out.push('own work: the coordinator may fix findings before the reviewer reads them');
     for (const t of b.threads) out.push(`    ${t.id}  ${t.author}, ${t.status}${t.file ? `  ${t.repo}/${t.file}:${t.line ?? ''}` : `  ${t.repo ?? ''} (the merge request)`}: ${String(t.text).split('\n')[0].slice(0, 70)}`);
     if (b.verdicts.length) out.push(`the reviewer's verdicts: ${b.verdicts.map((v) => `${v.key} ${v.verdict}${v.reason ? ` (${v.reason})` : ''}`).join('; ')}`);
     return console.log(out.join('\n'));
@@ -458,10 +475,34 @@ async function round() {
  */
 async function dismiss() {
   const ws = await loadWorkspace(dir);
-  const modes = ['finding', 'undo', 'list'].filter((k) => o[k] != null);
-  if (modes.length !== 1) throw new Error('dismiss: give one of --finding <id|#n> (with --wontfix or --irrelevant), --undo <id>, --list');
+  const modes = ['finding', 'undo', 'list', 'proposals', 'accept', 'reject'].filter((k) => o[k] != null);
+  if (modes.length !== 1) throw new Error('dismiss: give one of --finding <id|#n> (with --wontfix or --irrelevant), --undo <id>, --list, --proposals, --accept <id>, --reject <id>');
   const { ann } = readAnnotations(ws.root);
   const findings = Array.isArray(ann?.findings) ? ann.findings : [];
+  if (o.proposals) {
+    const list = (readState(ws.root).proposals ?? []).map((p) => {
+      const i = findings.findIndex((f) => f && findingHash(f) === p.hash);
+      return { key: p.id ?? p.hash, state: p.state, how: p.how, reason: p.reason, by: p.by, at: p.at, ...(p.decided ? { decided: p.decided } : {}), now: i >= 0 ? 'in the file' : 'changed or gone from the file', finding: p.finding };
+    });
+    if (o.json) return console.log(JSON.stringify(list, null, 2));
+    if (!list.length) return console.log('no dismissals proposed');
+    for (const p of list) {
+      const r = p.finding?.ref;
+      const st = p.state === 'proposed' ? 'waiting for the reviewer' : p.state === 'accepted' ? 'accepted: dismissed' : `rejected: kept${p.decided?.reason ? ` (${p.decided.reason})` : ''}`;
+      console.log(`${p.key}  ${st}\n    ${DISMISS_HOW[p.how]}: ${p.reason}  (by ${p.by})\n    ${p.finding?.kind ?? 'finding'}${r?.repo ? ` at ${r.repo}/${r.file}${r.lines ? `:${r.side === 'old' ? '-' : ''}${r.lines}` : ''}` : ''}  (${p.now})`);
+    }
+    return;
+  }
+  if (o.accept) {
+    let r;
+    update(ws.root, (st) => (r = acceptProposal(st, o.accept, findings)));
+    dismissalFeedback(feedbackPath(process.env, set['feedback.file']), r.d, ws.root, 'cli');
+    return console.log(`accepted: finding ${o.accept} dismissed (${DISMISS_HOW[r.d.how]}: ${r.d.reason})`);
+  }
+  if (o.reject) {
+    update(ws.root, (st) => rejectProposal(st, o.reject, o.reason ?? ''));
+    return console.log(`rejected: finding ${o.reject} stays${o.reason ? ` (${o.reason})` : ''}`);
+  }
   if (o.list) {
     const list = (readState(ws.root).dismissed ?? []).map((d) => {
       // still in the annotation file as it was, or like it, or gone
@@ -492,6 +533,11 @@ async function dismiss() {
   if (!f) throw new Error(`dismiss: no finding ${o.finding} in the annotation file (its id, or #n: its place among the findings, from 1)`);
   const checked = await checkAnnotations(ann, ws);
   const code = checked.refs.get(f.ref)?.code?.slice(0, 40).map((x) => x.s) ?? null;
+  if (o.propose) {
+    let p;
+    update(ws.root, (st) => (p = proposeDismissal(st, f, how, o.reason ?? '', o.by ?? 'coordinator', code)));
+    return console.log(`proposed: dismiss ${f.id ? `finding ${f.id}` : `finding #${findings.indexOf(f) + 1}`} (${DISMISS_HOW[how]}: ${p.reason}); the reviewer decides`);
+  }
   let d;
   update(ws.root, (st) => (d = dismissFinding(st, f, how, o.reason ?? '', code)));
   dismissalFeedback(feedbackPath(process.env, set['feedback.file']), d, ws.root, 'cli');

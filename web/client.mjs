@@ -506,7 +506,7 @@ export default function mount(host, atf) {
     const fine = [];
     list(a, 'findings').forEach((f, i) => {
       if (f?.$dismissed) return; // under Dismissed
-      flagged.push({ kind: 'finding', i, id: `finding:${i}`, label: firstLine(f?.note) || human(f?.kind), attn: f?.$like || f?.severity === 'low' ? 'low' : f?.severity === 'high' ? 'high' : 'medium', rating: f?.severity && badge(f.severity, RISK[f.severity]), badges: [kindTag('finding', f?.kind), f?.$like && badge('like one dismissed', 'fr-b-info')], ...(f?.$like ? { tip: likeText(f.$like) } : {}), ...progress(resOf(f?.ref)?.units ?? []) });
+      flagged.push({ kind: 'finding', i, id: `finding:${i}`, label: firstLine(f?.note) || human(f?.kind), attn: f?.$like || f?.severity === 'low' ? 'low' : f?.severity === 'high' ? 'high' : 'medium', rating: f?.severity && badge(f.severity, RISK[f.severity]), badges: [kindTag('finding', f?.kind), f?.$like && badge('like one dismissed', 'fr-b-info'), f?.$proposed && badge('dismissal proposed', 'fr-b-info')], ...(f?.$like ? { tip: likeText(f.$like) } : f?.$proposed ? { tip: `${f.$proposed.by} proposes to dismiss it: ${DISMISS[f.$proposed.how] ?? f.$proposed.how}, ${f.$proposed.reason} (R accepts it)` } : {}), ...progress(resOf(f?.ref)?.units ?? []) });
     });
     list(a, 'contracts').forEach((c, i) => {
       const x = { kind: 'contract', i, id: `contract:${i}`, label: c?.name ?? '?', attn: { no: 'high', unclear: 'medium', yes: 'low' }[c?.compatible] ?? 'medium', rating: c?.compatible && badge(c.compatible === 'yes' ? 'compatible' : c.compatible === 'no' ? 'incompatible' : 'compatible?', RISK[c.compatible]), badges: [kindTag('contract')] };
@@ -1460,7 +1460,7 @@ export default function mount(host, atf) {
       'div',
       { class: `${calloutClass(c)}${c.like ? ' fr-like fr-folded' : ''}` },
       el('div', { class: 'fr-callout-head' }, badge(c.label), like ? [' ', like] : null, c.found_by ? el('span', { class: 'meta' }, ` found by ${c.found_by}`) : null, el('span', { class: 'fr-grow' }), open, askLink((a) => askOnNote(a, c.key, { side: c.side, n: c.to })), finding ? dismissButton(c.anchor.i) : null, fbButton(() => ({ about: c.about ?? `${c.source}:note`, line: { side: c.side, n: c.to } }))),
-      el('div', { class: 'fr-callout-body' }, c.question ? el('div', { class: 'fr-question' }, el('span', { class: 'fr-q' }, 'Q'), ' ', c.question) : null, c.md ? md(c.text) : el('div', { class: 'fr-text' }, c.text), c.ref ? refBlock(c.ref) : null, finding ? resolutionBox(resolutionOfFinding(c.anchor.i)) : null),
+      el('div', { class: 'fr-callout-body' }, c.question ? el('div', { class: 'fr-question' }, el('span', { class: 'fr-q' }, 'Q'), ' ', c.question) : null, c.md ? md(c.text) : el('div', { class: 'fr-text' }, c.text), c.ref ? refBlock(c.ref) : null, finding ? resolutionBox(resolutionOfFinding(c.anchor.i)) : null, finding ? dismissBanner({ $proposed: list(A(), 'findings')[c.anchor.i]?.$proposed }) : null),
     );
     return box;
   }
@@ -2380,13 +2380,39 @@ export default function mount(host, atf) {
       f ? refBlock(res, f.ref) : null,
     );
   }
-  /** What the reviewer decided about a finding: dismissed (with a way back), or like one dismissed. */
+  /** What the reviewer decided about a finding: dismissed (with a way back), or like one dismissed; or a dismissal proposed, to decide. */
   function dismissBanner(f) {
+    const p = f?.$proposed;
+    if (p)
+      return el(
+        'div',
+        { class: 'fr-dismissed fr-proposed' },
+        el('b', {}, `${p.by === 'coordinator' ? 'The coordinator' : p.by} proposes to dismiss it: ${DISMISS[p.how] ?? p.how}`),
+        p.reason ? ` · ${p.reason}` : '',
+        el('span', { class: 'fr-grow' }),
+        el('button', { class: 'btn', title: 'accept: the finding is dismissed (R)', onclick: () => decideProposal(p.key, 'accept') }, 'Dismiss it'),
+        el('button', { class: 'btn', title: 'reject: the finding stays, and is not proposed again (x, then k)', onclick: (e) => keepField(e.currentTarget, p.key) }, 'Keep it'),
+      );
     const d = f?.$dismissed;
     if (d)
       return el('div', { class: 'fr-dismissed' }, el('b', {}, `Dismissed: ${DISMISS[d.how] ?? d.how}`), d.reason ? ` · ${d.reason}` : '', el('span', { class: 'meta' }, ` · ${String(d.at ?? '').slice(0, 10)}`), el('span', { class: 'fr-grow' }), el('button', { class: 'btn', onclick: () => undoDismiss(d.key) }, 'Show again'));
     if (f?.$like) return el('div', { class: 'fr-dismissed fr-like-note' }, likeText(f.$like), el('span', { class: 'fr-grow' }), el('button', { class: 'btn', onclick: () => select(`dismissed:${f.$like.key}`) }, 'The one dismissed'));
     return null;
+  }
+  /** The reviewer's word on a proposed dismissal: accept (dismissed) or reject (kept), with why. */
+  async function decideProposal(key, verdict, reason = '') {
+    const r = await post('proposal', { key, verdict, reason });
+    if (!r) return;
+    atf.toast(verdict === 'accept' ? 'dismissed, as proposed' : 'kept: it is not proposed again');
+    const i = list(A(), 'findings').findIndex((f) => f?.$proposed?.key === key);
+    if (verdict === 'accept' && i >= 0 && sel === `finding:${i}`) select(`dismissed:${r.key}`);
+    else redrawKeep();
+  }
+  /** Keep it: why (optional), for the coordinator; ⏎ sends. */
+  function keepField(btn, key) {
+    const why = el('input', { class: 'fr-input', placeholder: 'Why keep it (optional, for the coordinator); Enter', onkeydown: (e) => (e.stopPropagation(), e.key === 'Enter' ? decideProposal(key, 'reject', why.value) : e.key === 'Escape' ? why.replaceWith(btn) : null) });
+    btn.replaceWith(why);
+    why.focus();
   }
   async function undoDismiss(key) {
     const d = (M().state.dismissed ?? []).find((x) => x.key === key);
@@ -2421,8 +2447,10 @@ export default function mount(host, atf) {
       reason.focus();
     };
     const row = el('div', { class: 'fr-pop-note', hidden: true }, reason, el('button', { class: 'btn', onclick: send }, 'Dismiss'));
+    const prop = f.$proposed;
     pop.replaceChildren(
       el('div', { class: 'fr-pop-head meta' }, `dismiss the finding: ${human(f.kind || 'finding')}`),
+      prop ? el('div', { class: 'fr-pop-note meta' }, `proposed by ${prop.by}: ${DISMISS[prop.how] ?? prop.how}, ${prop.reason} · `, el('button', { class: 'btn', onclick: () => (closePop(), decideProposal(prop.key, 'accept')) }, el('kbd', {}, 'a'), ' accept'), ' ', el('button', { class: 'btn', onclick: () => (closePop(), decideProposal(prop.key, 'reject')) }, el('kbd', {}, 'k'), ' keep it')) : null,
       el('div', { class: 'fr-pop-verdicts' }, el('button', { class: 'btn fr-verdict', dataset: { v: 'wontfix' }, title: 'a deliberate choice not to fix it', onclick: () => choose('wontfix') }, el('kbd', {}, 'w'), " won't fix"), el('button', { class: 'btn fr-verdict', dataset: { v: 'irrelevant' }, title: 'the agent was wrong (also recorded as feedback: wrong)', onclick: () => choose('irrelevant') }, el('kbd', {}, 'n'), ' not relevant')),
       row,
       el('div', { class: 'meta fr-pop-foot' }, 'It is not shown again; one like it, in a later round, comes folded. Dismissed: in the list, to bring it back.'),
@@ -2432,6 +2460,7 @@ export default function mount(host, atf) {
       if (e.key === 'Escape') return e.preventDefault(), closePop(), detail.focus();
       // (an on… handler that returns false cancels the key: the field would take no text)
       if (e.target === reason) return void (e.key === 'Enter' && (e.preventDefault(), send()));
+      if (prop && (e.key === 'a' || e.key === 'k')) return e.preventDefault(), closePop(), decideProposal(prop.key, e.key === 'a' ? 'accept' : 'reject');
       const v = { w: 'wontfix', n: 'irrelevant' }[e.key];
       if (v) e.preventDefault(), choose(v);
     };
@@ -3130,6 +3159,7 @@ export default function mount(host, atf) {
     ['!', 'feedback on the hunk: helped, missing, wrong'],
     ['D', 'since the last round ended (fr round): only the hunks changed open, the rest folded (Since round n in the bar); D again: everything'],
     ['d', 'on a hunk: compare it with the last round instead of the base, only what changed since (base · round n in its head); again: the round before, … then the base'],
+    ['R · x k', 'on a finding whose dismissal the coordinator proposed: accept it (dismissed) · keep it (it is not proposed again); also Dismiss it / Keep it on it'],
     ['x', 'on a finding (its note, or its page): dismiss it, w won’t fix (a deliberate choice) or n not relevant (the agent was wrong: also feedback), then why; it is not shown again, one like it comes folded. Dismissed, in the list: bring one back'],
     ['A', 'ask the agent at the cursor: a line of code, a note, a line of text (shown under its paragraph)'],
     ['p', 'peek at what the cursor’s line points at (a line of code: its whole file); in the peek: n N or 1-9 another place, ⏎ go there, o editor, esc close. A link or a cited place: click it (⌘-click a link: go there)'],
@@ -3306,6 +3336,12 @@ export default function mount(host, atf) {
         const uu = hk && unitMap.get(hk.dataset.unit);
         if (uu?.h) nextCompare(hk.dataset.unit);
         else atf.toast('d works on a hunk: put the cursor in one');
+      }
+      else if (e.key === 'R') {
+        const i = findingAtCursor();
+        const p = i != null && list(A(), 'findings')[i]?.$proposed;
+        if (p) decideProposal(p.key, 'accept');
+        else atf.toast('R accepts a dismissal the coordinator proposed: put the cursor on such a finding');
       }
       else if (e.key === 'x') {
         const i = findingAtCursor();

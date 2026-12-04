@@ -9,7 +9,7 @@ import { STATE_DIR, parsePatch } from '../src/workspace.mjs';
 import { hunkSinceRound } from '../src/rounds.mjs';
 import { resolutionsOf, setVerdict } from '../src/resolutions.mjs';
 import crypto from 'node:crypto';
-import { readState, update, setMarks, addComment, editComment, deleteComment, addQuestion, deleteQuestion, deleteExplanation, explanationId, dismissFinding, restoreFinding, DISMISS_HOW } from '../src/state.mjs';
+import { readState, update, setMarks, addComment, editComment, deleteComment, addQuestion, deleteQuestion, deleteExplanation, explanationId, dismissFinding, restoreFinding, DISMISS_HOW, acceptProposal, rejectProposal } from '../src/state.mjs';
 import { readAnnotations } from '../src/annotations.mjs';
 import { isMe, replyTo, editReply, deleteReply, setStatus, takeOver } from '../src/threads.mjs';
 import { askSession, sessionFile, placeText } from '../src/agent.mjs';
@@ -345,6 +345,32 @@ export default function routes(atf, { feedbackFile = null } = {}) {
         atf.log(`feature-review: feedback not recorded: ${e.message}`);
       }
       return { ...out, key: d.id ?? d.hash };
+    },
+    /**
+     * POST proposal {root, key, verdict: 'accept' | 'reject', reason?}: the reviewer decides
+     * a dismissal the coordinator proposed: accepted, the finding is dismissed (as if they
+     * had); rejected, it stays, and is not proposed again.
+     */
+    'POST proposal': (q, { root, key, verdict, reason } = {}) => {
+      const dir = reviewDir(root);
+      if (verdict !== 'accept' && verdict !== 'reject') throw bad('verdict: accept or reject');
+      const findings = changes.get(dir)?.checked?.ann?.findings ?? readAnnotations(dir).ann?.findings ?? [];
+      let d = null;
+      const out = change(root, (st) => {
+        try {
+          if (verdict === 'accept') d = acceptProposal(st, str(key, 'key'), findings).d;
+          else rejectProposal(st, str(key, 'key'), typeof reason === 'string' ? reason.slice(0, 2000) : '');
+        } catch (e) {
+          throw bad(e.message);
+        }
+      });
+      if (d)
+        try {
+          dismissalFeedback(feedbackFile, d, dir, 'web');
+        } catch (e) {
+          atf.log(`feature-review: feedback not recorded: ${e.message}`);
+        }
+      return { ...out, ...(d ? { key: d.id ?? d.hash } : {}) };
     },
     /** POST dismiss-undo {root, key}: a dismissed finding shown again. */
     'POST dismiss-undo': (q, { root, key } = {}) => change(root, (st) => {

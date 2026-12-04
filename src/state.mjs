@@ -205,7 +205,7 @@ function citedSpan(ref) {
  * (a sentence), code: the lines it cited, as they read now (so a later round can tell
  * whether they changed). A finding dismissed again replaces its dismissal. → the record.
  */
-export function dismissFinding(st, f, how, reason = '', code = null) {
+export function dismissFinding(st, f, how, reason = '', code = null, extra = {}) {
   if (!DISMISS_HOW[how]) throw new Error(`dismiss: ${how}: use ${Object.keys(DISMISS_HOW).join(' or ')}`);
   const hash = findingHash(f);
   const d = {
@@ -217,11 +217,71 @@ export function dismissFinding(st, f, how, reason = '', code = null) {
     ...(code ? { code } : {}),
     at: new Date().toISOString(),
     round: (st.rounds?.length ?? 0) + 1,
+    ...extra,
   };
   st.dismissed = (st.dismissed ?? []).filter((x) => x.hash !== hash && !(d.id && x.id === d.id));
   st.dismissed.push(d);
   return d;
 }
+
+// ---------- dismissals proposed (by the coordinator), for the reviewer to decide ----------
+// The coordinator triages the findings before the reviewer reads them: it may propose a
+// dismissal, never make one. A proposal does not hide the finding: the reviewer accepts it
+// (then it is dismissed, as if they had) or rejects it (the finding stays; the same finding
+// is not proposed again). Kept in st.proposals: {hash, id?, how, reason, by, at, round,
+// finding, code?, state: 'proposed' | 'accepted' | 'rejected', decided?: {at, reason?}}.
+
+/** Propose dismissing a finding (f: as in the annotation file). → the proposal. */
+export function proposeDismissal(st, f, how, reason, by = 'coordinator', code = null) {
+  if (!DISMISS_HOW[how]) throw new Error(`dismiss: ${how}: use ${Object.keys(DISMISS_HOW).join(' or ')}`);
+  const why = String(reason ?? '').trim();
+  if (!why) throw new Error('dismiss --propose: say why (--reason): the reviewer decides on it');
+  const hash = findingHash(f);
+  if ((st.dismissed ?? []).some((d) => d.hash === hash)) throw new Error('dismiss --propose: the reviewer dismissed this finding already');
+  const prev = (st.proposals ?? []).find((x) => x.hash === hash && x.state === 'rejected');
+  if (prev) throw new Error(`dismiss --propose: the reviewer kept this finding${prev.decided?.reason ? ` (${prev.decided.reason})` : ''}: don't propose it again`);
+  const p = {
+    hash,
+    ...(f?.id ? { id: String(f.id) } : {}),
+    how,
+    reason: why,
+    by: String(by || 'coordinator'),
+    finding: { kind: f?.kind ?? null, severity: f?.severity ?? null, note: f?.note ?? '', ref: f?.ref ?? null },
+    ...(code ? { code } : {}),
+    at: new Date().toISOString(),
+    round: (st.rounds?.length ?? 0) + 1,
+    state: 'proposed',
+  };
+  st.proposals = (st.proposals ?? []).filter((x) => !(x.state === 'proposed' && (x.hash === hash || (p.id && x.id === p.id))));
+  st.proposals.push(p);
+  return p;
+}
+
+const pendingProposal = (st, key) => (st.proposals ?? []).find((x) => x.state === 'proposed' && (x.hash === key || (x.id && x.id === key)));
+
+/** The reviewer accepts a proposal (key: the finding's id or hash; findings: the annotation file's). → {p, d} (d: the dismissal). */
+export function acceptProposal(st, key, findings = []) {
+  const p = pendingProposal(st, key);
+  if (!p) throw new Error(`no dismissal proposed for ${key} (fr dismiss --proposals)`);
+  const f = findings.find((x) => x && findingHash(x) === p.hash);
+  if (!f) throw new Error('the finding changed since the proposal (the agent rewrote it): decide on it as it is now');
+  const d = dismissFinding(st, f, p.how, p.reason, p.code ?? null, { proposedBy: p.by });
+  p.state = 'accepted';
+  p.decided = { at: d.at };
+  return { p, d };
+}
+
+/** The reviewer rejects a proposal: the finding stays, and is not proposed again. → the proposal. */
+export function rejectProposal(st, key, reason = '') {
+  const p = pendingProposal(st, key);
+  if (!p) throw new Error(`no dismissal proposed for ${key} (fr dismiss --proposals)`);
+  p.state = 'rejected';
+  p.decided = { at: new Date().toISOString(), ...(String(reason ?? '').trim() ? { reason: String(reason).trim() } : {}) };
+  return p;
+}
+
+/** The pending proposal for a finding as it stands (its content), or null. */
+export const proposalOf = (st, f) => (f ? ((st?.proposals ?? []).find((x) => x.state === 'proposed' && x.hash === findingHash(f)) ?? null) : null);
 
 /** Undo a dismissal (key: the finding's id or its hash) → the record removed, or null. */
 export function restoreFinding(st, key) {
@@ -249,7 +309,7 @@ export function dismissalOf(st, f) {
 }
 
 /** What a view shows of a dismissal: {how, reason, at, key}. */
-export const dismissalShown = (d) => ({ how: d.how, reason: d.reason, at: d.at, key: d.id ?? d.hash });
+export const dismissalShown = (d) => ({ how: d.how, reason: d.reason, at: d.at, key: d.id ?? d.hash, ...(d.proposedBy ? { proposedBy: d.proposedBy } : {}) });
 
 /**
  * Marks the annotations' findings with the reviewer's dismissals (ann is changed in
@@ -262,8 +322,11 @@ export function markDismissed(ann, st) {
     if (!f || typeof f !== 'object') continue;
     delete f.$dismissed;
     delete f.$like;
+    delete f.$proposed;
     const m = dismissalOf(st, f);
     if (m) f[m.exact ? '$dismissed' : '$like'] = dismissalShown(m.d);
+    const p = !m?.exact && proposalOf(st, f);
+    if (p) f.$proposed = { how: p.how, reason: p.reason, by: p.by, at: p.at, key: p.id ?? p.hash };
   }
   return ann;
 }

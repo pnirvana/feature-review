@@ -381,6 +381,7 @@ explain what fr has verified.
 | `c` · `R` on a comment or thread | reply · resolve it, or open it again (the owner resolves: on someone else's, `R` twice takes it over); `space` opens a resolved one; see "Threads and the merge requests" |
 | `R` · `x` on a resolution | confirm it · reopen it (then why); again: taken back; see "Rounds of review" |
 | `x` on a finding | dismiss it: `w` won't fix (a deliberate choice) · `n` not relevant (the agent was wrong), then why; see "Dismissing a finding" |
+| `R` · `x` `k` on a finding the coordinator proposed to dismiss | accept the proposal (dismissed) · keep the finding (not proposed again); see "The coordinator's first pass" |
 | `o` | open the line in `$EDITOR` |
 | `p` | peek at the code a note points at, in a pane below; see "Peeking at what a note cites" |
 | `A` | ask the agent beside fr about the line under the cursor (in the overview: the entry under it; in the Questions tab: the whole change); see "Asking while you review" |
@@ -537,6 +538,32 @@ fr dismiss <dir> --undo <id>                                # show it again
 ```
 
 The coordinator or the ask agent can dismiss one on your word the same way.
+
+### The coordinator's first pass
+
+Before you read a review, the coordinator goes through its findings (its instructions:
+the skill's `references/rounds.md`, *The first pass*). It may **propose** a dismissal,
+never make one: the finding stays in front of you, with the reason, marked *dismissal
+proposed* in *To check* and on its note. `R` (or *Dismiss it*) accepts it: it is
+dismissed, as if you had, saying who proposed it. *Keep it* (or `x` then `k`) rejects it,
+with why if you like: it stays, and is not proposed again. `x` then `a` also accepts.
+
+On your **own** agents' work, it also **fixes** the objective defects (a bug the code
+shows, a compile break, a broken caller, a weak test, an analyser's error confirmed real)
+before you see them: it ends a round, sends the fixes to the implementing agents, and the
+re-review writes how each was resolved. You start at round 2, with *Resolved since round
+1* on top. Design, naming, scope, contracts and rollout stay yours. Mark a feature as
+your own work in `<dir>/feature-review.toml`:
+
+```toml
+own = true    # the coordinator may fix findings before you read them; without it (a colleague's merge request) it only proposes
+```
+
+```sh
+fr dismiss <dir> --finding <id> --wontfix --reason '…' --propose   # the coordinator; --by: who (default coordinator)
+fr dismiss <dir> --proposals [--json]                             # the proposals, and what you decided
+fr dismiss <dir> --accept <id>  |  --reject <id> [--reason '…']   # your word, from the command line
+```
 
 ### Feedback: does fr earn its place?
 

@@ -148,3 +148,48 @@ test('fr dismiss: by id or place, listed with where it is now, undone; fr check 
   frFails(/give one of/, 'dismiss', dir, '--list', '--undo', 'x');
   frFails(/no dismissed finding nope/, 'dismiss', dir, '--undo', 'nope');
 });
+
+test('a dismissal proposed by the coordinator: shown, marked, until the reviewer accepts it (dismissed) or rejects it (kept, not proposed again)', async () => {
+  reset();
+  update(dir, (st) => (st.proposals = []));
+  const fr = (...args) => execFileSync(process.execPath, [path.resolve('bin/fr.mjs'), ...args], { stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, XDG_STATE_HOME: path.join(top, 'xstate-p') } }).toString();
+  const frFails = (re, ...args) => assert.throws(() => fr(...args), (e) => re.test(String(e.stderr)));
+  const ann = sampleAnnotations();
+  ann.findings[0].id = 'neg';
+  ann.findings.push({ id: 'two', kind: 'logic', severity: 'medium', ref: { repo: 'refund-service', file: 'src/main/java/shop/refund/RefundService.java', lines: '5' }, note: 'A second finding.' });
+  writeAnn(ann);
+  frFails(/say why/, 'dismiss', dir, '--finding', 'neg', '--wontfix', '--propose');
+  assert.match(fr('dismiss', dir, '--finding', 'neg', '--wontfix', '--reason', 'the gateway validates amounts first', '--propose'), /^proposed: dismiss finding neg \(won't fix: the gateway validates amounts first\); the reviewer decides/);
+  // not dismissed: still shown, marked as proposed
+  const w = await loadWorkspace(dir);
+  const st = readState(dir);
+  const a = sampleAnnotations();
+  a.findings[0].id = 'neg';
+  markDismissed(a, st);
+  assert.ok(!a.findings[0].$dismissed);
+  assert.deepEqual([a.findings[0].$proposed.how, a.findings[0].$proposed.by, a.findings[0].$proposed.key], ['wontfix', 'coordinator', 'neg']);
+  const m = await reviewModel(dir);
+  assert.equal(m.ann.findings[0].$proposed.reason, 'the gateway validates amounts first');
+  assert.ok(Object.values(m.callouts).flat().some((c) => c.anchor?.kind === 'finding' && c.anchor.i === 0), 'still in the code');
+  const rows = text(buildRows(w, st, { width: 160, tint: false, lens: 'services', ann: { ann: a, ...(await checkAnnotations(a, w)) } }));
+  assert.match(rows, /coordinator proposes: dismiss, won't fix, the gateway validates amounts first · R accept/);
+  // the reviewer accepts it: dismissed, as if they had, and said who proposed it
+  assert.match(fr('dismiss', dir, '--accept', 'neg'), /accepted: finding neg dismissed \(won't fix: the gateway validates amounts first\)/);
+  const d = readState(dir).dismissed[0];
+  assert.deepEqual([d.id, d.how, d.proposedBy], ['neg', 'wontfix', 'coordinator']);
+  frFails(/no dismissal proposed for neg/, 'dismiss', dir, '--accept', 'neg');
+  frFails(/dismissed this finding already/, 'dismiss', dir, '--finding', 'neg', '--wontfix', '--reason', 'again', '--propose');
+  // another, rejected through the web: it stays, and is not proposed again
+  fr('dismiss', dir, '--finding', 'two', '--irrelevant', '--reason', 'not reachable', '--propose', '--by', 'the triage agent');
+  const known = { root: path.join(dir, '.atf'), dir };
+  const r = routes({ projects: () => [known], project: (root) => (root === known.root ? known : (() => { throw new Error('unknown project'); })()), log: () => {} }, { feedbackFile: path.join(top, 'fb-p.jsonl') });
+  await r['GET review']({ root: known.root });
+  assert.throws(() => r['POST proposal']({}, { root: known.root, key: 'two', verdict: 'maybe' }), /accept or reject/);
+  await r['POST proposal']({}, { root: known.root, key: 'two', verdict: 'reject', reason: 'it is reachable from the batch job' });
+  const list = JSON.parse(fr('dismiss', dir, '--proposals', '--json'));
+  assert.deepEqual(list.map((p) => [p.key, p.state, p.by, p.decided?.reason ?? null]), [['neg', 'accepted', 'coordinator', null], ['two', 'rejected', 'the triage agent', 'it is reachable from the batch job']]);
+  assert.match(fr('dismiss', dir, '--proposals'), /two {2}rejected: kept \(it is reachable from the batch job\)/);
+  frFails(/the reviewer kept this finding \(it is reachable from the batch job\): don't propose it again/, 'dismiss', dir, '--finding', 'two', '--irrelevant', '--reason', 'still', '--propose');
+  assert.equal(readState(dir).dismissed.length, 1);
+  update(dir, (s) => ((s.proposals = []), (s.dismissed = [])));
+});

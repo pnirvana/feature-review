@@ -598,6 +598,8 @@ function calloutBody(ctx, c, base, indent) {
   const head = [[` ${c.label} `, badge]];
   // like a finding the reviewer dismissed: said, and folded until opened
   if (c.like) head.push(['  ', ''], [likeText(c.like), 'yellow']);
+  // a dismissal the coordinator proposed: the reviewer decides (R accepts, x then k keeps it)
+  if (c.proposed) head.push(['  ', ''], [`${c.proposed.by} proposes: dismiss, ${c.proposed.how === 'wontfix' ? "won't fix" : 'not relevant'}${c.proposed.reason ? `, ${c.proposed.reason}` : ''} · R accept · x k keep`, 'cyan']);
   // folded (space): one line that says there is more
   if (ctx.fold.get(`c:${c.key}`) ?? Boolean(c.like)) {
     const first = String(c.question || plain(mdRows(String(c.text ?? ''), 1000, base)[0]?.segs ?? []) || '').split('\n')[0].trim();
