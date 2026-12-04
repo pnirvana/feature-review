@@ -1,6 +1,6 @@
 /* The feature-review workspace (docs/web.md). Colours from atf-web's theme variables only,
    so every theme (light and dark) reads well. Classes start with fr-. */
-.fr-root { position: absolute; inset: 0; display: grid; grid-template-rows: auto minmax(0, 1fr); background: var(--bg); color: var(--fg); font-family: var(--ui); font-size: 13.5px; }
+.fr-root { position: absolute; inset: 0; display: grid; grid-template-rows: auto auto minmax(0, 1fr); background: var(--bg); color: var(--fg); font-family: var(--ui); font-size: 13.5px; }
 .fr-bar { display: flex; align-items: center; gap: 10px; padding: 6px 12px; border-bottom: 1px solid var(--line); background: var(--bg-side); min-width: 0; }
 .fr-seg { display: inline-flex; border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
 .fr-seg-btn { font: inherit; font-size: 12.5px; padding: 3px 10px; border: 0; background: transparent; color: var(--subtext0); cursor: pointer; }
@@ -325,11 +325,17 @@ tr.fr-above > td { padding: 0; }
 .fr-hunk.fr-searching > .fr-hunk-head { flex-wrap: wrap; }
 .fr-find { flex-basis: 100%; display: flex; align-items: center; gap: 8px; margin: 4px -10px -4px; padding: 5px 10px; background: color-mix(in srgb, var(--accent) 12%, var(--surface0)); border-top: 1px solid var(--accent); }
 .fr-find[hidden] { display: none; }
+.fr-root > .fr-bar { grid-row: 1; }
+.fr-root > .fr-find-row { grid-row: 2; padding: 0 10px; border-bottom: 1px solid var(--line); background: var(--bg-side); }
+.fr-root > .fr-panes { grid-row: 3; }
+.fr-find-row[hidden] { display: none; }
+.fr-find-row > .fr-find { margin: 0 -10px; border-top: 0; }
+.fr-find-where { font-family: var(--mono); }
 .fr-find-mode { font-size: 10.5px; font-weight: 700; letter-spacing: .5px; text-transform: uppercase; color: var(--accent); }
 .fr-find-input { flex: 0 1 280px; min-width: 120px; font: inherit; font-size: 12.5px; padding: 3px 7px; border: 1px solid var(--accent); border-radius: var(--radius); background: var(--bg); color: var(--fg); outline: none; }
 .fr-find-none .fr-find-input { border-color: var(--err, var(--red)); }
 .fr-find-count { min-width: 56px; font-size: 12px; }
-.fr-find-where { font-size: 12px; font-family: var(--mono); white-space: nowrap; }
+.fr-find-where { font-size: 12px; white-space: nowrap; }
 .fr-find-keys { font-size: 11.5px; margin-left: auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .fr-find-mode, .fr-find-count, .fr-find .fr-mini { white-space: nowrap; flex-shrink: 0; }
 ::highlight(fr-find) { background-color: color-mix(in srgb, var(--yellow) 35%, transparent); color: var(--fg); }
@@ -413,3 +419,28 @@ tr.fr-above > td { padding: 0; }
 .fr-res-ok { color: var(--green); }
 .fr-res-no { color: var(--red); }
 .fr-earlier { opacity: .8; }
+
+/* the whole review's search (S): a popup over the review */
+.fr-srch { position: absolute; inset: 0; z-index: 6; display: grid; justify-items: center; align-items: start; padding-top: 7vh; background: color-mix(in srgb, var(--crust) 55%, transparent); }
+.fr-srch[hidden] { display: none; }
+.fr-srch-box { width: min(980px, 94%); max-height: 82%; display: flex; flex-direction: column; background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: 0 10px 34px rgb(0 0 0 / .3); min-height: 0; }
+.fr-srch-head { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-bottom: 1px solid var(--line); }
+.fr-srch-input { flex: 1; font-size: 14px; padding: 6px 9px; }
+.fr-srch-count { white-space: nowrap; font-size: 12px; }
+.fr-srch-list { overflow: auto; min-height: 0; padding: 4px 0 8px; }
+.fr-srch-chapter { position: sticky; top: 0; z-index: 1; padding: 6px 14px 4px; font-size: 11px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--fg-dim); background: var(--bg); border-bottom: 1px solid var(--line); }
+.fr-srch-item { padding: 6px 14px 7px 12px; border-left: 3px solid transparent; cursor: pointer; }
+.fr-srch-item:hover { background: var(--bg-side); }
+.fr-srch-item.fr-on { background: var(--sel); border-left-color: var(--accent); }
+.fr-srch-sub { font-size: 11.5px; margin-bottom: 2px; font-family: var(--mono); }
+.fr-srch-text { font-size: 13px; line-height: 1.45; overflow-wrap: anywhere; }
+.fr-srch-code { font-family: var(--mono); font-size: 12px; line-height: 1.5; }
+.fr-srch-line { white-space: pre; overflow: hidden; text-overflow: ellipsis; color: var(--fg-dim); }
+.fr-srch-line.fr-srch-hit { color: var(--fg); }
+.fr-srch-add.fr-srch-hit { background: color-mix(in srgb, var(--green) 10%, transparent); }
+.fr-srch-del.fr-srch-hit { background: color-mix(in srgb, var(--red) 10%, transparent); }
+.fr-srch-sign { display: inline-block; width: 1.4em; color: var(--fg-dim); }
+.fr-srch-add .fr-srch-sign { color: var(--green); }
+.fr-srch-del .fr-srch-sign { color: var(--red); }
+.fr-srch mark { background: color-mix(in srgb, var(--yellow) 40%, transparent); color: var(--fg); border-radius: 2px; }
+.fr-srch-keys { padding: 6px 12px; border-top: 1px solid var(--line); font-size: 11.5px; }

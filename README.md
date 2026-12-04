@@ -123,6 +123,18 @@ writes the same files as `fr`, so the two agree and you can switch between them.
   the hunk), `⏎` puts the cursor on it (`ctrl-j` `ctrl-k` in the review then go on with that
   search), `esc` ends the search, the cursor where it was; a click elsewhere ends it too. While it is open, keys go to the field, not `j` `k`. (`/` in the list filters the
   list.)
+- **Searching the page:** `Tab` in the search field (or a click on *in this hunk ▾*)
+  switches it to *this page* (everything shown: code and text) and back. `/…/` searches a
+  regular expression; plain text otherwise, any case.
+- **Searching the whole review:** `S` (or *Search* in the bar), a search of its own in a
+  popup: the agent's prose (intent, design, groups, findings, contracts, callers, tests,
+  names, rollout), the answers, the comments and replies, and every hunk's code (folded
+  ones, removed lines too) with the notes under its lines. The results are grouped by
+  chapter (the list's sections; a change is a chapter with its prose and its code), each
+  with its excerpt, the hit marked (code: its line and the lines around it). `↓` `↑` or
+  `ctrl-j` `ctrl-k` choose, `⏎` goes there (the hunk opened, the cursor on the line, the term
+  marked), `esc` closes. After it, `ctrl-j` `ctrl-k` in the review go to the next, previous
+  result; `esc` clears the marks; `S` shows the list again, as it was.
 - **Getting around the list:** over it, an index of its sections (a click: that section,
   its first entry open; the section at the top of the list is marked; a dot: open
   high-attention entries) and a filter (`/`: the entries whose text has it; `esc` clears
@@ -138,7 +150,7 @@ writes the same files as `fr`, so the two agree and you can switch between them.
 - Keys while the list or the detail has the focus: `j` `k`, `J` `K` (the next, previous
   hunk), `ctrl-d` `ctrl-u` (half a page, the cursor with it), `ctrl-f` `ctrl-b` (a page;
   also page down, page up), `⏎` `←` (between the two), `v` `V` `u` `!` `x` `A` `p` `o`,
-  `d` `D`, `w`, `s`, `r` (read again), `?` (the keys, with a field that finds one by key or
+  `d` `D`, `/` (the hunk, the page), `S` (the whole review), `w`, `s`, `r` (read again), `?` (the keys, with a field that finds one by key or
   by what it does; atf-web's own: `⌘K`, then `?`).
 
 `install.sh` links `web/` to `~/.config/atf/workspaces/feature-review`; reload atf-web's

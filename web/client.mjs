@@ -140,6 +140,7 @@ export default function mount(host, atf) {
   ]);
   const btnNext = el('button', { class: 'btn', title: 'The next hunk not reviewed, in reading order (u)', onclick: () => nextUnreviewed() }, 'Next not reviewed');
   const btnReload = el('button', { class: 'btn', title: 'Read the change and the annotations again (r)', onclick: () => load(true) }, 'Reload');
+  const btnSearch = el('button', { class: 'btn', title: 'Search the whole review: the code, the notes, the findings, the comments, the answers (S)', onclick: () => openSearch() }, 'Search');
   // since the last round of review ended (src/rounds.mjs): there once a round was ended
   const btnSince = el('button', { class: 'btn fr-since-btn', hidden: true, onclick: () => toggleSince() });
   const lastRound = () => M()?.state.rounds?.at(-1) ?? null;
@@ -164,7 +165,7 @@ export default function mount(host, atf) {
   // back and forward: where the reader was before a jump (an entry picked, a link, ⏎ in the peek, u)
   const btnBack = el('button', { class: 'btn fr-nav', title: 'Back: where you were before the last jump (ctrl-o, the mouse’s back button)', disabled: true, onclick: () => navBack() }, '←');
   const btnFwd = el('button', { class: 'btn fr-nav', title: 'Forward (ctrl-i, the mouse’s forward button)', disabled: true, onclick: () => navForward() }, '→');
-  const bar = el('div', { class: 'fr-bar' }, el('span', { class: 'fr-navs' }, btnBack, btnFwd), pickerBox, title, roundChip, status, el('span', { class: 'fr-grow' }), btnSince, btnNext, layersSlot, btnLayout, btnWhole, btnReload);
+  const bar = el('div', { class: 'fr-bar' }, el('span', { class: 'fr-navs' }, btnBack, btnFwd), pickerBox, title, roundChip, status, el('span', { class: 'fr-grow' }), btnSearch, btnSince, btnNext, layersSlot, btnLayout, btnWhole, btnReload);
   const explorer = el('nav', { class: 'fr-explorer', tabindex: '0' });
   const detail = el('main', { class: 'fr-detail', tabindex: '0' });
   const help = el('div', { class: 'fr-help', hidden: true });
@@ -172,7 +173,9 @@ export default function mount(host, atf) {
   const secIndex = el('div', { class: 'fr-sec-index', role: 'navigation', 'aria-label': 'Sections' });
   const filterInput = el('input', { class: 'fr-filter', type: 'search', placeholder: 'Filter the list  /', 'aria-label': 'Filter the list', spellcheck: 'false' });
   const side = el('div', { class: 'fr-side' }, secIndex, el('div', { class: 'fr-filter-row' }, filterInput), explorer);
-  const root = el('div', { class: 'fr-root' }, bar, el('div', { class: 'fr-panes' }, side, detail), help);
+  // (the page's and the review's search, /: a row of its own under the bar)
+  const findRow = el('div', { class: 'fr-find-row', hidden: true });
+  const root = el('div', { class: 'fr-root' }, bar, findRow, el('div', { class: 'fr-panes' }, side, detail), help);
   host.append(root);
 
   atf.context(() => (cur ? { plan: cur.key } : {}));
@@ -848,12 +851,15 @@ export default function mount(host, atf) {
     return false;
   }
 
-  // ---------- searching a hunk (/ in the review, as fr's /) ----------
-  // The code of the hunk under the cursor: the matches highlighted as one types, the
-  // cursor on the current one; ↓ ↑ the next, previous (around within the hunk); ⏎ keeps
-  // the match, esc goes back to where the cursor was.
-  const findInput = el('input', { class: 'fr-find-input', type: 'text', placeholder: 'search this hunk', spellcheck: 'false', 'aria-label': 'Search the hunk' });
-  const findWhere = el('span', { class: 'fr-find-where meta' });
+  // ---------- searching (/ in the review, as fr's /) ----------
+  // Two scopes, Tab between them: the hunk under the cursor (its code; the default), the
+  // page shown (its code and its text). ↓ ↑ or ctrl-j ctrl-k the next, previous; ⏎ keeps
+  // the place, esc goes back. Plain text, any case; /…/ a regular expression. (The whole
+  // review: S, a search of its own, below.)
+  const SCOPES = ['hunk', 'page'];
+  const SCOPE_TEXT = { hunk: 'this hunk', page: 'this page' };
+  const findInput = el('input', { class: 'fr-find-input', type: 'text', placeholder: 'search this hunk', spellcheck: 'false', 'aria-label': 'Search' });
+  const findWhere = el('button', { class: 'fr-mini fr-find-where', title: 'search this hunk or this page (Tab)', onmousedown: (e) => e.preventDefault(), onclick: () => cycleScope() });
   const findCount = el('span', { class: 'fr-find-count meta' });
   // (the buttons keep the focus in the field: leaving it ends the search)
   const findBtn = (label, title, fn) => el('button', { class: 'fr-mini', title, onmousedown: (e) => e.preventDefault(), onclick: fn }, label);
@@ -864,29 +870,70 @@ export default function mount(host, atf) {
     findWhere,
     findInput,
     findCount,
-    findBtn('↑', 'previous match (↑, shift-⏎)', () => stepFind(-1)),
-    findBtn('↓', 'next match (↓)', () => stepFind(1)),
-    el('span', { class: 'fr-find-keys meta' }, 'ctrl-j ctrl-k · ⏎ keep · esc back'),
+    findBtn('↑', 'previous match (↑, shift-⏎, ctrl-k)', () => stepFind(-1)),
+    findBtn('↓', 'next match (↓, ctrl-j)', () => stepFind(1)),
+    el('span', { class: 'fr-find-keys meta' }, 'Tab hunk ⇄ page · ctrl-j ctrl-k · ⏎ keep · esc back · /…/ regex'),
     findBtn('×', 'back to where you were (esc)', () => closeFind(false)),
   );
-  let find = null; // {hunk, matches: [{row, range, at}], i, back: {y, top}}
-  let lastFind = null; // the search last ended: {hunk, term, row, at} (ctrl-j ctrl-k go on with it)
+  let find = null; // {scope, hunk, matches: [{row, range, at}], i, back: {y, top}}
+  let lastFind = null; // the search last ended: {scope, hunk, term, row, at} (ctrl-j ctrl-k go on with it)
   const highlights = typeof CSS !== 'undefined' && CSS.highlights && typeof Highlight === 'function';
-  function openFind(h = cursorHunk()) {
-    if (!h) return atf.toast('no hunk here to search');
-    find = { hunk: h, matches: [], i: -1, back: { y: cursorY, top: detail.scrollTop } };
-    const u = unitMap.get(h.dataset.unit);
-    findWhere.textContent = `in ${u?.h?.id ?? u?.f?.file?.split('/').pop() ?? 'this hunk'}`;
-    findInput.value = '';
+  /** What a search term finds in a text: [[start, end]]; /…/ a regular expression (any case). */
+  function matcher(term) {
+    const m = term.match(/^\/(.+)\/$/);
+    let re;
+    try {
+      re = new RegExp(m ? m[1] : term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi');
+    } catch {
+      return { error: 'not a regular expression' };
+    }
+    return {
+      spans: (text) => {
+        const out = [];
+        re.lastIndex = 0;
+        for (let x; (x = re.exec(text)); ) {
+          if (!x[0].length) {
+            re.lastIndex++;
+            continue;
+          }
+          out.push([x.index, x.index + x[0].length]);
+        }
+        return out;
+      },
+    };
+  }
+  function openFind(h = cursorHunk(), scope = null) {
+    scope ??= h ? 'hunk' : 'page';
+    if (scope === 'hunk' && !h) scope = 'page';
+    const keep = find ? findInput.value : '';
+    if (find) clearFind();
+    find = { scope, hunk: scope === 'hunk' ? h : null, matches: [], i: -1, back: find?.back ?? { y: cursorY, top: detail.scrollTop } };
+    const u = h && unitMap.get(h.dataset.unit);
+    findWhere.textContent = scope === 'hunk' ? `in ${u?.h?.id ?? u?.f?.file?.split('/').pop() ?? 'this hunk'} ▾` : `in ${SCOPE_TEXT[scope]} ▾`;
+    findInput.placeholder = `search ${SCOPE_TEXT[scope]}`;
+    findInput.value = keep;
     findCount.textContent = '';
     findBar.classList.remove('fr-find-none');
-    // in the hunk's header (it stays at the top while the hunk scrolls): the term beside its code
-    h.querySelector('.fr-hunk-head')?.append(findBar);
-    h.classList.add('fr-searching');
+    if (scope === 'hunk') {
+      // in the hunk's header (it stays at the top while the hunk scrolls): the term beside its code
+      h.querySelector('.fr-hunk-head')?.append(findBar);
+      h.classList.add('fr-searching');
+    } else {
+      findRow.append(findBar);
+      findRow.hidden = false;
+    }
     findBar.hidden = false;
     findInput.focus({ preventScroll: true });
+    if (keep) runFind();
   }
-  /** The code of the hunk's lines (not their signs), as text nodes per cell. */
+  /** Tab in the search: the next scope (the hunk only when there is one under the cursor). */
+  function cycleScope(d = 1) {
+    if (!find) return;
+    const h = find.hunk ?? cursorHunk();
+    if (!h) return atf.toast('no hunk under the cursor: this page only');
+    openFind(h, SCOPES[(SCOPES.indexOf(find.scope) + d + SCOPES.length) % SCOPES.length]);
+  }
+  /** The code of a hunk's lines (not their signs), as text nodes per cell. */
   function codeCells(h) {
     // (side by side, an unchanged line is on both sides: searched once, on the new side)
     // (the hunk's own lines: not the code a note under them quotes)
@@ -899,69 +946,107 @@ export default function mount(host, atf) {
       return { row: td.closest('tr'), nodes };
     });
   }
-  function runFind() {
-    if (!find) return;
-    const q = findInput.value.toLowerCase();
-    find.matches = [];
-    if (q && find.hunk.isConnected) {
-      for (const { row, nodes } of codeCells(find.hunk)) {
-        const text = nodes.map((t) => t.data).join('').toLowerCase();
-        // where each offset of the cell's text is: its node and the offset in it
-        const at = (k) => {
-          for (const t of nodes) {
-            if (k <= t.data.length) return [t, k];
-            k -= t.data.length;
-          }
-          return [nodes.at(-1), nodes.at(-1).data.length];
-        };
-        for (let k = text.indexOf(q); k >= 0; k = text.indexOf(q, k + q.length)) {
-          const r = document.createRange();
-          r.setStart(...at(k));
-          r.setEnd(...at(k + q.length));
-          find.matches.push({ row, range: r, at: k });
+  /** Everything a page shows as text, per block (a line of code, a paragraph, a heading): not the buttons, line numbers or what is folded. */
+  const SKIP = 'button, input, textarea, select, kbd, .fr-find, .fr-sign, .fr-num, .fr-cur-line, [hidden], [aria-hidden="true"]';
+  const BLOCK = 'td.fr-code, p, li, h1, h2, h3, h4, h5, pre, .fr-callout-head, .fr-hunk-head, div';
+  function textCells(root) {
+    const cells = [];
+    let cur = null;
+    const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
+      acceptNode: (t) => {
+        const p = t.parentElement;
+        if (!t.data.trim() || p.closest(SKIP)) return NodeFilter.FILTER_REJECT;
+        const td = p.closest('td.fr-code');
+        if (td?.classList.contains('fr-ctx') && td.nextElementSibling?.nextElementSibling?.classList.contains('fr-code')) return NodeFilter.FILTER_REJECT;
+        return p.getClientRects().length ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT; // (folded: not shown)
+      },
+    });
+    for (let t; (t = walk.nextNode()); ) {
+      const block = t.parentElement.closest(BLOCK) ?? root;
+      if (cur?.block !== block) cells.push((cur = { block, row: block.closest('tr') ?? block, nodes: [] }));
+      cur.nodes.push(t);
+    }
+    return cells;
+  }
+  /** The matches of a term in cells of text nodes, as ranges. */
+  function matchesIn(cells, mt) {
+    const out = [];
+    for (const { row, nodes } of cells) {
+      const text = nodes.map((t) => t.data).join('');
+      // where each offset of the cell's text is: its node and the offset in it
+      const at = (k) => {
+        for (const t of nodes) {
+          if (k <= t.data.length) return [t, k];
+          k -= t.data.length;
         }
+        return [nodes.at(-1), nodes.at(-1).data.length];
+      };
+      for (const [a, b] of mt.spans(text)) {
+        const r = document.createRange();
+        r.setStart(...at(a));
+        r.setEnd(...at(b));
+        out.push({ row, range: r, at: a });
       }
     }
+    return out;
+  }
+  function runFind() {
+    if (!find) return;
+    const term = findInput.value;
+    const mt = term ? matcher(term) : null;
+    find.matches = [];
+    findBar.title = mt?.error ?? '';
+    if (mt && !mt.error) {
+      const cells = find.scope === 'hunk' ? (find.hunk.isConnected ? codeCells(find.hunk) : []) : textCells(detail);
+      find.matches = matchesIn(cells, mt);
+    }
     // the first match: the search's pointer on it (the cursor stays until ⏎)
-    showFind(find.matches.length ? 0 : -1);
+    showFind(find.matches.length ? 0 : -1, mt?.error);
   }
   const contentY = (node) => {
     const r = node.getBoundingClientRect();
     return r.top + r.height / 2 - detail.getBoundingClientRect().top + detail.scrollTop;
   };
-  function showFind(i) {
+  function showFind(i, error = null) {
     find.i = i;
     const n = find.matches.length;
-    findCount.textContent = findInput.value ? (n ? `${i + 1} of ${n}` : 'no match') : '';
+    findCount.textContent = error ? 'bad pattern' : findInput.value ? (n ? `${i + 1} of ${n}` : 'no match') : '';
     findBar.classList.toggle('fr-find-none', Boolean(findInput.value) && !n);
-    if (highlights) {
-      CSS.highlights.set('fr-find', new Highlight(...find.matches.map((m) => m.range)));
-      if (i >= 0) CSS.highlights.set('fr-find-cur', new Highlight(find.matches[i].range));
-      else CSS.highlights.delete('fr-find-cur');
-    }
+    paint(find.matches, i);
     // the match in view; the cursor does not move (⏎ puts it there)
     if (i >= 0) {
       const row = find.matches[i].row;
       const y = contentY(row);
-      const head = find.hunk.querySelector('.fr-hunk-head')?.offsetHeight ?? 0;
+      const head = find.hunk?.querySelector('.fr-hunk-head')?.offsetHeight ?? 0;
       if (y < detail.scrollTop + head + 30 || y > detail.scrollTop + detail.clientHeight - 30) detail.scrollTop = Math.max(0, y - detail.clientHeight / 2);
     }
+  }
+  function paint(matches, i) {
+    if (!highlights) return;
+    CSS.highlights.set('fr-find', new Highlight(...matches.map((m) => m.range)));
+    if (i >= 0 && matches[i]) CSS.highlights.set('fr-find-cur', new Highlight(matches[i].range));
+    else CSS.highlights.delete('fr-find-cur');
   }
   function stepFind(d) {
     if (!find?.matches.length) return;
     showFind((find.i + d + find.matches.length) % find.matches.length);
     findInput.focus();
   }
+  /** The bar away, the marks gone. */
+  function clearFind() {
+    findBar.hidden = true;
+    findRow.hidden = true;
+    for (const x of detail.querySelectorAll('.fr-searching')) x.classList.remove('fr-searching');
+    if (highlights) CSS.highlights.delete('fr-find'), CSS.highlights.delete('fr-find-cur');
+  }
   /** keep: true (⏎) the cursor on the match; false (esc) back to where it was; 'leave' (focus went elsewhere) as it is. */
   function closeFind(keep, refocus = true) {
     if (!find) return;
-    const { back } = find;
+    const { back, scope } = find;
     const m = find.matches[find.i];
-    lastFind = findInput.value ? { hunk: find.hunk, term: findInput.value, row: m?.row ?? null, at: m?.at ?? null } : lastFind;
+    lastFind = findInput.value ? { scope, hunk: find.hunk, term: findInput.value, row: m?.row ?? null, at: m?.at ?? null } : lastFind;
     find = null;
-    findBar.hidden = true;
-    for (const x of detail.querySelectorAll('.fr-searching')) x.classList.remove('fr-searching');
-    if (highlights) CSS.highlights.delete('fr-find'), CSS.highlights.delete('fr-find-cur');
+    clearFind();
     if (keep === false) {
       detail.scrollTop = back.top;
       cursorY = back.y;
@@ -978,22 +1063,214 @@ export default function mount(host, atf) {
   findInput.addEventListener('blur', () => setTimeout(() => find && !findBar.contains(document.activeElement) && closeFind('leave', false), 0));
   findInput.addEventListener('keydown', (e) => {
     e.stopPropagation();
+    if (e.key === 'Tab') return e.preventDefault(), cycleScope(e.shiftKey ? -1 : 1);
     // ctrl-j ctrl-k: the next, the previous match (as ↓ ↑)
     if (e.ctrlKey && !e.metaKey && !e.altKey && (e.key === 'j' || e.key === 'k')) return e.preventDefault(), stepFind(e.key === 'j' ? 1 : -1);
     const k = { ArrowDown: () => stepFind(1), ArrowUp: () => stepFind(-1), Enter: () => (e.shiftKey ? stepFind(-1) : closeFind(true)), Escape: () => closeFind(false) }[e.key];
     if (k) e.preventDefault(), k();
   });
-  /** ctrl-j ctrl-k in the review, after a search: that search again, in its hunk, one match on. */
+  /** ctrl-j ctrl-k in the review, after a search: that search again, one match on. */
   function againFind(d) {
     const last = lastFind;
-    if (!last?.hunk.isConnected || !last.term) return atf.toast('no search to go on with: / searches the hunk under the cursor');
-    openFind(last.hunk);
+    if (!last && srch.used && srch.results.length) return goResult((srch.i + d + srch.results.length) % srch.results.length);
+    if (!last?.term || (last.scope === 'hunk' && !last.hunk?.isConnected)) return atf.toast('no search to go on with: / searches the hunk under the cursor (Tab: the page)');
+    openFind(last.scope === 'hunk' ? last.hunk : cursorHunk(), last.scope);
     findInput.value = last.term;
     runFind();
     // from the match kept: the one after (before) it
     const i = find.matches.findIndex((m) => m.row === last.row && m.at === last.at);
     if (i >= 0) showFind((i + d + find.matches.length) % find.matches.length);
   }
+
+  // ---------- searching the whole review (S): a search of its own, in a popup ----------
+  // Everything the review holds, as text: the agent's prose (intent, design, groups,
+  // findings, contracts, callers, tests, names, rollout), the answers, the comments; and
+  // every hunk's code (folded ones, removed lines too) with the notes under its lines. The
+  // results grouped by chapter (the list's sections, a change by its group), each with its
+  // excerpt; ⏎ goes there, the term marked. Plain text, any case; /…/ a regular expression.
+  const srch = { term: '', results: [], i: 0, mt: null, used: false };
+  const srchInput = el('input', { class: 'fr-input fr-srch-input', type: 'search', placeholder: 'Search the whole review: code, notes, findings, comments, answers', spellcheck: 'false', 'aria-label': 'Search the whole review' });
+  const srchCount = el('span', { class: 'meta fr-srch-count' });
+  const srchList = el('div', { class: 'fr-srch-list', role: 'listbox' });
+  const srchPop = el(
+    'div',
+    { class: 'fr-srch', hidden: true },
+    el('div', { class: 'fr-srch-box' }, el('div', { class: 'fr-srch-head' }, srchInput, srchCount), srchList, el('div', { class: 'meta fr-srch-keys' }, '↓ ↑ or ctrl-j ctrl-k choose · ⏎ go there · esc close · /…/ a regular expression · after: ctrl-j ctrl-k in the review, the next result')),
+  );
+  root.append(srchPop);
+  srchPop.addEventListener('click', (e) => e.target === srchPop && closeSearch());
+  const corpusOf = new WeakMap(); // model → its texts
+  const SKIP_KEYS = /^(ref|refs|lines|side|at|id|units|hunks|file|repo|path|key|kind|severity|risk|level|status|compatible|requested|role|change|signals|flag|flags|precedent|found_by)$/;
+  /** The strings of an annotation entry (its prose), with where in it: [[field, text]]. */
+  function stringsOf(x, field = '') {
+    if (typeof x === 'string') return x.trim() ? [[field, x]] : [];
+    if (Array.isArray(x)) return x.flatMap((y) => stringsOf(y, field));
+    if (x && typeof x === 'object') return Object.entries(x).flatMap(([k, v]) => (SKIP_KEYS.test(k) ? [] : stringsOf(v, k)));
+    return [];
+  }
+  /** What the review holds as text: [{chapter, sub, id | unit…, code?, text, lines?}], once per model. */
+  function corpus() {
+    const m = M();
+    if (corpusOf.has(m)) return corpusOf.get(m);
+    const a = A();
+    const out = [];
+    const labelOf = (x) => (typeof x.label === 'string' ? x.label : (x.label?.textContent ?? ''));
+    const sourceOf = (id) => {
+      const [k, rest] = [id.split(':')[0], id.slice(id.indexOf(':') + 1)];
+      const i = Number(rest);
+      switch (k) {
+        case 'overview': return { intent: a.intent, overview: a.overview };
+        case 'group': return list(a, 'groups')[m.groups[i]?.i];
+        case 'design': case 'finding': case 'contract': case 'ghost': case 'test': case 'name':
+          return list(a, { design: 'design', finding: 'findings', contract: 'contracts', ghost: 'ghosts', test: 'tests', name: 'names' }[k])[i];
+        case 'rollout': return a.rollout;
+        case 'explanation': return list(a, 'explanations')[i];
+        case 'asked': return m.state.questions.find((q) => q.id === rest)?.question;
+        case 'resolution': return m.resolutions.find((x) => x.key === rest)?.how;
+        case 'comment': { const c = m.state.comments.find((x) => x.id === rest); return c ? [c.text, ...(c.replies ?? []).map((r) => r.text)] : null; }
+        default: return null;
+      }
+    };
+    // the chapters in the list's order, a change (a group) a chapter of its own: its prose and its code together
+    const rank = new Map();
+    const chapterOf = (sec, x) => (sec.id === 's:groups' ? `Changes › ${x.id === 'ungrouped' ? (m.groups.length ? 'Not explained' : 'All changes') : labelOf(x)}` : sec.title);
+    const seen = new Set();
+    const chapters = sections().filter((sec) => !/^s:(files|check|fine)$/.test(sec.id));
+    for (const sec of chapters)
+      for (const x of sec.items) {
+        if (!x.id) continue;
+        const chapter = chapterOf(sec, x);
+        if (!rank.has(chapter)) rank.set(chapter, rank.size);
+        if (seen.has(x.id)) continue;
+        seen.add(x.id);
+        for (const [field, text] of stringsOf(sourceOf(x.id))) out.push({ chapter, sub: labelOf(x), field, id: x.id, text: plainMd(text) });
+      }
+    // the code, and the notes under its lines: in the chapter of the hunk's group
+    const changeOf = (u) => {
+      const gi = m.groups.findIndex((g) => g.units.includes(u));
+      const ag = gi >= 0 ? list(a, 'groups')[m.groups[gi].i] : null;
+      return gi >= 0 ? { chapter: `Changes › ${gi + 1}. ${ag?.title ?? m.groups[gi].gid}`, entry: `group:${gi}` } : null; // (as the list's label)
+    };
+    for (const f of m.files) {
+      const fileEntry = `file:${f.repo}/${f.file}`;
+      for (const h of f.hunks) {
+        const ch = changeOf(h.key) ?? { chapter: m.groups.length ? 'Changes › Not explained' : 'Changes › All changes', entry: fileEntry };
+        h.lines.forEach(([t, text, o, n], k) => {
+          if (!text.trim()) return;
+          out.push({ chapter: ch.chapter, sub: `${m.single ? f.file : `${f.repo}/${f.file}`}:${t === '-' ? `-${o}` : n}`, code: true, sign: t, entry: ch.entry, unit: h.key, side: t === '-' ? 'old' : 'new', line: t === '-' ? o : n, text, around: h.lines.slice(Math.max(0, k - 1), k + 2), at: Math.min(1, k) });
+        });
+        for (const c of m.callouts[h.key] ?? []) {
+          const text = [c.label, c.text].filter(Boolean).join(': ');
+          out.push({ chapter: ch.chapter, sub: `${c.label ?? 'note'} · ${f.file.split('/').pop()}:${c.side === 'old' ? '-' : ''}${c.to ?? c.from}`, entry: ch.entry, unit: h.key, side: c.side, line: c.to ?? c.from, text });
+        }
+      }
+    }
+    // in the chapters' order (one the list does not have: last), within one as found
+    const r = (x) => rank.get(x.chapter) ?? rank.size;
+    const sorted = out.map((x, k) => [x, k]).sort(([x, k], [y, l]) => r(x) - r(y) || k - l).map(([x]) => x);
+    corpusOf.set(m, sorted);
+    return sorted;
+  }
+  /** The text of a result around its first hit, the hit marked. */
+  function excerpt(text, mt, width = 160) {
+    const [a, b] = mt.spans(text)[0] ?? [0, 0];
+    const from = Math.max(0, a - Math.floor(width / 3));
+    const to = Math.min(text.length, Math.max(b, from + width));
+    const piece = text.slice(from, to);
+    const parts = [];
+    let k = 0;
+    for (const [x, y] of mt.spans(piece)) {
+      parts.push(piece.slice(k, x), el('mark', {}, piece.slice(x, y)));
+      k = y;
+    }
+    parts.push(piece.slice(k));
+    return [from ? '…' : '', ...parts, to < text.length ? '…' : ''];
+  }
+  function runSearch() {
+    const term = srchInput.value;
+    srch.term = term;
+    const mt = term.trim() ? matcher(term) : null;
+    srch.mt = mt && !mt.error ? mt : null;
+    srch.results = srch.mt ? corpus().filter((x) => srch.mt.spans(x.text).length).slice(0, 300) : [];
+    srch.i = 0;
+    drawSearch(mt?.error);
+  }
+  function drawSearch(error = null) {
+    const n = srch.results.length;
+    srchCount.textContent = error ? 'not a regular expression' : srch.term.trim() ? (n ? `${n === 300 ? '300+' : n} result${n === 1 ? '' : 's'}` : 'nothing found') : '';
+    const rows = [];
+    let chapter = null;
+    srch.results.forEach((r, i) => {
+      if (r.chapter !== chapter) {
+        chapter = r.chapter;
+        rows.push(el('div', { class: 'fr-srch-chapter' }, chapter, el('span', { class: 'meta' }, ` ${srch.results.filter((x) => x.chapter === chapter).length}`)));
+      }
+      const body = r.code
+        ? el('div', { class: 'fr-srch-code' }, r.around.map(([t, text], k) => el('div', { class: `fr-srch-line fr-srch-${t === '+' ? 'add' : t === '-' ? 'del' : 'ctx'}${k === r.at ? ' fr-srch-hit' : ''}` }, el('span', { class: 'fr-srch-sign' }, t === ' ' ? ' ' : t), k === r.at ? excerpt(text, srch.mt, 200) : text)))
+        : el('div', { class: 'fr-srch-text' }, excerpt(r.text, srch.mt));
+      rows.push(el('div', { class: `fr-srch-item${i === srch.i ? ' fr-on' : ''}`, role: 'option', dataset: { i }, onmousedown: (e) => e.preventDefault(), onclick: () => goResult(i) }, el('div', { class: 'meta fr-srch-sub' }, r.sub, r.field && r.field !== 'text' ? ` · ${human(r.field)}` : ''), body));
+    });
+    srchList.replaceChildren(...rows);
+    srchList.querySelector('.fr-on')?.scrollIntoView({ block: 'nearest' });
+  }
+  function moveSearch(d) {
+    const n = srch.results.length;
+    if (!n) return;
+    srch.i = (srch.i + d + n) % n;
+    for (const x of srchList.querySelectorAll('.fr-srch-item')) x.classList.toggle('fr-on', Number(x.dataset.i) === srch.i);
+    srchList.querySelector('.fr-on')?.scrollIntoView({ block: 'nearest' });
+  }
+  function openSearch() {
+    if (!M()) return;
+    if (find) closeFind('leave', false);
+    srchPop.hidden = false;
+    srchInput.value = srch.term;
+    // (the review read again since: the results from it)
+    if (srch.term) {
+      const i = srch.i;
+      runSearch();
+      srch.i = Math.min(i, Math.max(0, srch.results.length - 1));
+      drawSearch();
+    }
+    srchInput.focus();
+    srchInput.select();
+  }
+  function closeSearch(refocus = true) {
+    srchPop.hidden = true;
+    if (refocus) detail.focus({ preventScroll: true });
+  }
+  /** A result: there in the review (a hunk's line: the cursor on it, the hunk opened), the term marked. */
+  function goResult(i) {
+    const r = srch.results[i];
+    if (!r) return;
+    srch.i = i;
+    srch.used = true;
+    lastFind = null; // (ctrl-j ctrl-k now go on with this search)
+    closeSearch(false);
+    const line = r.line != null && r.side ? { side: r.side, line: r.line } : null;
+    if (r.unit) select(r.entry, { focusUnit: r.unit, focusLine: line });
+    else select(r.id);
+    const where = (r.unit && detail.querySelector(`.fr-hunk[data-unit="${CSS.escape(r.unit)}"]`)) || detail.querySelector(`[data-anchor="${CSS.escape(r.id ?? '')}"]`) || detail;
+    where.classList?.add('fr-open');
+    const ms = matchesIn(textCells(where), srch.mt);
+    const row = line && where.querySelector(`td.fr-num[data-side="${line.side}"][data-line="${line.line}"]`)?.closest('tr');
+    const k = Math.max(0, row ? ms.findIndex((x) => x.row === row) : 0);
+    paint(ms, ms.length ? k : -1);
+    if (ms[k]) {
+      linesKey = '';
+      toMiddle(ms[k].row);
+      setLine(lineAt(contentY(ms[k].row)), false);
+    }
+    atf.toast(`${i + 1} of ${srch.results.length}: ${r.chapter}${srch.results.length > 1 ? ' · ctrl-j ctrl-k the next, previous · S the list' : ''}`);
+    detail.focus({ preventScroll: true });
+  }
+  srchInput.addEventListener('input', runSearch);
+  srchInput.addEventListener('keydown', (e) => {
+    e.stopPropagation();
+    if (e.ctrlKey && !e.metaKey && !e.altKey && (e.key === 'j' || e.key === 'k')) return e.preventDefault(), moveSearch(e.key === 'j' ? 1 : -1);
+    const k = { ArrowDown: () => moveSearch(1), ArrowUp: () => moveSearch(-1), Enter: () => goResult(srch.i), Escape: () => closeSearch() }[e.key];
+    if (k) e.preventDefault(), k();
+  });
 
   // ---------- back and forward ----------
   // A jump (an entry picked, a link followed, ⏎ in the peek, u, the whole review switched)
@@ -2805,7 +3082,8 @@ export default function mount(host, atf) {
     ['⏎ / l', 'from the list into the detail'],
     ['J K · 1-9 (in the list)', 'the next, the previous section; the section with that number in the index above the list'],
     ['/ (in the list)', 'filter the list (esc clears it, ⏎ or ↓ into the list)'],
-    ['/ (in the review)', 'search the code of the cursor’s hunk, from its first match: ↓ ↑ or ctrl-j ctrl-k the next, previous match, ⏎ puts the cursor on it, esc leaves the cursor where it was; after ⏎, ctrl-j ctrl-k go on with it'],
+    ['/ (in the review)', 'search the cursor’s hunk; Tab: this page (its code and text) and back. ↓ ↑ or ctrl-j ctrl-k the next, previous; ⏎ keeps the place, esc goes back; /…/ a regular expression. After: ctrl-j ctrl-k go on with it'],
+    ['S', 'search the whole review (also Search in the bar): the code (folded hunks, removed lines too), the notes, findings, the agent’s prose, comments, answers; the results by chapter, with their excerpt; ⏎ goes there, the term marked; then ctrl-j ctrl-k the next, previous result; esc clears the marks'],
     ['tab · shift-tab', 'the next, the previous pane: the list, the review, the peek (when open)'],
     ['←', 'back to the list'],
     ['f 1-6 · f 0', 'show or hide a kind of notes and marks: agent, fr, coverage, your comments, questions, the threads others started; all (also: Layers in the bar)'],
@@ -2888,11 +3166,16 @@ export default function mount(host, atf) {
       case 'u':
         nextUnreviewed();
         return true;
+      case 'S':
+        openSearch();
+        return true;
       case '?':
         help.hidden ? openHelp() : closeHelp();
         return true;
       case 'Escape':
         if (!help.hidden) return closeHelp(), true;
+        // a search's marks left on the page (after ⏎, or an S result): gone (ctrl-j ctrl-k mark them again)
+        if (highlights && CSS.highlights.has('fr-find')) return clearFind(), true;
         return false;
     }
     return false;
