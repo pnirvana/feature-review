@@ -263,7 +263,9 @@ Built in this order, each step usable on its own:
    - coverage of the changed lines from existing JaCoCo reports.
 
    **Built so far (2026-11-21), `src/signals.mjs`, README "What fr checks itself":**
-   verified mechanical (whitespace only, moved anywhere in the change, renamed only),
+   verified mechanical (whitespace only, moved anywhere in the change, renamed only; a JVM
+   file moved with only its package line and explained imports changed, and the imports
+   that follow it elsewhere, added 2026-12-04),
    folded like reviewed hunks; tests paired with their code by name, with "its test not
    changed", "no test found" and "existing test changed with its code"; assertion
    heuristics (`src/asserts.mjs`: removed, loosened, expected value changed, disabled,

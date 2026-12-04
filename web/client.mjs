@@ -75,6 +75,7 @@ export default function mount(host, atf) {
   css();
   // ---------- state ----------
   let plans = []; // open plans: {key, id, title, root, review}
+  let plansKnown = false; // which plans have a review: not known until the first answer (till then: looking)
   let cur = null; // the plan shown: {key, root}
   let data = null; // {model} | {none, dir} | {error}
   let stamp = null;
@@ -188,6 +189,7 @@ export default function mount(host, atf) {
       status.textContent = e.message;
     }
     plans = atf.plans().map((p) => ({ key: p.key, id: p.id, title: p.title, root: p.root, project: p.project, review: Boolean(reviews[p.root]) }));
+    plansKnown = true;
     const focus = atf.focus();
     const inFocus = focus ? plans.filter((p) => p.id === focus || p.key === focus) : plans;
     const last = store.get('plan', null);
@@ -2467,6 +2469,11 @@ export default function mount(host, atf) {
     syncSince();
     title.textContent = '';
     syncRound(null);
+    if (!cur && !plansKnown) {
+      explorer.replaceChildren();
+      detail.replaceChildren(el('div', { class: 'fr-empty-state' }, el('h2', {}, 'Looking for reviews…'), el('p', { class: 'meta' }, 'Which of the open plans has a review in its project folder.')));
+      return;
+    }
     if (!cur) {
       explorer.replaceChildren();
       detail.replaceChildren(
@@ -2482,7 +2489,7 @@ export default function mount(host, atf) {
     }
     if (!data) {
       explorer.replaceChildren();
-      detail.replaceChildren(el('p', { class: 'meta fr-pad' }, 'reading the change…'));
+      detail.replaceChildren(el('div', { class: 'fr-empty-state' }, el('h2', {}, 'Reading the change…'), el('p', { class: 'meta' }, `${cur.title}: the worktrees' diffs, the annotations, fr's checks.`)));
       return;
     }
     if (data.none || data.error) {

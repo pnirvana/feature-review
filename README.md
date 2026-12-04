@@ -279,6 +279,13 @@ comments magenta), not the kind of fact. Only git is needed.
     service, with where to (`moved to gateway:H4`). A hunk partly moved says how much:
     `PARTLY MOVED 5 of 9 changed lines`.
   - `RENAMED ONLY`: a file renamed with its content unchanged.
+  - `RENAMED`: a Java, Kotlin, Groovy or Scala file renamed or moved to another package
+    whose only changes are its `package` line and imports, each explained: an import of
+    its old package it now needs, one of its new package it no longer needs, or one that
+    follows another class renamed in the change. A new import of anything else is not
+    mechanical (it can change what a name means).
+  - `IMPORTS ONLY`: a JVM file whose only change is imports that follow a class renamed or
+    moved in the change (in any service), or that were only reordered.
 
   A group the agent calls mechanical says how many of its hunks are not verified.
 - **Tests and code**, paired by name in the same repository (`FooTest`, `FooTests`,

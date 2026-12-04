@@ -2,7 +2,9 @@
 // apart from what the agent says. Only git is needed.
 //
 // - Verified mechanical: a hunk that only changes whitespace, code moved unchanged
-//   (here or in another file or service), a file renamed with its content unchanged.
+//   (here or in another file or service), a file renamed with its content unchanged, a
+//   JVM file renamed or moved whose package line and imports alone changed, imports that
+//   only follow a rename in the change (or are reordered).
 // - Tests and code: each changed source file is paired with its tests by name (FooTest,
 //   FooSpec, test_foo, …); a change to code without one to its test is noted, and so is
 //   an existing test changed in the same change as its code ("made to match the code?").
@@ -52,6 +54,71 @@ export function whitespaceOnly(lines, file) {
 const significant = (s) => /[\p{L}\p{N}]/u.test(s);
 const normLine = (s) => s.trim().replace(/\s+/g, ' ');
 const alnum = (xs) => xs.reduce((n, s) => n + (s.match(/[\p{L}\p{N}]/gu)?.length ?? 0), 0);
+
+// ---------- renames in a JVM language: the package line and the imports ----------
+
+const JVM = /\.(java|kt|kts|groovy|scala)$/;
+const PACKAGE = /^\s*package\s+([\w.]+)\s*;?\s*$/;
+const IMPORT = /^\s*import\s+(?:static\s+)?([\w.]+(?:\.\*)?)(?:\s+as\s+\w+)?\s*;?\s*$/;
+/** A source file's class by its path (src/<set>/<java|kotlin|groovy|scala>/a/b/C.java → a.b.C), else null. */
+export function classOfPath(p) {
+  const m = String(p ?? '').match(/(?:^|\/)src\/[^/]+\/(?:java|kotlin|groovy|scala)\/(.+)\.(?:java|kt|groovy|scala)$/);
+  return m ? m[1].replace(/\//g, '.') : null;
+}
+/** The package an import names: the segments before the first capitalised one (a.b.C.m → a.b; a.b.* → a.b). */
+const packageOf = (name) => {
+  const parts = name.split('.');
+  const i = parts.findIndex((x) => /^[A-Z]/.test(x));
+  return (i < 0 ? parts.filter((x) => x !== '*') : parts.slice(0, i)).join('.');
+};
+/** The classes renamed or moved in the change: old name → new name (by their paths). */
+export function renamedClasses(files) {
+  const out = new Map();
+  for (const f of files) {
+    if (f.status !== 'R' || !JVM.test(f.file)) continue;
+    const a = classOfPath(f.old);
+    const b = classOfPath(f.file);
+    if (a && b && a !== b) out.set(a, b);
+  }
+  return out;
+}
+/** An import as it reads after the renames: a.Old → b.New, a.Old.m → b.New.m (the longest renamed class it starts with). */
+const afterRenames = (name, renames) => {
+  let best = null;
+  for (const k of renames.keys()) if ((name === k || name.startsWith(`${k}.`)) && (!best || k.length > best.length)) best = k;
+  return best ? renames.get(best) + name.slice(best.length) : name;
+};
+/**
+ * Does a JVM file change nothing but its package line and imports, all of them explained?
+ * Each removed import must come back as it reads after the renames in the change (or be of
+ * the file's new package: no import needed there any more); each added one must be such a
+ * renamed import, or of its old package (moved away from it: now needed). Anything else (a
+ * new import of another class, a changed line of code) is not mechanical. → the reason, or null.
+ */
+export function importsOnly(f, renames) {
+  if (!JVM.test(f.file) || !f.hunks?.length) return null;
+  const del = [];
+  const add = [];
+  for (const h of f.hunks) for (const [t, s] of h.lines) if (t !== ' ' && s.trim()) (t === '-' ? del : add).push(s);
+  const pkg = { '-': del.map((s) => s.match(PACKAGE)?.[1]).filter(Boolean), '+': add.map((s) => s.match(PACKAGE)?.[1]).filter(Boolean) };
+  const imports = (xs) => xs.filter((s) => !PACKAGE.test(s)).map((s) => s.match(IMPORT)?.[1] ?? null);
+  const gone = imports(del);
+  const come = imports(add);
+  if (gone.includes(null) || come.includes(null)) return null; // a line that is neither
+  if (pkg['-'].length > 1 || pkg['+'].length > 1 || pkg['-'].length !== pkg['+'].length) return null;
+  if (pkg['-'].length && f.status !== 'R') return null; // a package changed in place: the file must move with it
+  const oldPkg = pkg['-'][0] ?? null;
+  const newPkg = pkg['+'][0] ?? null;
+  const left = [...come];
+  for (const g of gone) {
+    const i = left.indexOf(afterRenames(g, renames));
+    if (i >= 0) left.splice(i, 1);
+    else if (!(newPkg && packageOf(g) === newPkg)) return null;
+  }
+  if (!left.every((a) => oldPkg && packageOf(a) === oldPkg)) return null;
+  if (f.status === 'R') return oldPkg ? `moved from package ${oldPkg}: its package line and imports only` : 'renamed: its imports only';
+  return gone.some((g) => afterRenames(g, renames) !== g) ? 'its imports follow a rename in the change' : 'its imports reordered';
+}
 
 /**
  * The runs of a hunk: maximal blocks of removed or of added lines, each as its significant
@@ -218,12 +285,22 @@ export async function computeSignals(ws) {
       add(units, h.key, { kind: 'moved', label: 'MOVED', text: whereText.trim(), level: 'fact' });
     } else add(units, h.key, { kind: 'partly-moved', label: 'PARTLY MOVED', text: `${m.moved} of ${m.of} changed lines${whereText}`, level: 'info' });
   }
+  // classes renamed or moved, in any service: the imports that follow them elsewhere count too
+  const renames = renamedClasses(repos.flatMap((r) => r.files));
   for (const r of repos)
-    for (const f of r.files)
+    for (const f of r.files) {
       if (!f.hunks.length && f.status === 'R' && !f.binary) {
         mechanical.add(f.key);
         add(units, f.key, { kind: 'renamed', label: 'RENAMED ONLY', text: 'content unchanged', level: 'fact' });
+        continue;
       }
+      const why = f.hunks.some((h) => mechanical.has(h.key)) ? null : importsOnly(f, renames);
+      if (!why) continue;
+      for (const h of f.hunks) {
+        mechanical.add(h.key);
+        add(units, h.key, { kind: f.status === 'R' ? 'renamed' : 'imports', label: f.status === 'R' ? 'RENAMED' : 'IMPORTS ONLY', text: why, level: 'fact' });
+      }
+    }
 
   // coverage of the changed lines, from the JaCoCo reports a build left (src/coverage.mjs)
   const ago = (ms) => {

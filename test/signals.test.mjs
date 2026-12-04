@@ -5,7 +5,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { whitespaceOnly, testSubject } from '../src/signals.mjs';
+import { whitespaceOnly, testSubject, importsOnly, renamedClasses, classOfPath } from '../src/signals.mjs';
 import { loadWorkspace } from '../src/workspace.mjs';
 import { unitIds } from '../src/annotations.mjs';
 import { buildRows } from '../src/rows.mjs';
@@ -25,6 +25,31 @@ test('whitespace only: indentation counts in Python and YAML', () => {
   assert.ok(!whitespaceOnly(lines, 'app.py'));
   assert.ok(!whitespaceOnly(L([['-', 'a:'], ['-', '  b: 1'], ['+', 'a:'], ['+', 'b: 1']]), 'values.yaml'));
   assert.ok(whitespaceOnly(L([['-', 'x =  1  '], ['+', 'x = 1']]), 'app.py'));
+});
+
+test('a JVM file moved to another package: its package line and imports only is mechanical; anything more is not', () => {
+  const H = (...lines) => [{ lines: lines.map(([t, x]) => [t, x]) }];
+  const moved = { status: 'R', old: 'src/main/java/a/Price.java', file: 'src/main/java/b/Price.java' };
+  const files = [moved, { status: 'R', old: 'src/main/java/a/Tax.java', file: 'src/main/java/c/Tax.java' }];
+  const renames = renamedClasses(files);
+  assert.deepEqual([...renames], [['a.Price', 'b.Price'], ['a.Tax', 'c.Tax']]);
+  assert.equal(classOfPath('svc/src/test/groovy/x/y/PriceSpec.groovy'), 'x.y.PriceSpec');
+  // the package, an import of the old package now needed, one of the new no longer, one that follows a rename
+  const ok = H(['-', 'package a;'], ['+', 'package b;'], ['-', 'import b.Money;'], ['+', 'import a.Line;'], ['-', 'import a.Tax;'], ['+', 'import c.Tax;'], ['+', '']);
+  assert.match(importsOnly({ ...moved, hunks: ok }, renames), /moved from package a: its package line and imports only/);
+  // a new import of another class: it may change what a name means
+  assert.equal(importsOnly({ ...moved, hunks: H(['-', 'package a;'], ['+', 'package b;'], ['-', 'import java.util.Date;'], ['+', 'import java.sql.Date;']) }, renames), null);
+  // a line of code
+  assert.equal(importsOnly({ ...moved, hunks: H(['-', 'package a;'], ['+', 'package b;'], ['+', 'int x;']) }, renames), null);
+  // Groovy and Kotlin: no semicolons, static imports and aliases
+  assert.ok(importsOnly({ status: 'M', file: 'src/test/groovy/x/PriceSpec.groovy', hunks: H(['-', 'import static a.Tax.rate'], ['+', 'import static c.Tax.rate']) }, renames));
+  // elsewhere: imports that follow a rename, or reordered; the package line of a file that did not move: not
+  const caller = { status: 'M', file: 'src/main/java/d/Shop.java' };
+  assert.equal(importsOnly({ ...caller, hunks: H(['-', 'import a.Price;'], ['+', 'import b.Price;']) }, renames), 'its imports follow a rename in the change');
+  assert.equal(importsOnly({ ...caller, hunks: H(['-', 'import x.B;'], ['-', 'import x.A;'], ['+', 'import x.A;'], ['+', 'import x.B;']) }, renames), 'its imports reordered');
+  assert.equal(importsOnly({ ...caller, hunks: H(['-', 'import a.Price;'], ['+', 'import z.Price;']) }, renames), null);
+  assert.equal(importsOnly({ ...caller, hunks: H(['-', 'package d;'], ['+', 'package e;']) }, renames), null);
+  assert.equal(importsOnly({ ...caller, file: 'app.py', hunks: H(['-', 'import os'], ['+', 'import sys']) }, renames), null);
 });
 
 test('test files and what they test', () => {
@@ -52,6 +77,8 @@ const write = (dir, files) => {
 const cls = (name, body) => `package a;\n\npublic class ${name} {\n${body}}\n`;
 const TOTAL = '    long total(List<Line> lines) {\n        long sum = 0;\n        for (Line l : lines) sum += l.price() * l.quantity();\n        return sum;\n    }\n';
 
+const MONEY = (pkg) => `package ${pkg};\n\nimport java.math.BigDecimal;\n\npublic class Money {\n    private final BigDecimal amount;\n\n    public Money(BigDecimal amount) {\n        this.amount = amount;\n    }\n\n    public BigDecimal amount() {\n        return amount;\n    }\n}\n`;
+const CART = (pkg) => `package d;\n\nimport ${pkg}.Money;\n\npublic class Cart {\n    Money total;\n}\n`;
 let top;
 let ws;
 const sig = (id) => {
@@ -77,6 +104,8 @@ before(async () => {
     'app.py': 'def run(a):\n    if a:\n        go()\n    done()\n',
     'src/main/java/a/Zone.java': cls('Zone', '    String id() { return "eu"; }\n'),
     'src/main/java/a/Gate.java': cls('Gate', '    long f(long x) {\n        return x;\n    }\n'),
+    'src/main/java/a/Money.java': MONEY('a'),
+    'src/main/java/d/Cart.java': CART('a'),
     '.gitignore': 'target/\n',
   });
   sh(wt, 'add', '-A');
@@ -93,6 +122,10 @@ before(async () => {
     'src/main/java/a/Zone.java': cls('Zone', '    String id() { return "us"; }\n'),
     'src/main/java/a/Gate.java': cls('Gate', '    long f(long x) {\n        if (x < 0) {\n            return 0;\n        }\n        return x;\n    }\n'),
   });
+  // Money moves to package b, and Cart's import follows it
+  fs.rmSync(path.join(wt, 'src/main/java/a/Money.java'));
+  write(wt, { 'src/main/java/b/Money.java': MONEY('b'), 'src/main/java/d/Cart.java': CART('b') });
+  sh(wt, 'add', '-A');
   write(path.join(top, 'feature'), { 'feature-review.toml': 'base = "main"\n' });
   ws = await loadWorkspace(path.join(top, 'feature'));
 });
@@ -105,6 +138,13 @@ test('moved code is verified mechanical on both sides, and says where it went', 
   assert.deepEqual(sig(to), ['moved']);
   const s = ws.signals.units.get(unitIds(ws).find((u) => u.id === from).unit)[0];
   assert.equal(s.text, `to ${to}`);
+});
+
+test('a class moved to another package, and the imports that follow it: verified mechanical', () => {
+  assert.deepEqual(sig(idOf('src/main/java/b/Money.java')[0]), ['renamed']);
+  assert.match(ws.signals.units.get(unitIds(ws).find((u) => u.f.file === 'src/main/java/b/Money.java').unit)[0].text, /moved from package a/);
+  assert.deepEqual(sig(idOf('src/main/java/d/Cart.java')[0]), ['imports']);
+  assert.ok(unitIds(ws).filter((u) => /Money|Cart/.test(u.f.file)).every((u) => ws.signals.mechanical.has(u.unit)));
 });
 
 test('a re-wrapped method is whitespace only; an indentation change in Python is not', () => {
@@ -138,7 +178,7 @@ test('the review shows the signals, and folds verified mechanical hunks', () => 
 test('a changed test comes right after its code, not in file order', () => {
   const rows = buildRows(ws, { marks: {}, comments: [] }, { width: 140, tint: false, lens: 'services' });
   const files = rows.filter((r) => r.kind === 'file').map((r) => plain(r.segs).match(/\S+\.(java|py)/)[0].split('/').pop());
-  assert.deepEqual(files, ['app.py', 'Billing.java', 'Format.java', 'Gate.java', 'Orders.java', 'Price.java', 'Tax.java', 'TaxTest.java', 'Zone.java']);
+  assert.deepEqual(files, ['app.py', 'Billing.java', 'Format.java', 'Gate.java', 'Orders.java', 'Price.java', 'Tax.java', 'TaxTest.java', 'Zone.java', 'Money.java', 'Cart.java']);
   assert.deepEqual(ws.signals.codeOfTest.get('svc\0src/test/java/a/TaxTest.java'), ['svc\0src/main/java/a/Tax.java']);
 });
 
