@@ -21,7 +21,7 @@ export function linesOf(root) {
   const off = root.scrollTop - box.top;
   const out = [];
   for (const tr of root.querySelectorAll('table.fr-diff tr')) {
-    if (tr.closest(SKIP) || !inCode(tr)) continue;
+    if (tr.closest(SKIP) || !inCode(tr) || tr.classList.contains('fr-gap')) continue;
     const r = tr.getBoundingClientRect();
     if (r.height) out.push({ top: r.top + off, bottom: r.bottom + off, row: tr });
   }

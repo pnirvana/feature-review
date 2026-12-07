@@ -45,7 +45,8 @@ export const strWidth = (s) => [...String(s)].reduce((n, ch) => n + charWidth(ch
 /** Display width of a line of segments. */
 export const segsWidth = (segs) => segs.reduce((n, [t]) => n + strWidth(t), 0);
 /** Tabs to spaces (a tab has no width of its own in a terminal cell count). */
-export const untab = (s, n = 4) => String(s).replace(/\t/g, ' '.repeat(n));
+/** A line of code for the screen: tabs as spaces, without the \r of a CRLF line ending (the terminal would obey it). */
+export const untab = (s, n = 4) => String(s).replace(/\r$/, '').replace(/\t/g, ' '.repeat(n));
 
 /** A line of segments, truncated to `width` columns, as ANSI (fill: pad with spaces). */
 export function fit(segs, width, fill = false) {

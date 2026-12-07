@@ -22,6 +22,7 @@ import { feedbackPath, recordFeedback, aboutRow, dismissalFeedback } from './fee
 import { textField, keyField, fieldText, fieldRows, fieldMode } from './ui/textfield.mjs';
 import { askAgent as askHerdrAgent, inHerdr, writeCursor } from './agent.mjs';
 import os from 'node:os';
+import { withoutWhitespace } from '../web/whitespace.mjs';
 import { targetsFor, peekLines, peekRows, peekTitle, peekChoices, forgetFiles } from './peek.mjs';
 
 
@@ -68,6 +69,7 @@ const HELP = [
   'space           on a note (a finding, an answer): fold it to one line, or open it; the header counts them',
   '!               feedback on what is under the cursor: h helped  m missing here  w wrong, then a note (fr feedback reads it back)',
   's               side by side ↔ inline',
+  'W               hide the changes of whitespace and line endings (CRLF, LF), here and in the peek; again: show them',
   'f               show or hide kinds of markers, notes and marks: 1 agent  2 fr  3 coverage  4 comments  5 questions  6 threads  7 analysis  0 all',
   'h               hide every note in the diff block under the cursor (its title counts them); again: show',
   'a               hide the annotations in and around the code (findings, fr\'s notes, test intents; their',
@@ -112,6 +114,8 @@ export async function runViewer({ hlBudget = 40_000, feedbackFile = feedbackPath
     highlighting: false,
     ov: null, // the overview when open: {tab, rows, cur, top, expanded}
     quiet: false, // annotations hidden (a): the code alone
+    noSpace: false, // changes of whitespace and line endings hidden (W)
+    spaceShown: new Set(), // hunks that show them all the same: a jump went to a line hidden with them
     show: { agent: true, fr: true, coverage: true, comments: true, questions: true, threads: true, analysis: true }, // the kinds of markers shown (f)
     layers: null, // the f menu, when open: {cur, top} kept
     fb: null, // the feedback key, when asked: {target} (what the entry is about)
@@ -136,7 +140,7 @@ export async function runViewer({ hlBudget = 40_000, feedbackFile = feedbackPath
   const lensNow = () => (ui.ann?.groups.length ? (ui.lens ?? 'groups') : 'services');
   /** The layout on screen: auto is split when the code is 110 columns wide (codeView), else unified. */
   const shownLayout = () => (ui.layout !== 'auto' ? ui.layout : opts().width - (lensNow() === 'groups' ? 2 : 0) >= 110 ? 'split' : 'unified');
-  const opts = () => ({ width: Math.max(30, W() - 2), layout: ui.layout, fold: ui.fold, hl: ui.hl, lens: lensNow(), ann: ui.ann, quiet: ui.quiet, show: ui.show, reveal: ui.reveal, since: ui.since, compare: ui.compare });
+  const opts = () => ({ width: Math.max(30, W() - 2), layout: ui.layout, fold: ui.fold, hl: ui.hl, lens: lensNow(), ann: ui.ann, quiet: ui.quiet, show: ui.show, reveal: ui.reveal, since: ui.since, compare: ui.compare, noSpace: ui.noSpace, spaceShown: ui.spaceShown });
   // the rows of a text (a group's why, a note) share a key: its text tells them apart
   const textOf = (r) => (r && r.kind !== 'code' && !r.spacer ? proseText(r) : null);
   function relayout(keep = rowKey(ui.rows[ui.cur]), text = keep === rowKey(ui.rows[ui.cur]) ? textOf(ui.rows[ui.cur]) : null) {
@@ -317,6 +321,7 @@ export async function runViewer({ hlBudget = 40_000, feedbackFile = feedbackPath
       [` reviewed ${done}/${all.length}`, all.length && done === all.length ? 'green bold' : ''],
       ...(ui.st.comments.length ? [[`  ${ui.st.comments.length} comment${ui.st.comments.length === 1 ? '' : 's'}`, 'magenta']] : []),
       ...(ui.quiet ? [['  annotations hidden', 'yellow']] : []),
+      ...(ui.noSpace ? [['  whitespace hidden', 'yellow']] : []),
       ...(waiting().length ? [[`  ${waiting().length} question${waiting().length === 1 ? '' : 's'} waiting`, 'markexplain']] : []),
       ...(foldedNotes() ? [[`  ${foldedNotes()} note${foldedNotes() === 1 ? '' : 's'} folded`, 'yellow']] : []),
       ...(LAYERS.some((k) => !ui.show[k]) ? [[`  only ${LAYERS.filter((k) => ui.show[k]).map((k) => LAYER_NAMES[k]).join(', ') || 'the code'}`, 'yellow']] : []),
@@ -658,6 +663,11 @@ export async function runViewer({ hlBudget = 40_000, feedbackFile = feedbackPath
     relayout();
     const inLines = (x) => x.kind === 'code' && x.hunk === unit && x.line?.side === res.side && x.line.n >= res.from && x.line.n <= res.to;
     let i = ui.rows.findIndex(inLines);
+    if (i < 0 && ui.noSpace && u.hunk && !ui.spaceShown.has(unit)) {
+      ui.spaceShown.add(unit);
+      relayout();
+      i = ui.rows.findIndex(inLines);
+    }
     if (i < 0) i = ui.rows.findIndex((x) => (u.hunk ? x.kind === 'hunk' && x.hunk === unit : x.units?.includes(unit)));
     if (i >= 0) {
       ui.cur = i;
@@ -927,6 +937,16 @@ export async function runViewer({ hlBudget = 40_000, feedbackFile = feedbackPath
     ui.quietBack = ui.quiet ? { cur: from.cur, top: from.top, n: old.length, landed: rowKey(ui.rows[ui.cur]) } : null;
     flash(ui.quiet ? 'annotations hidden: a shows them' : 'annotations shown');
   }
+
+  /** W: the changes of whitespace and line endings hidden, or shown again. */
+  function toggleSpace() {
+    ui.noSpace = !ui.noSpace;
+    ui.spaceShown.clear();
+    relayoutKeeping();
+    flash(ui.noSpace ? 'changes of whitespace and line endings hidden: W shows them' : 'changes of whitespace and line endings shown');
+  }
+  /** A peek's lines as the diff shows them: without the whitespace changes when they are hidden. */
+  const peekShown = (lines, t) => (ui.noSpace ? withoutWhitespace(lines.map((l) => (l.n != null ? [' ', l.s, null, null, l] : [l.t, l.s, l.old, l.new])), t.file).lines.map(([x, s, o, n, l]) => l ?? { t: x, s, old: o, new: n }) : lines);
 
   /** Lay out again with rows gone or back: the top line and the cursor's line stay (as for a). */
   function relayoutKeeping() {
@@ -1523,7 +1543,7 @@ export async function runViewer({ hlBudget = 40_000, feedbackFile = feedbackPath
     const was = focus ? null : peekLine(t, p.rows[p.cur]);
     if (got.review) {
       // a part of the review: it, then the code it cites
-      const code = got.lines ? peekRows(got.lines, t.code, { width: W() - 2, context: p.context }) : null;
+      const code = got.lines ? peekRows(peekShown(got.lines, t.code), t.code, { width: W() - 2, context: p.context }) : null;
       const more = (n, where) => (n ? [{ segs: [[`  ⋮ ${n} line${n === 1 ? '' : 's'} ${where} · + shows more`, 'dim']] }] : []);
       p.rows = [...got.review, ...(code ? [{ segs: [] }, ...more(code.clipped.above, 'above'), ...code.rows, ...more(code.clipped.below, 'below')] : [])];
       const same = was ? p.rows.findIndex((r) => { const l = peekLine(t, r); return l && l.side === was.side && l.n === was.n; }) : -1;
@@ -1531,7 +1551,7 @@ export async function runViewer({ hlBudget = 40_000, feedbackFile = feedbackPath
       else if (focus || p.cur >= p.rows.length) p.top = p.cur = 0;
       return;
     }
-    const { rows, focus: f, clipped } = peekRows(got.lines, t, { width: W() - 2, context: p.context });
+    const { rows, focus: f, clipped } = peekRows(peekShown(got.lines, t), t, { width: W() - 2, context: p.context });
     const more = (n, where) => (n ? [{ segs: [[`  ⋮ ${n} line${n === 1 ? '' : 's'} ${where} · + shows more`, 'dim']] }] : []);
     const off = p.rows.length && !focus ? p.cur - p.top : 2;
     p.rows = [...more(clipped.above, 'above'), ...rows, ...more(clipped.below, 'below')];
@@ -1797,6 +1817,7 @@ export async function runViewer({ hlBudget = 40_000, feedbackFile = feedbackPath
     else if (k === 'm') openOverview();
     else if (k === 'a') return toggleQuiet();
     else if (k === 'h') return toggleHunkNotes();
+    else if (k === 'W') return toggleSpace();
     else if (k === 'f') return void ((ui.layers = {}), draw());
     else if (k === '\r' && ui.rows[ui.cur]?.pair) return jumpToPair(ui.rows[ui.cur].pair);
     else if (k === '\r' && ui.rows[ui.cur]?.expand) {

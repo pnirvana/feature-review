@@ -2,6 +2,8 @@
 // about its lines (findings, fr's notes, answers, comments) right under them and those
 // lines marked in the gutter. Plain DOM, no framework.
 
+import { GAP } from './whitespace.mjs';
+
 export const el = (tag, attrs = {}, ...kids) => {
   const e = document.createElement(tag);
   for (const [k, v] of Object.entries(attrs ?? {})) {
@@ -66,7 +68,7 @@ export function highlightLines(atf, lines, file) {
 /** Each line of a hunk with its highlighted text: [{t, s, old, new, node}]. */
 function highlighted(atf, file, hunk) {
   const lines = hunk.lines.map(([t, s, o, n]) => ({ t, s, old: o, new: n }));
-  const newSide = lines.filter((l) => l.t !== '-');
+  const newSide = lines.filter((l) => l.t !== '-' && l.t !== GAP);
   const oldSide = lines.filter((l) => l.t === '-');
   // the new side as one text; removed lines on their own (with the context around them
   // they would be a text that never existed)
@@ -117,8 +119,14 @@ export function hunkTable(atf, f, hunk, { layout = 'unified', below = () => [], 
   const before = (ls) => {
     for (const l of ls) for (const n of above(l)) table.append(el('tr', { class: 'fr-below fr-above' }, el('td', { colspan: cols }, n)));
   };
+  // lines left out (whitespace changes hidden): how many
+  const gap = (l) => table.append(el('tr', { class: 'fr-gap' }, el('td', { colspan: cols }, `${GAP} ${l.s} lines without other changes`)));
   if (!split) {
     for (const l of lines) {
+      if (l.t === GAP) {
+        gap(l);
+        continue;
+      }
       before([l]);
       table.append(el('tr', { dataset: { old: l.old ?? '', new: l.new ?? '' } }, num(l.old, l, 'old'), num(l.new, l, 'new'), code(l)));
       after(table, [l]);
@@ -128,6 +136,11 @@ export function hunkTable(atf, f, hunk, { layout = 'unified', below = () => [], 
   // side by side: a run of removed lines beside the added lines that follow it
   for (let i = 0; i < lines.length; ) {
     const l = lines[i];
+    if (l.t === GAP) {
+      gap(l);
+      i++;
+      continue;
+    }
     if (l.t === ' ') {
       before([l]);
       table.append(el('tr', { dataset: { old: l.old, new: l.new } }, num(l.old, l, 'old'), code(l, true), num(l.new, l, 'new'), code(l)));

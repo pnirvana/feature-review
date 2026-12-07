@@ -1086,3 +1086,19 @@ test('the peek has a cursor: j moves it, ⏎ goes to its line in the change, o o
   await term.type('+');
   assert.match(term.where(), /RefundService\.java:\+6/);
 });
+
+test('W hides whitespace changes and shows them again', async () => {
+  const { term, v } = await viewer({ rows: 40, cols: 130, layout: 'unified' });
+  // a hunk of the sample with a line re-indented beside its real changes
+  const f = v.ui.ws.repos.flatMap((r) => r.files).find((x) => x.file.endsWith('RefundService.java'));
+  const h = f.hunks[0];
+  f.hunks[0] = { ...h, lines: [['-', '  same();\r', 1, null], ['-', '  old();', 2, null], ['+', '    same();', null, 1], ['+', '  fresh();', null, 2]] }; // (a new object, as a reload makes)
+  const code = () => v.ui.rows.filter((r) => r.kind === 'code' && r.hunk === h.key).map((r) => rowText(r));
+  await term.type('W');
+  assert.match(term.screen()[0], /whitespace hidden/);
+  assert.equal(code().length, 3);
+  assert.ok(v.ui.rows.some((r) => /1 line changed only in whitespace: hidden · W shows them/.test(rowText(r))));
+  await term.type('W');
+  assert.doesNotMatch(term.screen()[0], /whitespace hidden/);
+  assert.equal(code().length, 4);
+});

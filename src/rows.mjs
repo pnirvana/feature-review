@@ -10,6 +10,7 @@
 import os from 'node:os';
 import path from 'node:path';
 import { codeView, renderBlock } from './md/render.mjs';
+import { withoutWhitespace, nearChanges, hiddenText, GAP } from '../web/whitespace.mjs';
 import { parseDoc } from './md/parse.mjs';
 import { highlightAsync } from './md/highlight.mjs';
 import { pad, plain, restyle, segsWidth, untab, wrapSegs } from './md/term.mjs';
@@ -71,7 +72,7 @@ export async function highlightFiles(ws, mode = 'auto', { only = null } = {}) {
     out.set(fid(f), { old: [], new: [] });
     for (const side of ['old', 'new']) {
       if (t[side] == null) continue;
-      const all = t[side].split('\n');
+      const all = t[side].split(/\r?\n/);
       const name = hlName(side === 'old' ? (f.old ?? f.file) : f.file);
       if (!batches.has(name)) batches.set(name, [[]]);
       const list = batches.get(name);
@@ -557,13 +558,36 @@ function hunkCode(ctx, f, h, layout, cover, cov) {
   const key = `${ctx.width}|${layout}|${ctx.tint}|${idOf(ctx.hl.get(fid(f)))}|${cover ? idOf(cov) : 0}`;
   const hit = codeCache.get(h);
   if (hit?.key === key) return hit;
-  const lines = h.lines.map(([t, s, o, n]) => ({ t, s, old: o, new: n, hunk: h.key }));
-  const rows = codeView({ groups: [{ lines }], name: f.file, width: ctx.width - GUTTER_MARK, layout, tint: ctx.tint, signs: !ctx.tint, segsFor: segsForFile(ctx, f), mark: cover });
+  // (a gap: lines left out, when whitespace changes are hidden; what follows is a group of its own)
+  const groups = [];
+  for (const [t, s, o, n] of h.lines) {
+    if (t === GAP) groups.push({ title: [[`  ${GAP} ${s} lines without other changes`, 'dim']], lines: [] });
+    else (groups.at(-1) ?? (groups.push({ lines: [] }), groups[0])).lines.push({ t, s, old: o, new: n, hunk: h.key });
+  }
+  const rows = codeView({ groups, name: f.file, width: ctx.width - GUTTER_MARK, layout, tint: ctx.tint, signs: !ctx.tint, segsFor: segsForFile(ctx, f), mark: cover });
   // side by side? (a finding about a new line then goes under the new side)
   const split = rows.some((row) => row.segs.some(([t, st]) => t === '│' && st === 'gray'));
   const nw = Math.max(3, String(Math.max(0, ...h.lines.flatMap(([, , o, n]) => [o ?? 0, n ?? 0]))).length);
   const out = { key, rows, split, nw };
   codeCache.set(h, out);
+  return out;
+}
+
+/**
+ * A hunk without its whitespace changes, the lines of `at` ([{side, line, to?}]) kept in view.
+ * → {h: the hunk to draw (null: as it is: nothing to hide, or nothing else in it), hidden, endings}
+ */
+const spaceCache = new WeakMap();
+function withoutSpace(h, f, at) {
+  const want = at.filter((x) => x?.line != null);
+  const key = want.map((x) => `${x.side}${x.line}-${x.to ?? ''}`).join();
+  const hit = spaceCache.get(h);
+  if (hit?.key === key) return hit;
+  const r = hit ?? withoutWhitespace(h.lines, f.file);
+  const all = hit?.all ?? r.lines;
+  const keep = ([, , o, n]) => want.some((x) => ((l) => l != null && l >= x.line && l <= (x.to ?? x.line))(x.side === 'old' ? o : n));
+  const out = { key, all, hidden: r.hidden, endings: r.endings, none: r.none, h: r.hidden && !r.none ? { ...h, lines: nearChanges(all, keep) } : null };
+  spaceCache.set(h, out);
   return out;
 }
 
@@ -665,6 +689,9 @@ function hunkRows(ctx, f, h, base, { note = null } = {}) {
   // (src/rounds.mjs hunkSinceRound); its notes stay, under their lines or above the code
   const cmp = ctx.compare?.get(h.key) ?? null;
   const shown = cmp?.lines ? (cmp.h ??= { ...h, oldStart: cmp.oldStart, oldCount: cmp.oldCount, newStart: cmp.newStart, newCount: cmp.newCount, lines: cmp.lines }) : h;
+  // the whitespace changes hidden (W): the others, with the lines near them and those something is said about
+  const ws = ctx.noSpace && !ctx.spaceShown.has(h.key) && !cmp && !hf ? withoutSpace(h, f, [...callouts.flatMap((c) => [c.place, { side: c.side, line: c.from, to: c.to }]), ...here.map((x) => x.loc)]) : null;
+  const drawn = ws?.h ?? shown;
   const whole0 = (ctx.sig.units.get(h.key) ?? []).filter((x) => !x.at);
   const hiddenHere = !ctx.quiet && quiet && !hf ? callouts.filter((c) => !ctx.revealed(c)).length + whole0.length + (ctx.placed.has(h.key) ? 0 : (ctx.notes.get(h.key) ?? []).length) : 0;
   rows.push({
@@ -679,6 +706,7 @@ function hunkRows(ctx, f, h, base, { note = null } = {}) {
       ...(hr ? [['  ✓ reviewed', 'green']] : []),
       ...(ctx.since ? (ctx.since.changed.has(h.key) ? [[`  ● changed since round ${ctx.since.n}`, 'yellow']] : [[`  unchanged since round ${ctx.since.n}`, 'dim']]) : []),
       ...(cmp ? [[`  ROUND ${cmp.n} → NOW`, 'yellow bold'], [cmp.error ? `  ${cmp.error}` : cmp.none ? `  nothing here changed since round ${cmp.n}: the change since the base below` : `  only what changed since round ${cmp.n} ended${cmp.baseMoved ? ' (the base moved since: its own changes show too)' : ''}`, cmp.error ? 'red' : 'dim'], ['  d: another round', 'dim']] : []),
+      ...(ws?.h ? [[`  ${hiddenText(ws)}: hidden · W shows them`, 'dim']] : []),
       ...(note ? [[`  ${note}`, 'yellow']] : []),
       ...(hf ? findingCount(ctx, h.key) : []),
       ...(hf && here.length ? [[`  ${plural(here.length, 'comment')}`, 'magenta']] : []),
@@ -701,7 +729,7 @@ function hunkRows(ctx, f, h, base, { note = null } = {}) {
   const cov = ctx.sig.coverage?.get(fid(f));
   const cover = cov && !cov.stale ? (l) => (l.t === '+' && COVER[cov.lines.get(l.new)]) || null : null;
   // (the rows are shared with the cache: copied, with the marks, when placed)
-  const { rows: code, split, nw } = hunkCode(ctx, f, shown, f.status === 'A' || f.status === 'D' ? 'unified' : layout, cover, cov);
+  const { rows: code, split, nw } = hunkCode(ctx, f, drawn, f.status === 'A' || f.status === 'D' ? 'unified' : layout, cover, cov);
   const indent = GUTTER_MARK + nw + 1;
   const half = Math.floor((width - GUTTER_MARK - 1) / 2);
   // (an answer to the reviewer takes the whole width: it can hold a figure)
@@ -714,7 +742,7 @@ function hunkRows(ctx, f, h, base, { note = null } = {}) {
     let at = -1;
     code.forEach((row, i) => {
       const l = row.line;
-      if ((l?.side === x.loc.side && l?.n === x.loc.line) || (x.loc.side === 'old' && row.old === x.loc.line)) at = i;
+      if ((l?.side === x.loc.side && l?.n === x.loc.line) || (x.loc.side === 'old' && (row.old === x.loc.line || (drawn !== h && row.at?.old === x.loc.line)))) at = i;
     });
     put(at, { x });
   }
@@ -735,7 +763,8 @@ function hunkRows(ctx, f, h, base, { note = null } = {}) {
   };
   for (const it of after.get(-1) ?? []) rows.push(...itemRows(it));
   code.forEach((row, i) => {
-    rows.push({ ...row, ...base, kind: 'code', segs: [...mark(row), ...row.segs] });
+    if (row.title) rows.push({ kind: 'note', ...nb, segs: row.segs });
+    else rows.push({ ...row, ...base, kind: 'code', segs: [...mark(row), ...row.segs] });
     for (const it of after.get(i) ?? []) rows.push(...itemRows(it));
   });
   if (!quiet) for (const n of notes.filter((y) => y.kind !== 'test')) rows.push(...noteRows(ctx, n, nb));
@@ -1105,11 +1134,13 @@ function groupsLens(ctx) {
  * show ({agent, fr, coverage, comments}: false hides that kind of marker, notes and marks),
  * quiet (what sits in and around the code hidden: findings in the diff, fr's blocks, test
  * intents, notes under hunks; their gutter marks stay. The intent, a group's why and a
- * part's note stay: they are above the code, not in it).
+ * part's note stay: they are above the code, not in it), noSpace (changes of whitespace and
+ * line endings not shown, but in the hunks of spaceShown; a hunk with no others is folded as
+ * mechanical, and shows them when opened).
  */
-export function buildRows(ws, st, { width = 120, layout = 'auto', fold = new Map(), hl = new Map(), tint = true, lens = 'services', ann = null, quiet = false, show = {}, reveal = new Set(), since = null, compare = null } = {}) {
+export function buildRows(ws, st, { width = 120, layout = 'auto', fold = new Map(), hl = new Map(), tint = true, lens = 'services', ann = null, quiet = false, show = {}, reveal = new Set(), since = null, compare = null, noSpace = false, spaceShown = new Set() } = {}) {
   if (lens === 'groups' && !ann?.groups?.length) lens = 'services';
-  const ctx = context(ws, st, { width, layout, fold, hl, tint, lens, ann, quiet, show, reveal, since, compare });
+  const ctx = context(ws, st, { width, layout, fold, hl, tint, lens, ann, quiet, show, reveal, since, compare, noSpace, spaceShown });
   const body = lens === 'groups' ? groupsLens(ctx) : servicesLens(ctx);
   // notes on no hunk, or under a hunk this view does not show: never lost
   const rest = [...ctx.notes].filter(([u]) => !ctx.placed.has(u)).flatMap(([, list]) => list);

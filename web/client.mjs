@@ -3,6 +3,7 @@
 // or the whole review as one document. The data is fr's own (web/server.mjs →
 // src/model.mjs); the same files as the terminal viewer, so the two agree.
 import { el, hunkTable, codeTable } from './diff.mjs';
+import { withoutWhitespace, nearChanges, hiddenText } from './whitespace.mjs';
 import { linesOf, lineText, lineElement, norm, methodLine } from './lines.mjs';
 import { markdownField } from './mdedit.mjs';
 import { lastText } from './lasttext.mjs';
@@ -182,6 +183,7 @@ export default function mount(host, atf) {
   atf.context(() => (cur ? { plan: cur.key } : {}));
   atf.command({ label: 'Review: whole review ⇄ selected item', key: 'w', run: () => toggleWhole(), words: 'feature review document' });
   atf.command({ label: 'Review: inline ⇄ side by side', run: () => toggleLayout(), words: 'feature review diff split unified' });
+  atf.command({ label: 'Review: whitespace changes, hide ⇄ show', run: () => toggleSpace(), words: 'feature review diff line endings crlf lf' });
   atf.command({ label: 'Review: reload', run: () => load(true), words: 'feature review refresh' });
 
   // ---------- plans ----------
@@ -361,7 +363,7 @@ export default function mount(host, atf) {
     }
     const lines = r.lines.map((l) => (l.n != null ? [' ', l.s, l.n, l.n] : [l.t, l.s, l.old, l.new]));
     const focus = t.from != null ? { side: t.side, from: t.from, to: t.to ?? t.from } : null;
-    const table = hunkTable(atf, { repo: t.repo, file: t.file }, { lines }, { layout: 'unified', focus });
+    const table = hunkTable(atf, { repo: t.repo, file: t.file }, { lines: noSpace ? withoutWhitespace(lines, t.file).lines : lines }, { layout: 'unified', focus });
     const body = show(el('div', { class: 'fr-peek-body' }, table), t.external ? null : el('button', { class: 'btn', title: 'open it in your editor (o)', onclick: () => editAt(t.repo, t.file, t.from ?? 1, t.side) }, 'Edit ', el('kbd', { class: 'fr-key' }, 'o')));
     if (!body) return;
     // the lines asked for, a third down the pane
@@ -777,13 +779,39 @@ export default function mount(host, atf) {
   const shown = { agent: true, fr: true, coverage: true, comments: true, questions: true, threads: true, analysis: true, ...store.get('layers', {}) };
   let notesHidden = Boolean(store.get('notesHidden', false));
   const notesOff = new Set(); // hunks whose notes are hidden (h)
+  // W: the changes of whitespace and line endings hidden (web/whitespace.mjs); kept in this browser
+  let noSpace = Boolean(store.get('noSpace', false));
+  const spaceShown = new Set(); // hunks that show them all the same
+  const spaceOf = new WeakMap(); // hunk → withoutWhitespace() of it
+  const calm = (f, h) => spaceOf.get(h) ?? (spaceOf.set(h, withoutWhitespace(h.lines, f.file)), spaceOf.get(h));
+  function toggleSpace() {
+    noSpace = !noSpace;
+    store.set('noSpace', noSpace);
+    spaceShown.clear();
+    applyLayers();
+    redrawAt();
+    atf.toast(noSpace ? 'changes of whitespace and line endings hidden: W shows them' : 'changes of whitespace and line endings shown');
+  }
+  /** Draw the review again with lines gone or back: the hunk at the top of the pane stays there. */
+  function redrawAt(unit = null) {
+    const top = detail.getBoundingClientRect().top;
+    const all = () => [...detail.querySelectorAll('.fr-hunk[data-unit]')];
+    const was = unit ? all().find((x) => x.dataset.unit === unit) : all().find((x) => x.getBoundingClientRect().bottom > top);
+    const u = was?.dataset.unit;
+    const nth = was ? all().filter((x) => x.dataset.unit === u).indexOf(was) : 0;
+    const y = was ? Math.max(0, was.getBoundingClientRect().top - top) : 0; // (scrolled into it: its head comes to the top)
+    const keep = detail.scrollTop;
+    drawDetail(false);
+    const now = u && all().filter((x) => x.dataset.unit === u)[nth];
+    detail.scrollTop = now ? detail.scrollTop + now.getBoundingClientRect().top - top - y : keep;
+  }
   function applyLayers() {
     for (const [k] of LAYER_NAMES) root.classList.toggle(`fr-hide-${k}`, !shown[k]);
     root.classList.toggle('fr-hide-notes', notesHidden);
-    const off = LAYER_NAMES.filter(([k]) => !shown[k]).length + (notesHidden ? 1 : 0);
+    const off = LAYER_NAMES.filter(([k]) => !shown[k]).length + (notesHidden ? 1 : 0) + (noSpace ? 1 : 0);
     btnLayers.classList.toggle('fr-on', off > 0);
     btnLayers.firstChild.textContent = off ? `Layers · ${off} hidden` : 'Layers';
-    btnLayers.title = off ? `${off} kind${off === 1 ? '' : 's'} of notes hidden: show or hide them (f 1-7, a, h)` : 'Show or hide kinds of notes (f 1-7, a, h)';
+    btnLayers.title = off ? `${off} hidden: show or hide kinds of notes, and whitespace changes (f 1-7, a, h, W)` : 'Show or hide kinds of notes, and whitespace changes (f 1-7, a, h, W)';
     store.set('layers', shown);
     store.set('notesHidden', notesHidden);
     if (!layersPop.hidden) drawLayersPop();
@@ -824,6 +852,7 @@ export default function mount(host, atf) {
       ...LAYER_NAMES.map(([k, label, tip], i) => row(shown[k], label, `f ${i + 1}`, tip, () => toggleLayer(k))),
       el('div', { class: 'fr-layer-sep' }),
       row(!notesHidden, 'Notes in the code', 'a', 'the notes in and around the code (findings, fr’s notes, test intents); their marks in the gutter stay', () => toggleNotes()),
+      row(!noSpace, 'Whitespace changes', 'W', 'changes of whitespace and line endings only (CRLF, LF)', () => toggleSpace()),
       el('div', { class: 'meta fr-layer-tip' }, el('kbd', {}, 'h'), ' the notes of one hunk; ', el('kbd', {}, 'f 0'), ' all'),
     );
   }
@@ -855,6 +884,7 @@ export default function mount(host, atf) {
     fPending = 0;
     if (e.key === 'f') return (fPending = performance.now()), atf.toast('show or hide: 1 agent · 2 fr · 3 coverage · 4 comments · 5 questions · 6 threads · 7 analysis · 0 all'), true;
     if (e.key === 'a') return toggleNotes(), true;
+    if (e.key === 'W') return toggleSpace(), true;
     return false;
   }
 
@@ -1357,11 +1387,15 @@ export default function mount(host, atf) {
       toMiddle(at);
     } else (drawDetail(), (at = detail.firstElementChild));
     if (focusUnit) {
-      const h = detail.querySelector(`[data-unit="${CSS.escape(focusUnit)}"]`);
+      const find = () => detail.querySelector(`[data-unit="${CSS.escape(focusUnit)}"]`);
+      const lineIn = (x) => x?.querySelector(`td.fr-num[data-side="${focusLine.side}"][data-line="${focusLine.line}"]`);
+      // its line hidden with the whitespace changes: that hunk shows them
+      if (noSpace && focusLine && find()?.querySelector('.fr-space-note') && !lineIn(find()) && !spaceShown.has(focusUnit)) spaceShown.add(focusUnit), drawDetail(false);
+      const h = find();
       if (h) toMiddle(h), h.classList.add('fr-flash'), setTimeout(() => h.classList.remove('fr-flash'), 1200), (at = h);
       if (h?.matches('.fr-hunk')) curUnit = focusUnit;
       // a line of it (a comment's): the cursor on that line, in the middle
-      const row = focusLine && h?.querySelector(`td.fr-num[data-side="${focusLine.side}"][data-line="${focusLine.line}"]`)?.closest('tr');
+      const row = focusLine && lineIn(h)?.closest('tr');
       if (row) toMiddle(row), (at = row);
     }
     cursorTo(at);
@@ -2082,7 +2116,17 @@ export default function mount(host, atf) {
     const cmp = compared.get(unit) ?? null;
     const shownH = cmp?.lines ? { ...h, oldStart: cmp.oldStart, oldCount: cmp.oldCount, newStart: cmp.newStart, newCount: cmp.newCount, lines: cmp.lines } : h;
     const cmpNote = cmp ? el('div', { class: `fr-cmp-note meta${cmp.error ? ' err' : ''}` }, badge(`round ${cmp.n} → now`, 'fr-b-medium'), ' ', cmp.error ?? (cmp.none ? `nothing in this hunk changed since round ${cmp.n}: its change since the base, as before` : `only what changed since round ${cmp.n} ended${cmp.baseMoved ? ' (the base moved since: its own changes show too)' : ''}`)) : null;
-    const table = hunkTable(atf, f, shownH, {
+    // the whitespace changes hidden (W): the others, with the lines near them and those something is said about
+    const about = [...callouts.flatMap((c) => [at(c), { side: c.side, line: c.from, to: c.to }]), ...comments.map((c) => c.loc), ...lineQs.map((q) => q.loc), ...hints.map((x) => x.m), ...(focus?.from != null ? [{ side: focus.side, line: focus.from, to: focus.to }] : [])];
+    const said = ([, , o, n]) => about.some((x) => ((l) => l != null && l >= x.line && l <= (x.to ?? x.line))(x.side === 'old' ? o : n));
+    const space = noSpace && !cmp ? calm(f, h) : null;
+    const spaceOff = space && (space.hidden || space.none) && !spaceShown.has(unit) && !(space.none && focus?.from != null && h.lines.some(said));
+    const spaceNote =
+      space && (space.hidden || space.none)
+        ? el('div', { class: 'fr-space-note meta' }, spaceOff ? (space.none ? `only ${space.endings ? `line endings (${space.endings})` : 'whitespace'} changed: hidden` : `${hiddenText(space)}: hidden`) : 'with its whitespace changes', ' · ', el('a', { class: 'fr-link', href: '#', onclick: (e) => (e.preventDefault(), e.stopPropagation(), spaceOff ? spaceShown.add(unit) : spaceShown.delete(unit), redrawAt(unit)) }, spaceOff ? 'show' : 'hide'))
+        : null;
+    const drawnH = !spaceOff ? shownH : { ...h, lines: space.none ? [] : nearChanges(space.lines, said) };
+    const table = hunkTable(atf, f, drawnH, {
       // (a new or deleted file too: one layout for every file, not one that changes under the reader)
       layout,
       focus,
@@ -2109,7 +2153,7 @@ export default function mount(host, atf) {
     });
     // notes whose line this view does not show: under the hunk, never lost
     const rest = [...callouts.filter((c) => !used.has(c.key)).map(calloutView), ...comments.filter((c) => !used.has(c.id)).map(commentView), ...lineQs.filter((q) => !used.has(q.id) && q.hunk === h.key).map(qaView)];
-    return withIntents(unit, el('div', { class: `fr-hunk ${marked(unit) ? 'fr-reviewed' : ''} ${notesOff.has(unit) ? 'fr-notes-off' : ''} ${changed && !changed.has(unit) ? 'fr-unchanged' : ''}`, dataset: { unit } }, head, cmpNote, el('div', { class: 'fr-table-wrap' }, table), rest, notesOf(unit)));
+    return withIntents(unit, el('div', { class: `fr-hunk ${marked(unit) ? 'fr-reviewed' : ''} ${notesOff.has(unit) ? 'fr-notes-off' : ''} ${changed && !changed.has(unit) ? 'fr-unchanged' : ''}`, dataset: { unit } }, head, cmpNote, spaceNote, drawnH.lines.length ? el('div', { class: 'fr-table-wrap' }, table) : null, rest, notesOf(unit)));
   }
   /**
    * The coverage dot of an added line (JaCoCo, as fr shows it): null when the file has no
@@ -2673,7 +2717,7 @@ export default function mount(host, atf) {
     const u = c.hunk && unitMap.get(c.hunk);
     if (!u?.h || line == null || c.loc?.outdated) return null;
     const side = c.side === 'old' ? 'old' : 'new';
-    const ls = u.h.lines;
+    const ls = noSpace ? calm(u.f, u.h).lines : u.h.lines;
     const at = ls.findIndex(([, , o, n]) => (side === 'old' ? o : n) === line);
     if (at < 0) return null;
     const lines = ls.slice(Math.max(0, at - 3), at + 4);
@@ -3201,6 +3245,7 @@ export default function mount(host, atf) {
     ['f 1-7 · f 0', 'show or hide a kind of notes and marks: agent, fr, coverage, your comments, questions, the threads others started, static analysis; all (also: Layers in the bar)'],
     ['a', 'hide the notes in and around the code (their gutter marks stay); again: show them'],
     ['h', 'hide the notes in the cursor’s hunk; again: show them'],
+    ['W', 'hide the changes of whitespace and line endings (CRLF, LF); show on a hunk shows its own; again: show them all (also: Layers in the bar)'],
     ['w', 'the whole review ⇄ the selected item'],
     ['s', 'inline ⇄ side by side'],
     ['r', 'read the change and the annotations again'],

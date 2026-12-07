@@ -410,7 +410,8 @@ tr.fr-above > td { padding: 0; }
 .fr-cmp-btn + .fr-cmp-btn { border-left: 1px solid var(--line); }
 .fr-cmp-btn:hover { color: var(--fg); }
 .fr-cmp-btn.fr-on { background: var(--sel); color: var(--fg); }
-.fr-cmp-note { padding: 4px 10px; }
+.fr-cmp-note, .fr-space-note { padding: 4px 10px; }
+.fr-gap td { padding: 2px 10px !important; color: var(--fg-dim); font-size: 12px; background: color-mix(in srgb, var(--surface0) 45%, transparent); }
 .fr-since-btn.fr-on { background: var(--sel); }
 
 /* resolutions: how each issue of the round before was resolved, the agent says; the reviewer's verdict */

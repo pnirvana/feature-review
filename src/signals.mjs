@@ -14,6 +14,9 @@ import { testSignals } from './asserts.mjs';
 import { repoCoverage } from './coverage.mjs';
 import { repoAnalysis } from './analysis.mjs';
 import { unitIds } from './annotations.mjs';
+import { whitespaceOnly } from '../web/whitespace.mjs';
+
+export { whitespaceOnly };
 
 /** The layer a signal belongs to, for showing or hiding it (f in the viewer): coverage, static analysis, or fr's other checks. */
 const COVERAGE_KINDS = new Set(['covered', 'not-covered', 'partly-covered', 'branch-not-taken', 'coverage-stale']);
@@ -33,25 +36,8 @@ export function spans(ns) {
 
 // ---------- mechanical ----------
 
-/** Files where indentation is meaning (Python, YAML, Makefiles): a change of it is not whitespace only. */
-const INDENT_MATTERS = /\.(py|ya?ml|mk|haml|pug|slim|coffee|nim)$|(^|\/)(Makefile|GNUmakefile)$/i;
 const MIN_MOVED_CHARS = 20; // a moved block needs this many letters or digits (as git's --color-moved)
 const GRAM = 3; // consecutive lines that must match elsewhere for a line to count as moved
-
-/** Do a hunk's removed and added lines differ only in whitespace? (blank lines ignored) */
-export function whitespaceOnly(lines, file) {
-  const del = lines.filter(([t]) => t === '-').map(([, s]) => s);
-  const add = lines.filter(([t]) => t === '+').map(([, s]) => s);
-  if (!del.length && !add.length) return false;
-  if (INDENT_MATTERS.test(file)) {
-    // per line: the same indentation and the same words
-    const norm = (xs) => xs.filter((s) => s.trim()).map((s) => `${s.match(/^\s*/)[0].replace(/\t/g, '    ').length}:${s.trim().split(/\s+/).join(' ')}`);
-    return norm(del).join('\n') === norm(add).join('\n');
-  }
-  // the same words in the same order: re-indented, re-wrapped, spaces changed
-  const words = (xs) => xs.join('\n').split(/\s+/).filter(Boolean).join(' ');
-  return words(del) === words(add);
-}
 
 const significant = (s) => /[\p{L}\p{N}]/u.test(s);
 const normLine = (s) => s.trim().replace(/\s+/g, ' ');

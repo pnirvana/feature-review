@@ -179,6 +179,8 @@ writes the same files as `fr`, so the two agree and you can switch between them.
   all); `a` hides the notes in and around the code (their gutter marks stay); `h` the
   notes of the cursor's hunk (also *notes* on the hunk). Kept in this browser (not `h`).
   `←` goes to the list.
+- **Whitespace hidden:** `W`, or *Whitespace changes* under *Layers*, as in `fr` (see
+  "Whitespace and line endings"); *show* on a hunk shows its own. Kept in this browser.
 - **Searching a hunk:** `/` in the review searches the code of the hunk under the cursor.
   The field opens in that hunk's header (it stays at the top while the hunk scrolls), the
   hunk outlined: the term, the matches counted and highlighted as you type, the search on the
@@ -387,8 +389,9 @@ one is information. Colour says who speaks (blue fr, the agent's notes their own
 comments magenta), not the kind of fact. Only git is needed.
 
 - **Verified mechanical**, folded like reviewed hunks (a glance, then `v`):
-  - `WHITESPACE ONLY`: re-indented or re-wrapped, the same words in the same order. In
-    Python, YAML and Makefiles a change of indentation is not whitespace.
+  - `WHITESPACE ONLY`: re-indented, re-wrapped or other line endings, the same words in the
+    same order. Spaces inside a string are not whitespace; nor is indentation in Python,
+    YAML and Makefiles.
   - `MOVED`: every changed line is part of a block of 3 lines (or a whole short block, at
     least 20 letters or digits) removed or added elsewhere in the change, in any file or
     service, with where to (`moved to gateway:H4`). A hunk partly moved says how much:
@@ -489,12 +492,32 @@ explain what fr has verified.
 | `p` | peek at the code a note points at, in a pane below; see "Peeking at what a note cites" |
 | `A` | ask the agent beside fr about the line under the cursor (in the overview: the entry under it; in the Questions tab: the whole change); see "Asking while you review" |
 | `!` | feedback on what is under the cursor: `h` helped · `m` missing here · `w` wrong, then an optional note |
+| `W` | hide the changes of whitespace and line endings; again: show them; see "Whitespace and line endings" |
 | `s` · `r` · `/` · `?` · `q` | side by side ↔ inline · reload · search as you type (⏎ keeps the match, esc goes back) · help · quit |
 
 Reviewed hunks and files fold away. A mark is keyed by the hunk's repository, file and
 changed lines, so it survives a rebase and resets when the hunk changes. A comment
 follows its line when the code around it moves, and shows as outdated when the line is
 gone. Marks and comments are in `<dir>/.feature-review/state.json`.
+
+### Whitespace and line endings
+
+`W` hides what changed only in whitespace or line endings (CRLF ↔ LF), in the diff and in
+the peek; `W` again shows it. It starts off.
+
+- Such lines show as unchanged. A file converted from CRLF to LF, which git shows as one
+  hunk of every line, then shows its real changes with 3 lines around them; the rest is a
+  `⋯ 43 lines without other changes`. A line with a comment or a note stays in view.
+- The hunk says what is hidden (*118 lines changed only in line endings (CRLF → LF)*). A
+  hunk with no other change shows no code, only its title: it still counts, and `v` marks it
+  (in `fr`, opening it with `space` shows the code).
+- What may carry meaning is never hidden: spaces inside a string, words joined or split,
+  indentation in Python, YAML and Makefiles, and, outside Java-like languages and JSON, a
+  space added or removed beside punctuation. Not recognised: the indentation inside a
+  multi-line string (a Java text block), which is hidden like any other.
+- Only the view changes: hunks, marks, comments and the agent's notes are the same either
+  way. A jump to a hidden line shows that hunk in full. A hunk compared with a round (`d`)
+  shows everything.
 
 ### Peeking at what a note cites
 
