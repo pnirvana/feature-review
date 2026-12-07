@@ -261,11 +261,16 @@ export default function mount(host, atf) {
   }
 
   // the agent writes the annotations, the terminal viewer the state: follow them
+  // (not while this page writes, nor when it wrote meanwhile: the change may be its own, and
+  // reading the whole review again for it is slow; the next poll tells)
+  let posts = 0; // started
+  let posting = 0; // not answered yet
   const poll = setInterval(async () => {
-    if (!cur || loading || !stamp || document.visibilityState !== 'visible' || !host.offsetParent) return;
+    const before = posts;
+    if (posting || !cur || loading || !stamp || document.visibilityState !== 'visible' || !host.offsetParent) return;
     try {
       const s = await atf.fetch(`stamp?root=${encodeURIComponent(cur.root)}`);
-      if (s.stamp !== stamp) await load();
+      if (s.stamp !== stamp && posts === before) await load();
     } catch {}
   }, 3000);
   atf.on('change', () => refreshPlans());
@@ -1678,6 +1683,8 @@ export default function mount(host, atf) {
   /** Write through the server part (the same state file as fr); then read the review again. */
   async function post(route, body, { reload = true } = {}) {
     if (!cur) return false;
+    posts++;
+    posting++;
     try {
       const r = await atf.fetch(route, { root: cur.root, ...body });
       if (r?.stamp) stamp = r.stamp;
@@ -1686,6 +1693,8 @@ export default function mount(host, atf) {
     } catch (e) {
       atf.toast(e.message, true);
       return false;
+    } finally {
+      posting--;
     }
   }
   function redrawKeep() {
@@ -1699,13 +1708,29 @@ export default function mount(host, atf) {
     if (!units?.length || !M()) return;
     for (const u of units) on ? marks.add(u) : marks.delete(u);
     M().state.marks = [...marks];
-    redrawKeep();
+    showMarks();
     const r = await post('mark', { units, on }, { reload: false });
     if (!r) await load(); // what the file says
   }
+  /**
+   * What shows whether hunks are reviewed, brought up to date in place: drawing the review
+   * again takes a second when it is large. (syncMarks: set on what markButton and
+   * progressText make.)
+   */
+  function showMarks() {
+    for (const x of root.querySelectorAll('.fr-marks')) x.syncMarks?.();
+    for (const h of root.querySelectorAll('.fr-hunk[data-unit]')) h.classList.toggle('fr-reviewed', marked(h.dataset.unit));
+    drawExplorer();
+  }
+  const synced = (node, sync) => (node.classList.add('fr-marks'), (node.syncMarks = sync), sync(), node);
   function markButton(units, label, key) {
-    const on = units.length > 0 && units.every(marked);
-    return el('button', { class: `fr-markbtn ${on ? 'fr-on' : ''}`, title: `${on ? 'reviewed: click for not reviewed' : 'mark reviewed'} (${key})`, onclick: (e) => (e.stopPropagation(), setMarked(units, !on)) }, on ? `✓ ${label}` : `○ ${label}?`);
+    const on = () => units.length > 0 && units.every(marked);
+    const b = el('button', { class: 'fr-markbtn', onclick: (e) => (e.stopPropagation(), setMarked(units, !on())) });
+    return synced(b, () => {
+      b.classList.toggle('fr-on', on());
+      b.title = `${on() ? 'reviewed: click for not reviewed' : 'mark reviewed'} (${key})`;
+      b.textContent = on() ? `✓ ${label}` : `○ ${label}?`;
+    });
   }
 
   // the field's keys, shown on its buttons: ⌘⏎ the first, ⇧⌘⏎ and ⌥⌘⏎ the next ones, esc cancels
@@ -2323,7 +2348,10 @@ export default function mount(host, atf) {
   // ---------- the detail ----------
   const h2 = (...kids) => el('h2', { class: 'fr-h2' }, kids);
   const field = (label, ...kids) => el('div', { class: 'fr-field' }, el('div', { class: 'fr-field-label meta' }, label), el('div', { class: 'fr-field-body' }, kids));
-  const progressText = (units) => `${units.filter(marked).length}/${units.length} reviewed`;
+  const progressText = (units) => {
+    const x = el('span');
+    return synced(x, () => (x.textContent = `${units.filter(marked).length}/${units.length} reviewed`));
+  };
 
   function overviewView() {
     const a = A();
@@ -2337,7 +2365,7 @@ export default function mount(host, atf) {
         { class: 'fr-repos' },
         m.repos.map((r) => el('div', { class: 'fr-repo' }, el('b', {}, r.name), ' ', r.error ? el('span', { class: 'meta err' }, r.error) : el('span', { class: 'meta' }, `${r.branch ?? 'detached'} · base ${r.baseRef ?? '?'}${r.dirty ? ` · ${r.dirty} uncommitted` : ''}`))),
       ),
-      el('div', { class: 'meta' }, `${m.files.length} files · ${m.order.length} hunks · ${progressText(m.order.map((o) => o.unit))}`),
+      el('div', { class: 'meta' }, `${m.files.length} files · ${m.order.length} hunks · `, progressText(m.order.map((o) => o.unit))),
       m.state.rounds?.length ? el('div', { class: 'meta' }, `round ${m.state.rounds.length + 1} · ${m.state.rounds.map((r) => `round ${r.n} ended ${whenText(r.at)}${r.note ? ` (${r.note})` : ''}`).join(' · ')}`) : null,
       a.intent ? [el('h3', {}, 'Intent'), md(a.intent)] : null,
       a.overview ? [el('h3', {}, 'How it works'), md(a.overview)] : null,
@@ -3174,8 +3202,9 @@ export default function mount(host, atf) {
     const u = h.dataset.unit;
     const on = !marked(u);
     curUnit = u;
-    await setMarked([u], on);
-    if (on) nextUnreviewed();
+    const written = setMarked([u], on);
+    if (on) nextUnreviewed(); // (at once: not after it is written)
+    await written;
   }
   /** V: everything the detail shows reviewed (again: not). */
   function markShown() {
