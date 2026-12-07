@@ -738,6 +738,10 @@ definition to start as, gets the instructions before the first question. Found b
 it: opencode drops an ⏎ 200 ms after a paste (what `atf.sessions.input` does), so fr
 sends it a second later.
 
+The settings the browser uses (`agent.*`, `feedback.file`) are in atf-web's settings
+dialog, declared in `web/workspace.json`. atf-web keeps them in its own config; fr reads
+them there too, over its own file, so the browser and the terminal ask the same agent.
+
 ### Still open
 
 - How a thread's place maps between GitLab (a position in a merge request's diff, per

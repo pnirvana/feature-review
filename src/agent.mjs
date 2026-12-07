@@ -61,6 +61,10 @@ function readRecord(root) {
   }
 }
 
+/** What an agent was started with: changed settings start another one (a record from before this was kept: only its kind tells). */
+const runOf = ({ kind, definition, model, args }) => JSON.stringify([kind, definition || null, model || null, args]);
+const sameRun = (rec, want) => (rec.run ? rec.run === runOf(want) : (rec.kind ?? 'pi') === want.kind);
+
 /** The agent fr started for this feature, if its pane still runs it (same pane, same name). */
 export async function findAgent(root, herdr) {
   const rec = readRecord(root);
@@ -79,6 +83,7 @@ export async function findAgent(root, herdr) {
  */
 export async function startAgent({ root, herdr, env = process.env, kind = 'pi', definition = 'feature-review-ask', model = null, args = [] }) {
   const d = runAs(kind, definition, root, { model, env, promptDir: path.join(root, '.feature-review', 'agent-prompts') });
+  const run = runOf({ kind, definition, model, args });
   args = [...d.args, ...args];
   const list = await herdr(['agent', 'list']).catch(() => ({ agents: [] }));
   const name = freeName(root, new Set((list?.agents ?? []).map((a) => a.name).filter(Boolean)));
@@ -93,7 +98,7 @@ export async function startAgent({ root, herdr, env = process.env, kind = 'pi', 
     throw e;
   }
   await herdr(['pane', 'rename', pane, name]).catch(() => {});
-  const rec = { name, pane, kind, definition: d.name, model: d.model, started: new Date().toISOString() };
+  const rec = { name, pane, kind, definition: d.name, model: d.model, run, started: new Date().toISOString() };
   fs.mkdirSync(path.dirname(agentFile(root)), { recursive: true });
   fs.writeFileSync(agentFile(root), JSON.stringify(rec, null, 2) + '\n');
   return { ...rec, fresh: true, preface: d.preface };
@@ -151,6 +156,7 @@ const withPreface = (preface, prompt) => (preface ? `${preface}\n\n---\n\n${prom
  */
 export async function askAgent({ root, question, target, id = null, herdr = herdrCli(), env = process.env, kind = 'pi', definition = 'feature-review-ask', model = null, args = [] }) {
   let agent = await findAgent(root, herdr);
+  if (agent && !sameRun(agent, { kind, definition, model, args })) agent = null;
   const started = !agent;
   if (!agent) agent = await startAgent({ root, herdr, env, kind, definition, model, args });
   if (agent.status === 'blocked') throw new Error(`${agent.name} waits for an answer in its pane: answer it there first`);
@@ -199,7 +205,7 @@ export async function askSession({ root, atfRoot, sessions, question, target, id
     rec = JSON.parse(fs.readFileSync(sessionFile(root), 'utf8'));
   } catch {}
   const live = rec?.id ? sessions.get(rec.id) : null;
-  if (live && !live.exited) {
+  if (live && !live.exited && sameRun(rec, { kind, definition, model, args })) {
     const prompt = questionPrompt({ root, question, target, first: false, id });
     if ((rec.kind ?? kind) === 'pi') await sessions.input(rec.id, prompt);
     else {
@@ -214,7 +220,7 @@ export async function askSession({ root, atfRoot, sessions, question, target, id
   const { argv, definition: defName, model: m } = sessionArgv({ root, kind, definition, model, args, env, prompt: questionPrompt({ root, question, target, first: true, id }) });
   const name = `fr-ask ${path.basename(path.resolve(root))}`;
   const s = await sessions.start({ root: atfRoot, name, argv, dir: path.relative(path.dirname(atfRoot), root) });
-  const out = { name: s.name ?? name, id: s.id, kind, definition: defName, model: m, started: new Date().toISOString() };
+  const out = { name: s.name ?? name, id: s.id, kind, definition: defName, model: m, run: runOf({ kind, definition, model, args }), started: new Date().toISOString() };
   fs.mkdirSync(path.dirname(sessionFile(root)), { recursive: true });
   fs.writeFileSync(sessionFile(root), JSON.stringify(out, null, 2) + '\n');
   return { ...out, started: true };

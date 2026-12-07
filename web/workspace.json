@@ -1,1 +1,45 @@
-{ "title": "Review", "icon": "◫", "version": "0.1", "api": 1 }
+{
+  "title": "Review",
+  "icon": "◫",
+  "version": "0.1",
+  "api": 1,
+  "settings": [
+    {
+      "key": "agent_kind",
+      "type": "choice",
+      "choices": [
+        "pi",
+        "copilot",
+        "opencode",
+        "claude",
+        "codex"
+      ],
+      "label": "Agent that answers questions",
+      "help": "The agent Ask starts, here and in the terminal (fr, A). Not set: the one in fr's config.toml, else pi. It must be installed and logged in; ./install.sh <agent> in the feature-review checkout gives it the skill. A change starts a new agent at the next question."
+    },
+    {
+      "key": "agent_model",
+      "type": "text",
+      "label": "Its model",
+      "help": "As that agent names it (Pi and opencode: provider/model). Not set: the agent definition's, else the agent's default."
+    },
+    {
+      "key": "agent_args",
+      "type": "text",
+      "label": "Its extra arguments",
+      "help": "Passed to its command line, split at spaces, e.g. for Copilot: --allow-tool=write"
+    },
+    {
+      "key": "agent_definition",
+      "type": "text",
+      "label": "Its agent definition",
+      "help": "The instructions it runs with. Not set: feature-review-ask."
+    },
+    {
+      "key": "feedback_file",
+      "type": "text",
+      "label": "Feedback file",
+      "help": "Where your feedback (!) is kept: an absolute path. Not set: feature-review/feedback.jsonl in ~/.local/state."
+    }
+  ]
+}

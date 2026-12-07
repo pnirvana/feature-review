@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { loadConfig, template, initConfig } from '../src/config.mjs';
+import { loadConfig, template, initConfig, SETTINGS } from '../src/config.mjs';
 import { parseToml } from '../src/toml.mjs';
 import { readManifest } from '../src/workspace.mjs';
 
@@ -76,4 +76,28 @@ test("a feature's own settings: feature-review.toml, else the older feature-revi
   assert.deepEqual(readManifest(d), { base: 'origin/release' });
   fs.writeFileSync(path.join(d, 'feature-review.toml'), '[base]\ngateway = "origin/x"\n');
   assert.deepEqual(readManifest(d), { base: { gateway: 'origin/x' } });
+});
+
+test("atf-web's settings dialog: over the file, under the environment; every setting it declares is one of fr's", () => {
+  const top = tmp();
+  const put = (name, text) => (fs.mkdirSync(path.join(top, name), { recursive: true }), fs.writeFileSync(path.join(top, name, 'config.toml'), text));
+  const dir = path.join(top, 'feature-review');
+  const load = (env = {}) => loadConfig({ env, dir });
+  const agent = (c) => ['kind', 'model', 'args'].map((k) => c.values[`agent.${k}`]);
+  put('feature-review', '[agent]\nkind = "pi"\nmodel = "anthropic/x"\nargs = "--a"\n');
+  put('atf', '[web]\ntheme = "latte"\n');
+  assert.deepEqual(agent(load()), ['pi', 'anthropic/x', '--a']);
+  // another agent: the file's model and arguments were for Pi
+  put('atf', '[web.workspaces.feature-review]\nagent_kind = "opencode"\n');
+  assert.deepEqual(agent(load()), ['opencode', '', '']);
+  assert.match(load().sources['agent.kind'], /^atf-web's settings \(.*atf.config\.toml\)$/);
+  assert.equal(load({ FR_AGENT: 'claude' }).values['agent.kind'], 'claude');
+  // the same agent: one value changed, the file's others stay
+  put('atf', '[web.workspaces.feature-review]\nagent_kind = "pi"\nagent_model = "openai/y"\n');
+  assert.deepEqual(agent(load()), ['pi', 'openai/y', '--a']);
+  put('atf', 'not toml [');
+  assert.deepEqual(agent(load()), ['pi', 'anthropic/x', '--a']);
+  const declared = JSON.parse(fs.readFileSync(new URL('../web/workspace.json', import.meta.url), 'utf8')).settings;
+  assert.deepEqual(declared.map((d) => d.key).sort(), SETTINGS.filter((s) => s.web).map((s) => s.web).sort());
+  for (const d of declared) assert.ok(d.help.length <= 400 && d.default === undefined, `${d.key}: atf-web cuts the help at 400; a default would hide fr's file`);
 });

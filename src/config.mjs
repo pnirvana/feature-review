@@ -1,6 +1,6 @@
 // Settings: ~/.config/feature-review/config.toml (or under $XDG_CONFIG_HOME), as ATF keeps
 // its own. Each setting comes from, in order: a command-line flag, an environment
-// variable, the file, the default. `fr config` shows them and where each came from;
+// variable, atf-web's settings dialog (those with `web`), the file, the default. `fr config` shows them and where each came from;
 // `fr config init` writes the file with every option commented out.
 import fs from 'node:fs';
 import os from 'node:os';
@@ -16,11 +16,11 @@ export const SETTINGS = [
   { key: 'viewer.lens', values: ['groups', 'services'], default: 'groups', flag: 'lens', doc: 'the lens to open in when there are annotations (tab switches)' },
   { key: 'viewer.highlight', values: ['auto', 'bat', 'builtin', 'none'], default: 'auto', flag: 'highlight', doc: 'code highlighting: bat when installed (auto), bat, the built-in one, or none' },
   { key: 'viewer.editor', type: 'string', default: '', env: ['VISUAL', 'EDITOR'], doc: 'the command o opens a line with (+LINE FILE appended); "": $VISUAL, else $EDITOR, else vi', envFirst: false },
-  { key: 'feedback.file', type: 'string', default: '', env: ['FR_FEEDBACK'], doc: 'where the feedback key (!) appends its entries ("": $XDG_STATE_HOME/feature-review/feedback.jsonl, else ~/.local/state/…)' },
-  { key: 'agent.kind', type: 'string', default: 'pi', env: ['FR_AGENT'], doc: 'the agent the ask key (A) starts beside fr, as herdr names it: pi, copilot, claude, opencode, codex' },
-  { key: 'agent.definition', type: 'string', default: 'feature-review-ask', env: ['FR_AGENT_DEFINITION'], doc: 'the agent definition it runs as (model, thinking, tools, instructions): the agent\'s own place for definitions (install.sh links fr\'s there), else fr\'s agent/agents, ~/.pi/agent/agents or the project\'s .pi/agents; "": none' },
-  { key: 'agent.model', type: 'string', default: '', env: ['FR_AGENT_MODEL'], doc: 'its model, winning over the definition\'s ("": the definition\'s, else the agent\'s default)' },
-  { key: 'agent.args', type: 'string', default: '', env: ['FR_AGENT_ARGS'], doc: 'extra arguments for that agent (split at spaces), e.g. "--model sonnet"' },
+  { key: 'feedback.file', web: 'feedback_file', type: 'string', default: '', env: ['FR_FEEDBACK'], doc: 'where the feedback key (!) appends its entries ("": $XDG_STATE_HOME/feature-review/feedback.jsonl, else ~/.local/state/…)' },
+  { key: 'agent.kind', web: 'agent_kind', type: 'string', default: 'pi', env: ['FR_AGENT'], doc: 'the agent the ask key (A) starts beside fr, as herdr names it: pi, copilot, claude, opencode, codex' },
+  { key: 'agent.definition', web: 'agent_definition', type: 'string', default: 'feature-review-ask', env: ['FR_AGENT_DEFINITION'], doc: 'the agent definition it runs as (model, thinking, tools, instructions): the agent\'s own place for definitions (install.sh links fr\'s there), else fr\'s agent/agents, ~/.pi/agent/agents or the project\'s .pi/agents; "": none' },
+  { key: 'agent.model', web: 'agent_model', type: 'string', default: '', env: ['FR_AGENT_MODEL'], doc: 'its model, winning over the definition\'s ("": the definition\'s, else the agent\'s default)' },
+  { key: 'agent.args', web: 'agent_args', type: 'string', default: '', env: ['FR_AGENT_ARGS'], doc: 'extra arguments for that agent (split at spaces), e.g. "--model sonnet"' },
   { key: 'theme.background', type: 'background', default: 'auto', env: ['FR_BACKGROUND'], doc: 'auto (ask the terminal), light, dark or "#rrggbb": set it where the terminal does not answer' },
   { key: 'theme.bat_light', type: 'string', default: 'GitHub', env: ['BAT_THEME_LIGHT'], doc: "bat's theme on a light background ($BAT_THEME, when set, wins for both)" },
   { key: 'theme.bat_dark', type: 'string', default: '', env: ['BAT_THEME_DARK'], doc: 'bat\'s theme on a dark background ("": bat\'s default)' },
@@ -51,6 +51,17 @@ function check(s, v, where) {
 }
 
 /**
+ * What was set in atf-web's settings dialog (web/workspace.json declares it; atf-web keeps
+ * it in its own config, beside fr's): → {values: {web key: v}, file}. Nothing when there is
+ * no ATF, or its file does not read (atf-web says so itself).
+ */
+function dialogSettings(dir) {
+  const { data, file } = readConfigFile(path.join(path.dirname(dir), 'atf'));
+  const values = data?.web?.workspaces?.['feature-review'];
+  return { values: values && typeof values === 'object' ? values : {}, file };
+}
+
+/**
  * The settings in effect. flags: command-line values by flag name. → {values: {key: v},
  * sources: {key: 'flag'|'$VAR'|file|'default'}, file, error}. Throws on a bad value, naming
  * where it came from.
@@ -58,6 +69,9 @@ function check(s, v, where) {
 export function loadConfig({ flags = {}, env = process.env, dir = configDir(env) } = {}) {
   const { data, file, error } = readConfigFile(dir);
   if (error) throw new Error(`${file}: ${error}`);
+  const dialog = dialogSettings(dir);
+  // another agent chosen in the dialog: the file's model, arguments and definition are for its own
+  const other = dialog.values.agent_kind !== undefined && dialog.values.agent_kind !== (data.agent?.kind ?? 'pi');
   const values = {};
   const sources = {};
   const known = new Set(SETTINGS.map((s) => s.key));
@@ -67,7 +81,8 @@ export function loadConfig({ flags = {}, env = process.env, dir = configDir(env)
     } else throw new Error(`${file}: unknown setting ${sec} (settings are in sections, e.g. [viewer])`);
   for (const s of SETTINGS) {
     const [sec, k] = s.key.split('.');
-    const fromFile = data[sec]?.[k];
+    const fromFile = other && ['agent.model', 'agent.args', 'agent.definition'].includes(s.key) ? undefined : data[sec]?.[k];
+    const fromDialog = s.web ? dialog.values[s.web] : undefined;
     const fromEnv = (s.env ?? []).find((e) => env[e] !== undefined && env[e] !== '');
     let v;
     let src;
@@ -75,6 +90,7 @@ export function loadConfig({ flags = {}, env = process.env, dir = configDir(env)
     // the editor: the file's choice is for fr, so it wins over the general $VISUAL / $EDITOR
     else if (s.envFirst === false && fromFile !== undefined && fromFile !== '') (v = check(s, fromFile, file)), (src = file);
     else if (fromEnv) (v = check(s, env[fromEnv], `$${fromEnv}`)), (src = `$${fromEnv}`);
+    else if (fromDialog !== undefined) (v = check(s, fromDialog, dialog.file)), (src = `atf-web's settings (${dialog.file})`);
     else if (fromFile !== undefined) (v = check(s, fromFile, file)), (src = file);
     else (v = s.default), (src = 'default');
     values[s.key] = v;

@@ -78,7 +78,7 @@ function askedAt(a) {
   return out;
 }
 
-export default function routes(atf, { feedbackFile = null } = {}) {
+export default function routes(atf, { feedbackFile: givenFile = null } = {}) {
   const changes = new Map(); // review folder → {ws, checked}: the change last read (for the peek)
   const changeOf = async (dir) => {
     if (!changes.has(dir)) {
@@ -88,7 +88,7 @@ export default function routes(atf, { feedbackFile = null } = {}) {
     return changes.get(dir);
   };
   const peekSets = new Map(); // id → [target]: the places a peek lists (the page asks for each by its number)
-  feedbackFile ??= feedbackPath(process.env, settings()['feedback.file'] || '');
+  const feedbackFile = () => givenFile ?? feedbackPath(process.env, settings()['feedback.file'] || ''); // (each time: it can change in the settings dialog)
   /** A project's review folder, checked: atf.project throws for an unknown root. */
   const reviewDir = (root) => {
     const { dir } = atf.project(root);
@@ -340,7 +340,7 @@ export default function routes(atf, { feedbackFile = null } = {}) {
       let d;
       const out = change(root, (st) => void (d = dismissFinding(st, f, how, typeof reason === 'string' ? reason.slice(0, 2000) : '', code)));
       try {
-        dismissalFeedback(feedbackFile, d, dir, 'web');
+        dismissalFeedback(feedbackFile(), d, dir, 'web');
       } catch (e) {
         atf.log(`feature-review: feedback not recorded: ${e.message}`);
       }
@@ -366,7 +366,7 @@ export default function routes(atf, { feedbackFile = null } = {}) {
       });
       if (d)
         try {
-          dismissalFeedback(feedbackFile, d, dir, 'web');
+          dismissalFeedback(feedbackFile(), d, dir, 'web');
         } catch (e) {
           atf.log(`feature-review: feedback not recorded: ${e.message}`);
         }
@@ -386,7 +386,7 @@ export default function routes(atf, { feedbackFile = null } = {}) {
       const t = target ?? {};
       const pick = (k) => (typeof t[k] === 'string' && t[k] ? { [k]: t[k].slice(0, 4096) } : {});
       const line = t.line && (t.line.side === 'old' || t.line.side === 'new') && Number.isInteger(t.line.n) ? { line: { side: t.line.side, n: t.line.n } } : {};
-      recordFeedback(feedbackFile, {
+      recordFeedback(feedbackFile(), {
         verdict,
         ...(typeof note === 'string' && note.trim() ? { note: note.trim().slice(0, 4000) } : {}),
         feature: dir,

@@ -187,3 +187,17 @@ test('in atf-web a follow-up is pasted, then sent with one enter: later for the 
     assert.deepEqual(typed, want, kind);
   }
 });
+
+test('changed settings start another agent at the next question; the same ones do not', async () => {
+  const root = feature();
+  const started = [];
+  const sessions = { get: () => ({ exited: false }), input: async () => {}, start: async ({ argv }) => (started.push(argv[4]), { id: `s${started.length}`, name: 'n' }) };
+  const ask = (o) => askSession({ root, atfRoot: path.join(root, '.atf'), sessions, question: 'q', target: null, env: { HOME: root }, submitDelay: 1, ...o });
+  const seen = [];
+  for (const o of [{ kind: 'pi' }, { kind: 'pi' }, { kind: 'opencode' }, { kind: 'opencode' }, { kind: 'opencode', model: 'p/m' }]) seen.push((await ask(o)).started);
+  assert.deepEqual(seen, [true, false, true, false, true]);
+  assert.deepEqual(started, ['pi', 'opencode', 'opencode']);
+  const h = fakeHerdr();
+  const inHerdr = async (kind) => (await askAgent({ root, question: 'q', target: null, herdr: h.herdr, env: { HOME: root }, kind })).started;
+  assert.deepEqual([await inHerdr('pi'), await inHerdr('pi'), await inHerdr('codex')], [true, false, true]);
+});

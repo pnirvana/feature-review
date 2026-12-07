@@ -61,8 +61,9 @@ feature-review-prep` when a task is started), and `feature-review-ask`, which an
 your questions (`A`). With Codex, start the preparing task without `--agent` and say in
 it: "use the `feature-review` skill to prepare the review of `<dir>`".
 
-**Which agent answers `A`:** Pi, unless you set another, in
-`~/.config/feature-review/config.toml` (`fr config init` writes the file):
+**Which agent answers `A`:** Pi, unless you choose another: in atf-web, *Settings › Yours
+› Workspace: Review*; or in `~/.config/feature-review/config.toml` (`fr config init`
+writes the file):
 
 ```toml
 [agent]
@@ -323,6 +324,13 @@ A running agent keeps its model: close its pane, and the next `A` starts a new o
 `~/.config/feature-review/config.toml` (or under `$XDG_CONFIG_HOME`). `fr config init`
 writes it with every option commented out and explained; `fr config` shows the settings
 in effect and where each comes from.
+
+The agent that answers questions (`agent.*`) and the feedback file can also be set in
+atf-web: *Settings › Yours › Workspace: Review*. They count in the terminal too, and win
+over this file (an environment variable wins over both). Choosing another agent there
+leaves out this file's model, arguments and definition, which are for its own. A change
+starts a new agent at the next question; the one before stays open until you close it.
+The other settings are the terminal viewer's only.
 
 | setting | default | |
 |---|---|---|
