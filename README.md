@@ -216,6 +216,11 @@ writes the same files as `fr`, so the two agree and you can switch between them.
   `d` `D`, `/` (the hunk, the page), `S` (the whole review), `w`, `s`, `r` (read again), `?` (the keys, with a field that finds one by key or
   by what it does; atf-web's own: `⌘K`, then `?`).
 
+- **vi keys** in the fields you write in, when atf-web's vi mode is on (its *Settings*;
+  `vi_mode` in `[web]`), the formatted view included: `esc` to normal mode, where `⏎` sends
+  and `esc` cancels. A line is a paragraph, a list item or a line of code; formatting stays,
+  also through `dd` `p` and `u`. The search and filter fields have none: `esc` closes them.
+
 `install.sh` links `web/` to `~/.config/atf/workspaces/feature-review`; reload atf-web's
 page. After an update of `web/server.mjs` or `src/`, restart atf-web.
 
@@ -334,7 +339,7 @@ The other settings are the terminal viewer's only.
 
 | setting | default | |
 |---|---|---|
-| `viewer.vi_mode` | `false` | vi keys in the comment field (`$FR_VI_MODE`, else `$ATF_VI_MODE`, override it) |
+| `viewer.vi_mode` | `false` | vi keys in the terminal viewer's comment field; the browser follows atf-web's own vi mode (`$FR_VI_MODE`, else `$ATF_VI_MODE`, override it) |
 | `viewer.layout` | `"auto"` | `split`, `unified`, or split from 110 columns |
 | `viewer.lens` | `"groups"` | the lens to open in when there are annotations |
 | `viewer.highlight` | `"auto"` | `bat` when installed, `builtin`, `none` |

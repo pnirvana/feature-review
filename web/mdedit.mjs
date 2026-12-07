@@ -4,6 +4,8 @@
 // toMarkdown (below) the other. Typing Markdown in the formatted view formats it: `# `,
 // `- `, `1. `, `> ` and ``` at a line's start, **bold**, *italic* and `code` as you close them.
 
+import { viRich, atfVi } from './virich.mjs';
+
 /** Markdown of the formatted DOM `root` (what the field shows): the text a comment keeps. */
 export function toMarkdown(root) {
   return blocks(root).join('\n\n').replace(/\n{3,}/g, '\n\n').trim();
@@ -183,6 +185,8 @@ const storeMode = (m) => {
     localStorage.setItem(MODE_KEY, m);
   } catch {}
 };
+
+let viLoaded = null; // atf-web's vi mode and engine, loaded once
 
 /**
  * A Markdown field. render(text) → a DOM node of rendered Markdown (atf.render.markdown);
@@ -800,7 +804,7 @@ export function markdownField({ el, render, text = '', placeholder = '' }) {
   /** Highlighting again a moment after typing stops (not on every key: a long block, a composed character). */
   const highlightSoon = (pre) => {
     clearTimeout(hlTimer);
-    hlTimer = setTimeout(() => highlight(pre), 250);
+    hlTimer = setTimeout(() => (highlight(pre), viKeys?.redraw()), 250);
   };
   rich.addEventListener('keyup', () => sync()); // ⌘B and the like change what typing will be, not the selection
   rich.addEventListener('input', (e) => {
@@ -832,6 +836,21 @@ export function markdownField({ el, render, text = '', placeholder = '' }) {
     if (e.key === 'Enter' && !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey) return void enterKey(e);
     if ((e.key === 'ArrowUp' || e.key === 'ArrowDown') && !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey) return void arrowOut(e);
     if (e.key === 'Tab' && !e.metaKey && !e.ctrlKey && !e.altKey && caretBlock()?.tagName === 'LI') return e.preventDefault(), cmd(e.shiftKey ? 'outdent' : 'indent');
+  });
+
+  // vi keys in the formatted view, when atf-web's vi mode is on (the source has them from atf-web)
+  let viKeys = null;
+  viLoaded ??= atfVi();
+  viLoaded.then((vi) => {
+    if (!vi) return;
+    viKeys = viRich({ rich, vi, changed: () => {
+      ensureBlocks();
+      roomAfter();
+      empty();
+      const pre = at()?.closest('pre');
+      if (pre && rich.contains(pre)) highlightSoon(pre);
+    } });
+    if (document.activeElement === rich) rich.dispatchEvent(new Event('focus'));
   });
 
   document.execCommand('defaultParagraphSeparator', false, 'p');

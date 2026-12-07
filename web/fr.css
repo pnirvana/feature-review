@@ -353,6 +353,8 @@ tr.fr-above > td { padding: 0; }
 .fr-md-rich { position: relative; max-width: none; min-height: 64px; max-height: 50vh; overflow: auto; padding: 4px 10px; outline: none; font-size: 13.5px; cursor: text; }
 .fr-md-rich > :first-child { margin-top: .2em; } .fr-md-rich > :last-child { margin-bottom: .2em; }
 .fr-md-rich.fr-md-empty::before { content: attr(data-placeholder); position: absolute; left: 10px; top: 6px; color: var(--fg-dim); pointer-events: none; }
+/* vi mode (virich.mjs): the block cursor, as atf-web's fields show it */
+.fr-md-rich.vi-normal::selection, .fr-md-rich.vi-normal ::selection { background: var(--fg); color: var(--bg); }
 .fr-md-rich a { color: var(--blue); text-decoration: underline; cursor: text; }
 .fr-md .fr-md-src { border: 0; border-radius: 0 0 var(--radius) var(--radius); font-family: var(--mono); font-size: 12.5px; min-height: 90px; display: block; }
 .fr-md .fr-md-src:focus { outline: none; }

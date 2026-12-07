@@ -171,7 +171,7 @@ export default function mount(host, atf) {
   const help = el('div', { class: 'fr-help', hidden: true });
   // over the explorer: an index of its sections (a click: there) and a filter (/)
   const secIndex = el('div', { class: 'fr-sec-index', role: 'navigation', 'aria-label': 'Sections' });
-  const filterInput = el('input', { class: 'fr-filter', type: 'search', placeholder: 'Filter the list  /', 'aria-label': 'Filter the list', spellcheck: 'false' });
+  const filterInput = el('input', { class: 'fr-filter', type: 'search', 'data-vi': 'off', placeholder: 'Filter the list  /', 'aria-label': 'Filter the list', spellcheck: 'false' });
   const side = el('div', { class: 'fr-side' }, secIndex, el('div', { class: 'fr-filter-row' }, filterInput), explorer);
   // (the page's and the review's search, /: a row of its own under the bar)
   const findRow = el('div', { class: 'fr-find-row', hidden: true });
@@ -864,7 +864,7 @@ export default function mount(host, atf) {
   // review: S, a search of its own, below.)
   const SCOPES = ['hunk', 'page'];
   const SCOPE_TEXT = { hunk: 'this hunk', page: 'this page' };
-  const findInput = el('input', { class: 'fr-find-input', type: 'text', placeholder: 'search this hunk', spellcheck: 'false', 'aria-label': 'Search' });
+  const findInput = el('input', { class: 'fr-find-input', type: 'text', 'data-vi': 'off', placeholder: 'search this hunk', spellcheck: 'false', 'aria-label': 'Search' });
   const findWhere = el('button', { class: 'fr-mini fr-find-where', title: 'search this hunk or this page (Tab)', onmousedown: (e) => e.preventDefault(), onclick: () => cycleScope() });
   const findCount = el('span', { class: 'fr-find-count meta' });
   // (the buttons keep the focus in the field: leaving it ends the search)
@@ -1095,7 +1095,7 @@ export default function mount(host, atf) {
   // results grouped by chapter (the list's sections, a change by its group), each with its
   // excerpt; ⏎ goes there, the term marked. Plain text, any case; /…/ a regular expression.
   const srch = { term: '', results: [], i: 0, mt: null, used: false };
-  const srchInput = el('input', { class: 'fr-input fr-srch-input', type: 'search', placeholder: 'Search the whole review: code, notes, findings, comments, answers', spellcheck: 'false', 'aria-label': 'Search the whole review' });
+  const srchInput = el('input', { class: 'fr-input fr-srch-input', type: 'search', 'data-vi': 'off', placeholder: 'Search the whole review: code, notes, findings, comments, answers', spellcheck: 'false', 'aria-label': 'Search the whole review' });
   const srchCount = el('span', { class: 'meta fr-srch-count' });
   const srchList = el('div', { class: 'fr-srch-list', role: 'listbox' });
   const srchPop = el(
@@ -3184,7 +3184,7 @@ export default function mount(host, atf) {
   // ? the keys, with a field that narrows them (a key, or words of what it does)
   const helpRows = KEYS.map(([k, t]) => [el('tr', {}, el('td', {}, el('kbd', {}, k)), el('td', {}, t)), `${k} ${t}`.toLowerCase()]);
   const helpNone = el('p', { class: 'meta', hidden: true }, 'No key does that here. atf-web’s own keys: ⌘K, then ?');
-  const helpFind = el('input', { class: 'fr-input fr-help-find', type: 'search', placeholder: 'Find a key, or what it does', 'aria-label': 'Find a key' });
+  const helpFind = el('input', { class: 'fr-input fr-help-find', type: 'search', 'data-vi': 'off', placeholder: 'Find a key, or what it does', 'aria-label': 'Find a key' });
   helpFind.addEventListener('input', () => {
     const words = helpFind.value.toLowerCase().split(/\s+/).filter(Boolean);
     let n = 0;
