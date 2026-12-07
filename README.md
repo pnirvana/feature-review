@@ -9,16 +9,66 @@ Needs only git and Node 25 or later; `bat` is used for highlighting when it is t
 Colours come from the terminal's theme (light or dark, e.g. any Catppuccin flavour): the
 viewer asks the terminal for its background and palette and mixes every tint from them.
 
-## Install (on the devpod)
+## Install
 
-```
-./install.sh
+**Needs** git and Node 25 or newer (`node --version`). Nothing is downloaded or built:
+everything installed is a link into this checkout, so keep it where it is.
+
+1. **ATF, for the review in the browser** and for agents that prepare reviews as tasks:
+   follow [its install guide](https://github.com/pnirvana/agent-task-framework/blob/HEAD/INSTALL.md).
+   Its guide asks for Node 18; the review runs inside `atf-web`, so start `atf-web` with
+   Node 25 or newer. Only the terminal viewer? Skip this step.
+
+2. **feature-review:**
+
+   ```sh
+   git clone https://github.com/pnirvana/feature-review.git
+   cd feature-review
+   ./install.sh
+   ```
+
+   It links the command `fr` into `~/.local/bin` (which must be on your `PATH`) and the
+   review into atf-web, then asks which agents get the **`feature-review` skill**: the
+   instructions for preparing a review, answering your questions and coordinating. Enter
+   takes the agents found on this machine.
+
+3. **Check:** `fr --help` prints the help, and `./install.sh --list` shows where the skill
+   is. Restart `atf-web` if it was running: it has a **Review** tab. Start a new session
+   in your agents, so they find the skill.
+
+### Agents: now or later
+
+Name the agents to skip the question. The same command adds one later; those installed
+before stay:
+
+```sh
+./install.sh pi copilot     # these two
+./install.sh claude         # later: Claude Code too
+./install.sh all            # every supported agent
+./install.sh --list         # which have it
 ```
 
-It links `fr` into `~/.local/bin`, and the review-preparing agent into Pi
-(`~/.pi/agent`): the skill `feature-review` and the agent definition
-`feature-review-prep`. Nothing is downloaded. Safe to run again. It also links the
-review into atf-web as a workspace (below).
+| agent | the skill is linked in |
+|---|---|
+| `pi` | `~/.pi/agent/skills` (or `$PI_CODING_AGENT_DIR/skills`), and its agent definitions in `agents` beside it |
+| `copilot` (GitHub Copilot CLI) | `~/.copilot/skills` (or `$COPILOT_HOME/skills`) |
+| `claude` (Claude Code) | `~/.claude/skills` (or `$CLAUDE_CONFIG_DIR/skills`) |
+| `codex` | `~/.agents/skills`, which other agents may read too |
+| `opencode` | `~/.config/opencode/skills` |
+
+The agent definitions `feature-review-prep` and `feature-review-ask` are in Pi's format
+and installed only for Pi. With another agent, start the preparing task without `--agent`
+and say in it: "use the `feature-review` skill to prepare the review of `<dir>`". For the
+ask key (`A`) in the terminal viewer, set `agent.kind` (*Settings*).
+
+### Update, remove
+
+- **Update:** `git pull`, then `./install.sh` (enter: no new agent), and restart
+  `atf-web`. A file or folder of your own where a link would go is kept, and named.
+- **Moved the checkout:** run `./install.sh` there; the links follow.
+- **Remove:** delete the links: `~/.local/bin/fr`,
+  `~/.config/atf/workspaces/feature-review`, those `./install.sh --list` shows, and Pi's
+  `~/.pi/agent/agents/feature-review-*.md`.
 
 ## In the browser: atf-web
 
