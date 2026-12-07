@@ -6,6 +6,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { portableAgents } from '../agent/build-agents.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const SKILL = path.join(ROOT, 'agent', 'skill', 'feature-review');
@@ -38,6 +39,13 @@ test('the agents named get the skill; others can be added later', () => {
   assert.ok(target('.pi/agent/agents/feature-review-prep.md'));
   assert.equal(run('all').status, 0);
   assert.deepEqual(skills(), Object.keys(DIRS));
+  // the agent definitions, each where its harness looks, as it names them
+  const portable = path.join(ROOT, 'agent', 'agents-portable', 'feature-review-prep.md');
+  assert.equal(target('.pi/agent/agents/feature-review-prep.md'), path.join(ROOT, 'agent', 'agents', 'feature-review-prep.md'));
+  assert.equal(target('.copilot/agents/feature-review-prep.agent.md'), portable);
+  assert.equal(target('.claude/agents/feature-review-prep.md'), portable);
+  assert.equal(target('.config/opencode/agents/feature-review-prep.md'), portable);
+  assert.ok(!fs.existsSync(path.join(home, '.agents/agents')), 'codex: none');
   assert.match(run('--list').stdout, /^codex +installed/m);
 });
 
@@ -72,4 +80,14 @@ test("the skill's description is valid: plain YAML, at most 1024 characters", ()
   const d = fm[1].slice('description: '.length);
   assert.ok(d.length <= 1024, `${d.length} characters`);
   assert.doesNotMatch(d, /: | #/, 'in an unquoted YAML value, ": " and " #" make the skill unreadable');
+});
+
+test("the other harnesses' agent definitions are built from Pi's", () => {
+  const dir = path.join(ROOT, 'agent', 'agents-portable');
+  const built = portableAgents();
+  assert.deepEqual(fs.readdirSync(dir).sort(), [...built.keys()]);
+  for (const [f, text] of built) {
+    assert.equal(fs.readFileSync(path.join(dir, f), 'utf8'), text, `${f}: run node agent/build-agents.mjs`);
+    assert.doesNotMatch(/^description: (.*)$/m.exec(text)[1], /: | #/, f);
+  }
 });

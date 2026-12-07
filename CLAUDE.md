@@ -31,7 +31,7 @@ re-review: `agent/skill/feature-review/references/rereview.md`) are built.
   polyglot: Groovy/Spock tests, Python, Ansible, Helm, Kubernetes and more. Agents run
   with Pi on a devpod, inside herdr. This project defines the method and the annotation
   format, and ships a reference agent that prepares a review (`agent/`: a portable
-  skill plus Pi agent definitions, linked by `install.sh`: `feature-review-prep` prepares the
+  skill plus agent definitions (Pi's are the source; `agent/build-agents.mjs` builds the other harnesses'), linked by `install.sh`: `feature-review-prep` prepares the
   review, `feature-review-ask` answers the reviewer's questions beside fr). The ATF coordinator starts
   it once the implementing agents are done; it is not the agent that made the change.
   It is adapted on the target machine as needed.

@@ -28,9 +28,9 @@ everything installed is a link into this checkout, so keep it where it is.
    ```
 
    It links the command `fr` into `~/.local/bin` (which must be on your `PATH`) and the
-   review into atf-web, then asks which agents get the **`feature-review` skill**: the
-   instructions for preparing a review, answering your questions and coordinating. Enter
-   takes the agents found on this machine.
+   review into atf-web, then asks which agents get the **`feature-review` skill** (the
+   instructions for preparing a review, answering your questions and coordinating) and
+   its agent definitions. Enter takes the agents found on this machine.
 
 3. **Check:** `fr --help` prints the help, and `./install.sh --list` shows where the skill
    is. Restart `atf-web` if it was running: it has a **Review** tab. Start a new session
@@ -48,18 +48,30 @@ before stay:
 ./install.sh --list         # which have it
 ```
 
-| agent | the skill is linked in |
-|---|---|
-| `pi` | `~/.pi/agent/skills` (or `$PI_CODING_AGENT_DIR/skills`), and its agent definitions in `agents` beside it |
-| `copilot` (GitHub Copilot CLI) | `~/.copilot/skills` (or `$COPILOT_HOME/skills`) |
-| `claude` (Claude Code) | `~/.claude/skills` (or `$CLAUDE_CONFIG_DIR/skills`) |
-| `codex` | `~/.agents/skills`, which other agents may read too |
-| `opencode` | `~/.config/opencode/skills` |
+| agent | the skill | the agent definitions |
+|---|---|---|
+| `pi` | `~/.pi/agent/skills` (or under `$PI_CODING_AGENT_DIR`) | `~/.pi/agent/agents` |
+| `copilot` (GitHub Copilot CLI) | `~/.copilot/skills` (or under `$COPILOT_HOME`) | `~/.copilot/agents` |
+| `opencode` | `~/.config/opencode/skills` | `~/.config/opencode/agents` |
+| `claude` (Claude Code) | `~/.claude/skills` (or under `$CLAUDE_CONFIG_DIR`) | `~/.claude/agents` |
+| `codex` | `~/.agents/skills`, which other agents may read too | none: ATF cannot start it as one |
 
-The agent definitions `feature-review-prep` and `feature-review-ask` are in Pi's format
-and installed only for Pi. With another agent, start the preparing task without `--agent`
-and say in it: "use the `feature-review` skill to prepare the review of `<dir>`". For the
-ask key (`A`) in the terminal viewer, set `agent.kind` (*Settings*).
+The definitions are `feature-review-prep`, which prepares a review (`--agent
+feature-review-prep` when a task is started), and `feature-review-ask`, which answers
+your questions (`A`). With Codex, start the preparing task without `--agent` and say in
+it: "use the `feature-review` skill to prepare the review of `<dir>`".
+
+**Which agent answers `A`:** Pi, unless you set another, in
+`~/.config/feature-review/config.toml` (`fr config init` writes the file):
+
+```toml
+[agent]
+kind = "opencode"     # pi | copilot | opencode | claude | codex
+```
+
+The agent asks for permission as it always does, in its terminal: the first time also to
+read the skill in this checkout, which is outside the feature's folder. `args` passes it
+options of its own, for example Copilot's `--add-dir=<this checkout> --allow-tool=write`.
 
 ### Update, remove
 
@@ -67,8 +79,8 @@ ask key (`A`) in the terminal viewer, set `agent.kind` (*Settings*).
   `atf-web`. A file or folder of your own where a link would go is kept, and named.
 - **Moved the checkout:** run `./install.sh` there; the links follow.
 - **Remove:** delete the links: `~/.local/bin/fr`,
-  `~/.config/atf/workspaces/feature-review`, those `./install.sh --list` shows, and Pi's
-  `~/.pi/agent/agents/feature-review-*.md`.
+  `~/.config/atf/workspaces/feature-review`, those `./install.sh --list` shows, and
+  `feature-review-*` in each agent's folder of definitions (the table above).
 
 ## In the browser: atf-web
 
@@ -319,8 +331,8 @@ in effect and where each comes from.
 | `viewer.lens` | `"groups"` | the lens to open in when there are annotations |
 | `viewer.highlight` | `"auto"` | `bat` when installed, `builtin`, `none` |
 | `viewer.editor` | `""` | the command `o` opens a line with; `""`: `$VISUAL`, else `$EDITOR`, else `vi` |
-| `agent.kind` | `"pi"` | the agent `A` starts beside fr, as herdr names it (`pi`, `claude`, `codex`, …; `$FR_AGENT` overrides it) |
-| `agent.definition` | `"feature-review-ask"` | the agent definition it runs as: fr's own, overridden by one of that name in `~/.pi/agent/agents` or the project's `.pi/agents`; `""`: none |
+| `agent.kind` | `"pi"` | the agent `A` starts beside fr, as herdr names it (`pi`, `copilot`, `opencode`, `claude`, `codex`; `$FR_AGENT` overrides it) |
+| `agent.definition` | `"feature-review-ask"` | the agent definition it runs as. Copilot, opencode, Claude: the one of that name they find themselves (`install.sh` links fr's). Pi, or not installed: fr's own, overridden by one of that name in `~/.pi/agent/agents` or the project's `.pi/agents`; `""`: none |
 | `agent.model` | `""` | its model, winning over the definition's (`""`: the definition's, else the agent's default; `$FR_AGENT_MODEL`) |
 | `agent.args` | `""` | extra arguments for it, split at spaces (`$FR_AGENT_ARGS`) |
 | `feedback.file` | `""` | where `!` appends its entries; `""`: `$XDG_STATE_HOME/feature-review/feedback.jsonl`, else `~/.local/state/…` (`$FR_FEEDBACK` overrides it) |

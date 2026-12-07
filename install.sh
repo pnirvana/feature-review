@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Installs fr: the command, the review in atf-web, and the feature-review skill for the
-# agents you choose. Everything is a link into this checkout; nothing is downloaded. Run it
+# Installs fr: the command, the review in atf-web, and the feature-review skill and
+# agent definitions for the agents you choose. Everything is a link into this checkout; nothing is downloaded. Run it
 # again at any time: to add another agent, or after an update. (bash 3.2: macOS has no newer)
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -14,8 +14,8 @@ usage() {
 usage: ./install.sh [agent ...]   agents: $harnesses, or all
        ./install.sh --list        where the skill is installed
 
-Links fr into $bin_dir, the review into atf-web, and the feature-review skill into
-each agent named. Agents installed before stay installed. Without a name it asks; without
+Links fr into $bin_dir, the review into atf-web, and the feature-review skill and
+agent definitions into each agent named. Agents installed before stay installed. Without a name it asks; without
 a terminal to ask in, it only refreshes what is installed.
 USAGE
 }
@@ -31,6 +31,13 @@ skills_dir() {
   esac
 }
 known() { case " $harnesses " in *" $1 "*) return 0 ;; *) return 1 ;; esac; }
+# where it looks for agent definitions, and how it names their files (codex: none to start as)
+agents_dir() {
+  case "$1" in
+    codex) ;;
+    *) echo "$(dirname "$(skills_dir "$1")")/agents" ;;
+  esac
+}
 installed() { [ -L "$(skills_dir "$1")/feature-review" ]; }
 state() {
   if installed "$1"; then echo "installed"
@@ -42,7 +49,7 @@ state() {
 failed=0
 link() { # source, target, what
   if [ -e "$2" ] && [ ! -L "$2" ]; then
-    echo "kept       $2 (your own, not a link: $3 not linked)"
+    echo "kept       $2 (your own, not a link)"
     return 1
   fi
   mkdir -p "$(dirname "$2")"
@@ -101,10 +108,15 @@ for h in $harnesses; do
   case "$chosen" in *" $h "*) ;; *) continue ;; esac
   any=1
   link "$here/agent/skill/feature-review" "$(skills_dir "$h")/feature-review" "$h" || failed=1
-  # the agent definitions are in Pi's format; one replaced by the user's own file is kept
-  if [ "$h" = pi ]; then
-    for f in "$here"/agent/agents/*.md; do link "$f" "$pi_dir/agents/$(basename "$f")" "pi agent" || true; done
-  fi
+  # the agent definitions (Pi's format, or the one the others share); one replaced by the
+  # user's own file is kept
+  to="$(agents_dir "$h")"
+  [ -n "$to" ] || continue
+  from="$here/agent/agents-portable"
+  [ "$h" != pi ] || from="$here/agent/agents"
+  ext=.md
+  [ "$h" != copilot ] || ext=.agent.md
+  for f in "$from"/*.md; do link "$f" "$to/$(basename "$f" .md)$ext" "" || true; done
 done
 
 echo

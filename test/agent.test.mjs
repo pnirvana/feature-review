@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { askAgent, freeName, questionPrompt, agentFile, ANSWERING } from '../src/agent.mjs';
+import { askAgent, freeName, questionPrompt, sessionArgv, askSession, sessionFile, agentFile, ANSWERING } from '../src/agent.mjs';
 import { findDefinition, definitionArgs, parseFrontmatter } from '../src/agentdef.mjs';
 
 /** A fake herdr: agents by pane, the calls made. */
@@ -143,4 +143,47 @@ test('the agent definition: fr\'s own, else the user\'s or the project\'s; the m
   const h = fakeHerdr();
   await assert.rejects(askAgent({ root, question: 'q', target: null, herdr: h.herdr, env, definition: 'nope' }), /no agent definition "nope"/);
   assert.ok(!h.calls.some((c) => c[1] === 'split'));
+});
+
+test('every harness: its own definition when installed, else the instructions another way; the prompt as it takes it', async () => {
+  const root = feature();
+  const home = path.join(root, '..', 'home');
+  const env = { HOME: home, SHELL: '/bin/sh', PI_CODING_AGENT_DIR: path.join(home, 'pi') };
+  const argv = (kind, o = {}) => sessionArgv({ root, kind, prompt: 'Q', env, ...o }).argv.slice(5); // after the kind's own name
+  // not installed: instructions on the command line (claude), or before the question
+  assert.deepEqual([argv('claude')[0], argv('claude').at(-1)], ['--append-system-prompt', 'Q']);
+  for (const [kind, flag] of [['copilot', '-i'], ['opencode', '--prompt'], ['codex', null]]) {
+    const a = argv(kind);
+    assert.deepEqual(a.slice(0, -1), flag ? [flag] : []);
+    assert.match(a.at(-1), /^# Answer the reviewer's questions[^]*\n---\n\nQ$/);
+  }
+  // installed: the harness finds it by name, with its own model unless fr's setting says
+  const put = (p) => (fs.mkdirSync(path.dirname(path.join(home, p)), { recursive: true }), fs.writeFileSync(path.join(home, p), 'x'));
+  put('.copilot/agents/feature-review-ask.agent.md');
+  put('.claude/agents/feature-review-ask.md');
+  put('.config/opencode/agents/feature-review-ask.md');
+  assert.deepEqual(argv('copilot'), ['--agent', 'feature-review-ask', '-i', 'Q']);
+  assert.deepEqual(argv('claude'), ['--agent', 'feature-review-ask', 'Q']);
+  assert.deepEqual(argv('opencode', { model: 'p/m' }), ['--model', 'p/m', '--agent', 'feature-review-ask', '--prompt', 'Q']);
+  assert.deepEqual(argv('opencode', { definition: '' }), ['--prompt', 'Q']);
+  // in herdr the prompt is typed in: the instructions go before the first question only
+  const h = fakeHerdr();
+  await askAgent({ root, question: 'one', target: null, herdr: h.herdr, env, kind: 'codex' });
+  await askAgent({ root, question: 'two', target: null, herdr: h.herdr, env, kind: 'codex' });
+  const [p1, p2] = h.calls.filter((c) => c[1] === 'prompt').map((c) => c[3]);
+  assert.match(p1, /^# Answer the reviewer's questions[^]*Question:\none/);
+  assert.match(p2, /^\[fr\] A question from the reviewer/);
+  assert.ok(!('preface' in JSON.parse(fs.readFileSync(agentFile(root), 'utf8'))));
+});
+
+test('in atf-web a follow-up is pasted, then sent with one enter: later for the agents that need the time', async () => {
+  for (const [kind, want] of [['pi', [[undefined]]], ['opencode', [[{ submit: false }], ['\r', { paste: false, submit: false }]]]]) {
+    const root = feature();
+    fs.writeFileSync(sessionFile(root), JSON.stringify({ id: 's1', name: 'n', kind }));
+    const typed = [];
+    const sessions = { get: () => ({ exited: false }), input: async (id, text, o) => void typed.push(text === '\r' ? [text, o] : [o]) };
+    const r = await askSession({ root, atfRoot: path.join(root, '.atf'), sessions, question: 'q', target: null, kind, env: {}, submitDelay: 1 });
+    assert.equal(r.started, false);
+    assert.deepEqual(typed, want, kind);
+  }
 });

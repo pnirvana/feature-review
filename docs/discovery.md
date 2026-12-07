@@ -725,6 +725,19 @@ says so (`found_by: "guideline: …"`); a guideline that contradicts the reposit
 practice is reported, not settled by the agent. Later, perhaps: the coordinator
 suggesting a rule from repeated dismissals (instructed, not built into fr).
 
+### Other harnesses than Pi (2026-12-07)
+
+The skill and both agent definitions are native in Copilot CLI, opencode and Claude Code
+too (colleagues use them). Pi's definitions (`agent/agents`) stay the source; the others
+share one header and their files are built from Pi's and committed
+(`agent/build-agents.mjs`, `agent/agents-portable`; a test keeps them equal), so
+`install.sh` only links and `git pull` updates them. No tool lists there: the names differ
+per harness, and a wrong one takes a tool away without a word. The ask key starts them
+with `--agent` and passes the first prompt as each takes it; Codex, which has no
+definition to start as, gets the instructions before the first question. Found by trying
+it: opencode drops an ⏎ 200 ms after a paste (what `atf.sessions.input` does), so fr
+sends it a second later.
+
 ### Still open
 
 - How a thread's place maps between GitLab (a position in a merge request's diff, per

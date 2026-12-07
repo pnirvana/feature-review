@@ -11,7 +11,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { findDefinition, definitionArgs } from './agentdef.mjs';
+import { runAs, promptArgs } from './agentdef.mjs';
 
 /** The instructions for answering, shipped with fr (the skill's reference file). */
 export const ANSWERING = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'agent', 'skill', 'feature-review', 'references', 'answering.md');
@@ -78,9 +78,7 @@ export async function findAgent(root, herdr) {
  * definition's; args: extra arguments, last.
  */
 export async function startAgent({ root, herdr, env = process.env, kind = 'pi', definition = 'feature-review-ask', model = null, args = [] }) {
-  const def = definition ? findDefinition(definition, root, { env }) : null;
-  if (definition && !def) throw new Error(`no agent definition "${definition}" (fr's agent/agents, ~/.pi/agent/agents, .pi/agents): check agent.definition`);
-  const d = definitionArgs(kind, def, { model, env, promptDir: path.join(root, '.feature-review', 'agent-prompts') });
+  const d = runAs(kind, definition, root, { model, env, promptDir: path.join(root, '.feature-review', 'agent-prompts') });
   args = [...d.args, ...args];
   const list = await herdr(['agent', 'list']).catch(() => ({ agents: [] }));
   const name = freeName(root, new Set((list?.agents ?? []).map((a) => a.name).filter(Boolean)));
@@ -95,10 +93,10 @@ export async function startAgent({ root, herdr, env = process.env, kind = 'pi', 
     throw e;
   }
   await herdr(['pane', 'rename', pane, name]).catch(() => {});
-  const rec = { name, pane, kind, definition: def?.name ?? null, model: d.model, started: new Date().toISOString() };
+  const rec = { name, pane, kind, definition: d.name, model: d.model, started: new Date().toISOString() };
   fs.mkdirSync(path.dirname(agentFile(root)), { recursive: true });
   fs.writeFileSync(agentFile(root), JSON.stringify(rec, null, 2) + '\n');
-  return { ...rec, fresh: true };
+  return { ...rec, fresh: true, preface: d.preface };
 }
 
 /** Where the reviewer is, in words, for the prompt: from feedbackTarget() in the viewer. */
@@ -144,6 +142,9 @@ export function questionPrompt({ root, question, target, first, id = null }) {
   return [...intro, `Where: ${where}`, '', 'Question:', question.trim(), ...keep].join('\n');
 }
 
+/** The first prompt, after the definition's instructions where the agent takes them no other way. */
+const withPreface = (preface, prompt) => (preface ? `${preface}\n\n---\n\n${prompt}` : prompt);
+
 /**
  * Asks: finds the agent (or starts it) and submits the question. → {name, pane, started}.
  * herdr: herdrCli() (tests pass a fake).
@@ -153,7 +154,7 @@ export async function askAgent({ root, question, target, id = null, herdr = herd
   const started = !agent;
   if (!agent) agent = await startAgent({ root, herdr, env, kind, definition, model, args });
   if (agent.status === 'blocked') throw new Error(`${agent.name} waits for an answer in its pane: answer it there first`);
-  await herdr(['agent', 'prompt', agent.pane, questionPrompt({ root, question, target, first: started, id })]);
+  await herdr(['agent', 'prompt', agent.pane, withPreface(agent.preface, questionPrompt({ root, question, target, first: started, id }))]);
   return { name: agent.name, pane: agent.pane, started, definition: agent.definition ?? null, model: agent.model ?? null, kind: agent.kind ?? kind };
 }
 
@@ -181,11 +182,9 @@ export const sessionFile = (root) => path.join(root, '.feature-review', 'agent-s
 
 /** The agent's command line in a session: its CLI (named as herdr names the kind), the definition's arguments, then the first prompt. */
 export function sessionArgv({ root, kind = 'pi', definition = 'feature-review-ask', model = null, args = [], prompt, env = process.env }) {
-  const def = definition ? findDefinition(definition, root, { env }) : null;
-  if (definition && !def) throw new Error(`no agent definition "${definition}" (fr's agent/agents, ~/.pi/agent/agents, .pi/agents): check agent.definition`);
-  const d = definitionArgs(kind, def, { model, env, promptDir: path.join(root, '.feature-review', 'agent-prompts') });
+  const d = runAs(kind, definition, root, { model, env, promptDir: path.join(root, '.feature-review', 'agent-prompts') });
   // through a login shell: the agent's CLI on the PATH the user's shell has
-  return { argv: [env.SHELL || '/bin/sh', '-lc', 'exec "$@"', 'fr-ask', kind, ...d.args, ...args, prompt], definition: def?.name ?? null, model: d.model };
+  return { argv: [env.SHELL || '/bin/sh', '-lc', 'exec "$@"', 'fr-ask', kind, ...d.args, ...args, ...promptArgs(kind, withPreface(d.preface, prompt))], definition: d.name, model: d.model };
 }
 
 /**
@@ -194,14 +193,22 @@ export function sessionArgv({ root, kind = 'pi', definition = 'feature-review-as
  * atf.sessions; atfRoot: the project's .atf folder (where atf-web starts it). → {name, id,
  * started, definition, model, kind}.
  */
-export async function askSession({ root, atfRoot, sessions, question, target, id = null, env = process.env, kind = 'pi', definition = 'feature-review-ask', model = null, args = [] }) {
+export async function askSession({ root, atfRoot, sessions, question, target, id = null, env = process.env, kind = 'pi', definition = 'feature-review-ask', model = null, args = [], submitDelay = 1000 }) {
   let rec = null;
   try {
     rec = JSON.parse(fs.readFileSync(sessionFile(root), 'utf8'));
   } catch {}
   const live = rec?.id ? sessions.get(rec.id) : null;
   if (live && !live.exited) {
-    await sessions.input(rec.id, questionPrompt({ root, question, target, first: false, id }));
+    const prompt = questionPrompt({ root, question, target, first: false, id });
+    if ((rec.kind ?? kind) === 'pi') await sessions.input(rec.id, prompt);
+    else {
+      // opencode drops an ⏎ that comes 200 ms after the paste (atf.sessions.input's own): it
+      // stayed in the field, not sent. One ⏎, later; never a second: it could confirm a dialog
+      await sessions.input(rec.id, prompt, { submit: false });
+      await new Promise((r) => setTimeout(r, submitDelay));
+      await sessions.input(rec.id, '\r', { paste: false, submit: false });
+    }
     return { name: rec.name, id: rec.id, started: false, definition: rec.definition ?? null, model: rec.model ?? null, kind: rec.kind ?? kind };
   }
   const { argv, definition: defName, model: m } = sessionArgv({ root, kind, definition, model, args, env, prompt: questionPrompt({ root, question, target, first: true, id }) });

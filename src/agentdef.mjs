@@ -69,12 +69,51 @@ export function findDefinition(name, root, { env = process.env, own = OWN_AGENTS
   return found;
 }
 
+/** Where the other harnesses keep agent definitions (NAME.md, Copilot also NAME.agent.md): the user's, a project's. */
+const HARNESS_AGENTS = {
+  copilot: { user: (env, home) => [path.join(env.COPILOT_HOME || path.join(home, '.copilot'), 'agents')], project: ['.github/agents'] },
+  claude: { user: (env, home) => [path.join(env.CLAUDE_CONFIG_DIR || path.join(home, '.claude'), 'agents')], project: ['.claude/agents'] },
+  opencode: {
+    user: (env, home) => ['agents', 'agent'].map((d) => path.join(env.XDG_CONFIG_HOME || path.join(home, '.config'), 'opencode', d)),
+    project: ['.opencode/agents', '.opencode/agent'],
+  },
+};
+
+/** The file of the definition `name` that the harness itself finds from root (install.sh links fr's); null: none. */
+export function harnessDefinition(kind, name, root, env = process.env) {
+  const where = HARNESS_AGENTS[kind];
+  if (!where || !name) return null;
+  const dirs = [...where.project.map((d) => nearest(root, d)).filter(Boolean), ...where.user(env, env.HOME || os.homedir())];
+  for (const d of dirs) for (const f of [`${name}.agent.md`, `${name}.md`]) if (fs.existsSync(path.join(d, f))) return path.join(d, f);
+  return null;
+}
+
+/** How each kind takes its first prompt on the command line and stays open for the next. */
+export const promptArgs = (kind, prompt) => (kind === 'copilot' ? ['-i', prompt] : kind === 'opencode' ? ['--prompt', prompt] : [prompt]);
+
+/**
+ * How `kind` runs as the definition `name`: → {name, args, model, preface}. Copilot,
+ * Claude and opencode find it themselves when it is installed (--agent; its own model,
+ * unless fr's agent.model is set). Else definitionArgs; a kind that takes no
+ * instructions on its command line gets them as `preface`, before the first prompt.
+ * Throws when there is no such definition.
+ */
+export function runAs(kind, name, root, { model = null, promptDir, env = process.env } = {}) {
+  const modelArgs = model ? ['--model', model] : [];
+  if (!name) return { name: null, args: modelArgs, model, preface: null };
+  if (harnessDefinition(kind, name, root, env)) return { name, args: [...modelArgs, '--agent', name], model, preface: null };
+  const def = findDefinition(name, root, { env });
+  if (!def) throw new Error(`no agent definition "${name}" (${HARNESS_AGENTS[kind] ? `${kind}'s agents, ` : ''}fr's agent/agents, ~/.pi/agent/agents, .pi/agents): check agent.definition`);
+  const d = definitionArgs(kind, def, { model, promptDir, env });
+  return { name: def.name, ...d, preface: kind === 'pi' || kind === 'claude' ? null : def.prompt };
+}
+
 /**
  * The agent's arguments for a definition, by agent kind. Pi: --model, --thinking,
  * --tools, --append-system-prompt (the body, in a file in promptDir), --skill for a
  * skill Pi does not have installed. Claude: --model, --append-system-prompt (text).
- * Other kinds: none (they start as configured). model: fr's agent.model, winning over
- * the definition's. → {args, model}
+ * Other kinds: only fr's agent.model (the definition's is named as Pi names it). model:
+ * fr's agent.model, winning over the definition's. → {args, model}
  */
 export function definitionArgs(kind, def, { model = null, promptDir, env = process.env } = {}) {
   const m = model || def?.model || null;
@@ -94,5 +133,5 @@ export function definitionArgs(kind, def, { model = null, promptDir, env = proce
     return { args, model: m };
   }
   if (kind === 'claude') return { args: [...(m ? ['--model', m] : []), ...(def?.prompt ? ['--append-system-prompt', def.prompt] : [])], model: m };
-  return { args: [], model: null };
+  return { args: model ? ['--model', model] : [], model };
 }

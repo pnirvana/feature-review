@@ -49,7 +49,10 @@ when one is missing.
   reviewer, with the level it belongs to; write it on their word.
 
 Starting the prep agent: its task names the feature directory, the intent, any other
-checkouts to search, and that the feature's rules are in `fr guidelines <dir>`.
+checkouts to search, and that the feature's rules are in `fr guidelines <dir>`. Start it
+as the agent definition `feature-review-prep` (`--agent`; Pi, Copilot, opencode and Claude
+Code have it: `atf agents`). An agent without definitions (Codex): no `--agent`, and the
+task says to use the `feature-review` skill.
 
 ## The threads in fr
 
