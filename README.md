@@ -216,10 +216,9 @@ writes the same files as `fr`, so the two agree and you can switch between them.
   `d` `D`, `/` (the hunk, the page), `S` (the whole review), `w`, `s`, `r` (read again), `?` (the keys, with a field that finds one by key or
   by what it does; atf-web's own: `⌘K`, then `?`).
 
-- **Unsent text is kept:** `esc` by accident, another entry picked, the page reloaded: what
-  you typed in a comment, question, reply, edit or reason is there when you open the field
-  at that place again, with *Discard* to be rid of it (comments, questions, replies,
-  edits). Sent, it is gone. In this browser only, for 30 days.
+- **The last unsent text is kept:** `esc` by accident, or the wrong line: the next field
+  you open for a comment, question or reply has it, wherever that is, also after a reload.
+  Sent or emptied, it is gone. (An edit's is only for that edit.)
 - **vi keys** in the fields you write in, when atf-web's vi mode is on (its *Settings*;
   `vi_mode` in `[web]`), the formatted view included: `esc` to normal mode, where `⏎` sends
   and `esc` cancels. A line is a paragraph, a list item or a line of code; formatting stays,

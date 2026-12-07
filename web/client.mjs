@@ -5,7 +5,7 @@
 import { el, hunkTable, codeTable } from './diff.mjs';
 import { linesOf, lineText, lineElement, norm, methodLine } from './lines.mjs';
 import { markdownField } from './mdedit.mjs';
-import { drafts as draftStore } from './drafts.mjs';
+import { lastText } from './lasttext.mjs';
 
 const NAME = 'feature-review';
 const css = () => {
@@ -1489,11 +1489,7 @@ export default function mount(host, atf) {
     else {
       const reopen = el('button', { class: 'btn', title: 'not resolved as it says: the next round looks again' }, 'Reopen…');
       reopen.onclick = () => {
-        const why = el('input', { class: 'fr-input', placeholder: 'Why not (optional, for the next round); Enter', onkeydown: async (e) => {
-          if (e.key === 'Escape') kept.flush(), why.replaceWith(reopen);
-          else if (e.key === 'Enter' && (await verdict('reopened', why.value))) kept.done();
-        } });
-        const kept = keepInput(why, `reopen:${x.key}`);
+        const why = el('input', { class: 'fr-input', placeholder: 'Why not (optional, for the next round); Enter', onkeydown: (e) => void (e.key === 'Enter' ? verdict('reopened', why.value) : e.key === 'Escape' ? why.replaceWith(reopen) : null) });
         reopen.replaceWith(why);
         why.focus();
       };
@@ -1557,7 +1553,7 @@ export default function mount(host, atf) {
     };
     const link = (label, run, title = '') => el('a', { class: 'fr-link fr-open', href: '#', title, onclick: (e) => (e.preventDefault(), run(e)) }, label);
     const mine = c.$mine !== false;
-    const edit = mine ? link('edit', () => body.replaceWith(editor(c.text, (t) => post('comment-edit', { id: c.id, text: t }), 'Save', { draft: `edit:${c.id}` }))) : null;
+    const edit = mine ? link('edit', () => body.replaceWith(editor(c.text, (t) => post('comment-edit', { id: c.id, text: t }), 'Save', { edit: c.id, instead: body }))) : null;
     const del = mine ? twice('delete', () => post('comment-delete', { id: c.id }), (c.links ?? []).some((l) => l.kind === 'gitlab') ? 'delete it (the coordinator deletes it on GitLab too, once you confirm)' : 'delete the comment (click twice)') : null;
     const resolved = c.status === 'resolved';
     const resolve = c.resolvable === false
@@ -1568,7 +1564,7 @@ export default function mount(host, atf) {
         ? twice(`take over and resolve`, async () => (await post('thread-take', { id: c.id }, { reload: false })) && post('thread-status', { id: c.id, status: 'resolved' }), `${c.$owner} owns this thread: you become responsible for it, and resolve it`)
         : link('resolve', () => post('thread-status', { id: c.id, status: 'resolved' }), c.status === 'addressed' ? 'verified: resolve it' : 'resolve it');
     const replies = el('div', { class: 'fr-replies' });
-    const reply = link('reply', () => replies.append(editor('', (t) => post('reply', { id: c.id, text: t }), 'Reply', { draft: `reply:${c.id}`, placeholder: 'Your reply.' })));
+    const reply = link('reply', () => replies.append(editor('', (t) => post('reply', { id: c.id, text: t }), 'Reply', { placeholder: 'Your reply.' })));
     const who = c.$mine === false ? el('b', { class: 'fr-thread-who' }, ` ${c.author.name}`) : null;
     const head = el(
       'div',
@@ -1603,7 +1599,7 @@ export default function mount(host, atf) {
             el('span', { class: 'meta' }, ` ${whenText(r.edited ?? r.at)}${r.edited ? ' (edited)' : ''}`),
             SYNC_BADGE[r.$sync] ? [' ', badge(SYNC_BADGE[r.$sync], 'fr-b-info')] : null,
             el('span', { class: 'fr-grow' }),
-            r.$mine ? [link('edit', () => rb.replaceWith(editor(r.text, (t) => post('reply-edit', { id: c.id, reply: r.id, text: t }), 'Save', { draft: `edit:${c.id}/${r.id}` }))), twice('delete', () => post('reply-delete', { id: c.id, reply: r.id }))] : null,
+            r.$mine ? [link('edit', () => rb.replaceWith(editor(r.text, (t) => post('reply-edit', { id: c.id, reply: r.id, text: t }), 'Save', { edit: `${c.id}/${r.id}`, instead: rb }))), twice('delete', () => post('reply-delete', { id: c.id, reply: r.id }))] : null,
           ),
           rb,
         ),
@@ -1682,50 +1678,49 @@ export default function mount(host, atf) {
   const MAC = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
   const SEND_KEYS = MAC ? ['⌘⏎', '⇧⌘⏎', '⌥⌘⏎'] : ['Ctrl+⏎', 'Ctrl+Shift+⏎', 'Ctrl+Alt+⏎'];
   const withKey = (label, k) => [label, el('kbd', { class: 'fr-key' }, k)];
-  // what was typed and not sent (drafts.mjs), by review and place
-  const drafts = draftStore();
-  const draftKey = (place) => `${cur?.root ?? ''} ${place}`;
-  /** A one-line field with its draft: what was typed here before and not sent, kept again as it is typed. → its follower (done() once sent). */
-  const keepInput = (input, place) => {
-    const key = draftKey(place);
-    input.value = drafts.get(key) ?? '';
-    return drafts.follow(input, key, () => input.value);
-  };
+  const last = lastText(); // typed and not sent
+  let openField = null; // the field opened last: {edit, box, keep(), close()}
+  addEventListener('pagehide', () => openField?.keep());
   /** Sent: the keys back to the review pane, where the cursor is (the field that had them is gone; a terminal shown may have taken them). */
   const backToCursor = () => setTimeout(() => detail.isConnected && detail.focus({ preventScroll: true }), 150);
   /**
    * A field to write in, Markdown (web/mdedit.mjs: formatted as it will read, or its
-   * source): its buttons send it (each with its key), esc cancels. draft: the place it is
-   * for; what is typed and not sent is kept under it, and there when it opens again.
+   * source): its buttons send it (each with its key), esc closes it. It opens with the last
+   * text typed and not sent (lasttext.mjs). edit: what it is an edit of (then only with what
+   * was typed there); instead: the node it stands in for, back when it closes.
    */
-  function editor(text, onSave, label = 'Save', { more = [], placeholder = 'Your comment.', draft } = {}) {
-    const key = draftKey(draft);
-    const before = drafts.get(key);
-    const field = markdownField({ el, render: (t) => atf.render.markdown(t), text: before ?? text ?? '', placeholder });
+  function editor(text, onSave, label = 'Save', { more = [], placeholder = 'Your comment.', edit = null, instead = null } = {}) {
+    // one field for new text at a time: another opened takes the text along (an edit stays open)
+    if (openField && !(openField.edit && openField.box.isConnected)) openField.close();
+    const field = markdownField({ el, render: (t) => atf.render.markdown(t), text: last.get(edit) ?? text ?? '', placeholder });
     const ta = { get value() { return field.value(); }, focus: () => field.focus() };
-    /** Sends it with fn; sent, it is no draft any more. → was it? */
+    const me = { edit, keep: () => last.keep(ta.value, edit, text ?? '') };
+    /** Takes the field from the page, and only that (a redraw of a large review takes a second). */
+    const remove = () => {
+      if (openField === me) openField = null;
+      if (!box.isConnected) return;
+      const up = box.parentElement;
+      if (instead) box.replaceWith(instead);
+      else if (up.childElementCount === 1 && up.matches('.fr-ask-field')) up.remove();
+      else if (up.childElementCount === 1 && up.matches('tr.fr-below > td')) up.parentElement.remove();
+      else box.remove();
+      showCursor();
+    };
+    me.close = () => (me.keep(), remove());
+    /** Sends it with fn. → was it sent? */
     const send = async (fn) => {
-      const t = ta.value;
-      kept.hold();
-      let ok = false;
-      try {
-        ok = await fn(t);
-      } finally {
-        ok ? kept.done() : kept.resume();
-      }
-      if (ok) backToCursor();
-      return ok;
+      if (!(await fn(ta.value))) return false;
+      last.sent(edit);
+      remove();
+      backToCursor();
+      return true;
     };
     const save = async () => {
       if (!ta.value.trim()) return ta.focus();
       saveBtn.disabled = true;
       if (!(await send(onSave))) saveBtn.disabled = false;
     };
-    const cancel = () => {
-      if (kept.flush()) atf.toast('not sent, but kept: open the field here again to go on');
-      redrawKeep();
-      detail.focus();
-    };
+    const cancel = () => (me.close(), detail.focus({ preventScroll: true }));
     const saveBtn = el('button', { class: 'btn', onclick: save }, withKey(label, SEND_KEYS[0]));
     // more ways to send the same text (a line's field: comment, or ask)
     const others = more.map(([l, fn, { disabled = false, title } = {}], i) =>
@@ -1736,13 +1731,9 @@ export default function mount(host, atf) {
         if (!(await send(fn))) b.disabled = false;
       } }, SEND_KEYS[i + 1] ? withKey(l, SEND_KEYS[i + 1]) : l),
     );
-    const box = el('div', { class: 'fr-editor' }, field.box, el('div', { class: 'fr-editor-bar' }, saveBtn, others, el('button', { class: 'btn', title: 'close the field; what you typed is kept for when you open it here again', onclick: cancel }, withKey('Cancel', 'esc'))));
-    const kept = drafts.follow(box, key, () => ta.value, text ?? '');
-    // text from before: said, and a way to be rid of it
-    if (before != null) {
-      const discard = () => (kept.done(), box.replaceWith(editor(text, onSave, label, { more, placeholder, draft })));
-      box.querySelector('.fr-editor-bar').append(el('span', { class: 'fr-grow' }), el('span', { class: 'meta fr-draft' }, 'your unsent text'), el('button', { class: 'btn', title: text ? 'back to the text as it was saved' : 'start with an empty field', onclick: discard }, 'Discard'));
-    }
+    const box = el('div', { class: 'fr-editor' }, field.box, el('div', { class: 'fr-editor-bar' }, saveBtn, others, el('button', { class: 'btn', onclick: cancel }, withKey('Cancel', 'esc'))));
+    me.box = box;
+    openField = me;
     box.addEventListener('keydown', (e) => {
       e.stopPropagation();
       if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
@@ -1764,15 +1755,12 @@ export default function mount(host, atf) {
     const line = Number(td.dataset.line);
     const l = u.h.lines.find(([, , o, n]) => (side === 'old' ? o : n) === line);
     const at = { repo: u.f.repo, file: u.f.file, side, line, quote: l ? l[1] : null, hunk: u.h.key };
-    detail.querySelector('.fr-editor')?.closest('tr')?.remove();
     const cols = td.closest('tr').children.length;
     const target = { repo: at.repo, file: at.file, line: { side, n: line }, quote: at.quote ?? undefined, hunk: u.h.key, group: groupOfSel() };
     const comment = (t) => post('comment', { at, text: t });
     const ask = (t) => askAgent(t, { repo: at.repo, file: at.file, side, line, quote: at.quote, hunk: u.h.key }, target);
-    // a comment and a question on a line are one draft: either field sends it as either
-    const draft = `line:${at.repo}/${at.file}:${side}:${line}`;
     td.closest('tr').after(
-      el('tr', { class: 'fr-below' }, el('td', { colspan: cols }, askFirst ? editor('', ask, 'Ask the review agent', { draft, more: [coordinatorButton(target), ['Comment', comment]], placeholder: 'A question, or a comment.' }) : editor('', comment, 'Comment', { draft, more: [['Ask the review agent', ask], coordinatorButton(target)], placeholder: 'A comment, or a question.' }))),
+      el('tr', { class: 'fr-below' }, el('td', { colspan: cols }, askFirst ? editor('', ask, 'Ask the review agent', { more: [coordinatorButton(target), ['Comment', comment]], placeholder: 'A question, or a comment.' }) : editor('', comment, 'Comment', { more: [['Ask the review agent', ask], coordinatorButton(target)], placeholder: 'A comment, or a question.' }))),
     );
   }
 
@@ -1805,9 +1793,7 @@ export default function mount(host, atf) {
   async function askCoordinator(question, target) {
     try {
       const { text } = await atf.fetch('coordinator-text', { root: cur.root, question, target: target ?? null });
-      if (!atf.askCoordinator(text)) return false;
-      redrawKeep();
-      return true;
+      return Boolean(atf.askCoordinator(text));
     } catch (e) {
       atf.toast(e.message, true);
       return false;
@@ -1826,10 +1812,9 @@ export default function mount(host, atf) {
   }
   /** A field to ask in, opened after `node`. */
   function askField(node, at, target, label = 'Ask the review agent') {
-    detail.querySelector('.fr-ask-field')?.remove();
     // a follow-up goes to the review agent, who answered; a question, to either
     const more = label === 'Ask the review agent' ? [coordinatorButton(target)] : [];
-    const box = el('div', { class: 'fr-ask-field' }, editor('', (t) => askAgent(t, at, target), label, { more, placeholder: 'A question.', draft: `ask:${JSON.stringify(at?.callout ? { callout: at.callout } : (at ?? {}))}` }));
+    const box = el('div', { class: 'fr-ask-field' }, editor('', (t) => askAgent(t, at, target), label, { more, placeholder: 'A question.' }));
     node.after(box);
     return box;
   }
@@ -1966,12 +1951,11 @@ export default function mount(host, atf) {
     const target = feedbackTarget(btn, extra);
     const hints = { helped: 'what it saved you (optional)', missing: 'what should have been said here (optional)', wrong: 'what is wrong about it (optional)' };
     const note = el('input', { class: 'fr-input', type: 'text' });
-    const kept = keepInput(note, `feedback:${JSON.stringify([target.about, target.repo, target.file, target.hunk, target.line])}`);
     let verdict = null;
     const send = async () => {
       if (!verdict) return;
       closePop();
-      if (await post('feedback', { verdict, note: note.value, target }, { reload: false })) kept.done(), atf.toast(`feedback recorded: ${verdict}`);
+      if (await post('feedback', { verdict, note: note.value, target }, { reload: false })) atf.toast(`feedback recorded: ${verdict}`);
     };
     const choose = (v) => {
       verdict = v;
@@ -2323,7 +2307,7 @@ export default function mount(host, atf) {
     const mr = m.state.comments.filter((c) => c.file == null);
     const start = (repo) => (e) => {
       const b = e.currentTarget;
-      b.replaceWith(editor('', (t) => post('comment', { at: { repo, mr: true }, text: t }), 'Comment', { draft: `mr:${repo}`, placeholder: `A comment on ${repo}'s merge request.` }));
+      b.replaceWith(editor('', (t) => post('comment', { at: { repo, mr: true }, text: t }), 'Comment', { instead: b, placeholder: `A comment on ${repo}'s merge request.` }));
     };
     return el(
       'div',
@@ -2443,21 +2427,15 @@ export default function mount(host, atf) {
   /** The reviewer's word on a proposed dismissal: accept (dismissed) or reject (kept), with why. */
   async function decideProposal(key, verdict, reason = '') {
     const r = await post('proposal', { key, verdict, reason });
-    if (!r) return false;
+    if (!r) return;
     atf.toast(verdict === 'accept' ? 'dismissed, as proposed' : 'kept: it is not proposed again');
     const i = list(A(), 'findings').findIndex((f) => f?.$proposed?.key === key);
     if (verdict === 'accept' && i >= 0 && sel === `finding:${i}`) select(`dismissed:${r.key}`);
     else redrawKeep();
-    return true;
   }
   /** Keep it: why (optional), for the coordinator; ⏎ sends. */
   function keepField(btn, key) {
-    const why = el('input', { class: 'fr-input', placeholder: 'Why keep it (optional, for the coordinator); Enter', onkeydown: async (e) => {
-      e.stopPropagation();
-      if (e.key === 'Escape') kept.flush(), why.replaceWith(btn);
-      else if (e.key === 'Enter' && (await decideProposal(key, 'reject', why.value))) kept.done();
-    } });
-    const kept = keepInput(why, `keep:${key}`);
+    const why = el('input', { class: 'fr-input', placeholder: 'Why keep it (optional, for the coordinator); Enter', onkeydown: (e) => (e.stopPropagation(), e.key === 'Enter' ? decideProposal(key, 'reject', why.value) : e.key === 'Escape' ? why.replaceWith(btn) : null) });
     btn.replaceWith(why);
     why.focus();
   }
@@ -2477,14 +2455,12 @@ export default function mount(host, atf) {
     const f = list(A(), 'findings')[i];
     if (!f) return;
     const reason = el('input', { class: 'fr-input', type: 'text' });
-    const kept = keepInput(reason, `dismiss:${f.id ?? f.note ?? i}`);
     let how = null;
     const send = async () => {
       if (!how) return;
       closePop();
       const r = await post('dismiss', { i, note: f.note ?? '', how, reason: reason.value });
       if (!r) return;
-      kept.done();
       atf.toast(`dismissed: ${DISMISS[how]}${how === 'irrelevant' ? ' (and feedback: wrong)' : ''}`);
       if (sel === `finding:${i}`) select(`dismissed:${r.key}`);
     };
