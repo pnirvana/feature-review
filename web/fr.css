@@ -196,7 +196,7 @@ td.fr-num[data-line]:hover { color: var(--accent); background: color-mix(in srgb
 .fr-editor { margin: 6px 0; }
 .fr-ta { width: 100%; box-sizing: border-box; min-height: 64px; resize: vertical; font: 13px/1.5 var(--ui); background: var(--bg); color: var(--fg); border: 1px solid var(--accent); border-radius: var(--radius); padding: 6px 8px; }
 .fr-editor-bar { display: flex; gap: 8px; margin-top: 6px; }
-.fr-pop { position: absolute; z-index: 6; width: 300px; background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: 0 8px 30px rgb(0 0 0 / .25); padding: 10px; outline: none; }
+.fr-pop { position: absolute; z-index: 6; width: min(440px, calc(100% - 16px)); box-sizing: border-box; background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: 0 8px 30px rgb(0 0 0 / .25); padding: 10px; outline: none; }
 .fr-pop[hidden] { display: none; }
 .fr-pop-head { margin-bottom: 8px; }
 .fr-pop-verdicts { display: flex; gap: 6px; }
@@ -204,6 +204,10 @@ td.fr-num[data-line]:hover { color: var(--accent); background: color-mix(in srgb
 .fr-pop-note { display: flex; gap: 6px; margin-top: 8px; }
 .fr-pop-note[hidden] { display: none; }
 .fr-input { flex: 1; min-width: 0; font: inherit; background: var(--bg); color: var(--fg); border: 1px solid var(--line); border-radius: var(--radius); padding: 3px 6px; }
+/* a reason or a note: wraps and grows; the room below the text is for atf-web's vi mode (at the corner) */
+.fr-why { flex: 1 1 260px; box-sizing: border-box; width: 100%; display: block; resize: none; max-height: 40vh; overflow: auto; line-height: 1.45; padding: 6px 8px 22px; }
+.fr-pop-note:has(> .fr-why) { flex-direction: column; align-items: flex-end; }
+.fr-pop-note:not([hidden]) > .fr-why { flex: none; }
 
 /* a file: one line, its name cut with … (the whole path on hover), its git status as a letter */
 .fr-item.fr-item-file { grid-template-columns: 16px minmax(0, 1fr) 1.2em; }

@@ -1579,7 +1579,7 @@ export default function mount(host, atf) {
     else {
       const reopen = el('button', { class: 'btn', title: 'not resolved as it says: the next round looks again' }, 'Reopen…');
       reopen.onclick = () => {
-        const why = el('input', { class: 'fr-input', placeholder: 'Why not (optional, for the next round); Enter', onkeydown: (e) => void (e.key === 'Enter' ? verdict('reopened', why.value) : e.key === 'Escape' ? why.replaceWith(reopen) : null) });
+        const why = whyField({ placeholder: 'Why not (optional, for the next round); Enter', onsend: () => verdict('reopened', why.text()), oncancel: () => why.replaceWith(reopen) });
         reopen.replaceWith(why);
         why.focus();
       };
@@ -2030,6 +2030,34 @@ export default function mount(host, atf) {
   const pop = el('div', { class: 'fr-pop', hidden: true });
   root.append(pop);
   const closePop = () => (pop.hidden = true);
+  /** The popover under what opened it (r: its rectangle), within the review; again when it grows. */
+  function placePop(r) {
+    const box = root.getBoundingClientRect();
+    pop.style.top = `${Math.max(8, Math.min(r.bottom - box.top + 4, box.height - pop.offsetHeight - 8))}px`;
+    pop.style.left = `${Math.max(8, Math.min(r.right - box.left - pop.offsetWidth, box.width - pop.offsetWidth - 8))}px`;
+  }
+  /**
+   * The field for a reason or a note: a sentence or a few, wrapped, growing with the text,
+   * with room below it for atf-web's vi mode. ⏎ sends; a line break (pasted, vi's o) becomes
+   * a space: these are shown on one line. value(): the text.
+   */
+  function whyField({ placeholder = '', onsend = null, oncancel = null, ongrow = null } = {}) {
+    const t = el('textarea', { class: 'fr-input fr-why', rows: 3, placeholder });
+    const grow = () => {
+      t.style.height = 'auto';
+      t.style.height = `${t.scrollHeight + t.offsetHeight - t.clientHeight}px`;
+      ongrow?.();
+      if (document.activeElement === t) t.dispatchEvent(new FocusEvent('focusin', { bubbles: true })); // (atf-web puts the vi mode at the field's corner when it gets the focus)
+    };
+    t.addEventListener('input', grow);
+    t.addEventListener('keydown', (e) => {
+      if (e.isComposing) return;
+      if (e.key === 'Enter' && onsend) e.preventDefault(), e.stopPropagation(), onsend();
+      else if (e.key === 'Escape' && oncancel) e.preventDefault(), e.stopPropagation(), oncancel();
+      else if (oncancel) e.stopPropagation();
+    });
+    return Object.assign(t, { text: () => t.value.replace(/\s*\n\s*/g, ' ').trim() });
+  }
   function fbButton(targetOf) {
     return el('button', { class: 'fr-fb', title: 'feedback on this: helped, missing here, wrong (!)', onclick: (e) => (e.stopPropagation(), openFeedback(e.currentTarget, targetOf())) }, '!');
   }
@@ -2060,18 +2088,20 @@ export default function mount(host, atf) {
   function openFeedback(btn, extra) {
     const target = feedbackTarget(btn, extra);
     const hints = { helped: 'what it saved you (optional)', missing: 'what should have been said here (optional)', wrong: 'what is wrong about it (optional)' };
-    const note = el('input', { class: 'fr-input', type: 'text' });
+    const from = btn.getBoundingClientRect();
+    const note = whyField({ onsend: () => send(), ongrow: () => placePop(from) });
     let verdict = null;
     const send = async () => {
       if (!verdict) return;
       closePop();
-      if (await post('feedback', { verdict, note: note.value, target }, { reload: false })) atf.toast(`feedback recorded: ${verdict}`);
+      if (await post('feedback', { verdict, note: note.text(), target }, { reload: false })) atf.toast(`feedback recorded: ${verdict}`);
     };
     const choose = (v) => {
       verdict = v;
       for (const b of pop.querySelectorAll('.fr-verdict')) b.classList.toggle('fr-on', b.dataset.v === v);
       note.placeholder = hints[v];
       noteRow.hidden = false;
+      placePop(from);
       note.focus();
     };
     const noteRow = el('div', { class: 'fr-pop-note', hidden: true }, note, el('button', { class: 'btn', onclick: send }, 'Send'));
@@ -2083,17 +2113,13 @@ export default function mount(host, atf) {
     const key = (e) => {
       e.stopPropagation();
       if (e.key === 'Escape') return e.preventDefault(), closePop(), detail.focus();
-      // (an on… handler that returns false cancels the key: the field would take no text)
-      if (e.target === note) return void (e.key === 'Enter' && (e.preventDefault(), send()));
+      if (e.target === note) return;
       const v = { h: 'helped', m: 'missing', w: 'wrong' }[e.key];
       if (v) e.preventDefault(), choose(v);
     };
     pop.onkeydown = key;
     pop.hidden = false;
-    const r = btn.getBoundingClientRect();
-    const box = root.getBoundingClientRect();
-    pop.style.top = `${Math.min(r.bottom - box.top + 4, box.height - 140)}px`;
-    pop.style.left = `${Math.max(8, Math.min(r.right - box.left - 300, box.width - 320))}px`;
+    placePop(from);
     pop.tabIndex = -1;
     pop.focus();
   }
@@ -2567,7 +2593,7 @@ export default function mount(host, atf) {
   }
   /** Keep it: why (optional), for the coordinator; ⏎ sends. */
   function keepField(btn, key) {
-    const why = el('input', { class: 'fr-input', placeholder: 'Why keep it (optional, for the coordinator); Enter', onkeydown: (e) => (e.stopPropagation(), e.key === 'Enter' ? decideProposal(key, 'reject', why.value) : e.key === 'Escape' ? why.replaceWith(btn) : null) });
+    const why = whyField({ placeholder: 'Why keep it (optional, for the coordinator); Enter', onsend: () => decideProposal(key, 'reject', why.text()), oncancel: () => why.replaceWith(btn) });
     btn.replaceWith(why);
     why.focus();
   }
@@ -2588,12 +2614,13 @@ export default function mount(host, atf) {
     const f = dismissable(what, i);
     if (!f) return;
     const named = { finding: () => human(f.kind || 'finding'), ghost: () => where(resOf(f.ref), f.ref).split('/').pop(), test: () => `${f.name ?? ''} (${list(f, 'flags').map((x) => human(x?.kind)).join(', ')})`, analysis: () => `${f.tool} ${f.rule}` }[what]?.() ?? f.name ?? '';
-    const reason = el('input', { class: 'fr-input', type: 'text' });
+    const from = btn.getBoundingClientRect();
+    const reason = whyField({ onsend: () => send(), ongrow: () => placePop(from) });
     let how = null;
     const send = async () => {
       if (!how) return;
       closePop();
-      const r = await post('dismiss', what === 'analysis' ? { what, hunk: f.h.key, i: f.k, note: f.s.text, how, reason: reason.value } : { what, i, note: ITEM[what].text(f) ?? '', how, reason: reason.value });
+      const r = await post('dismiss', what === 'analysis' ? { what, hunk: f.h.key, i: f.k, note: f.s.text, how, reason: reason.text() } : { what, i, note: ITEM[what].text(f) ?? '', how, reason: reason.text() });
       if (!r) return;
       atf.toast(`dismissed: ${DISMISS[how]}${how === 'irrelevant' ? ' (and feedback: wrong)' : ''}`);
       if (sel === `${what}:${i}`) select(`dismissed:${r.key}`);
@@ -2603,6 +2630,7 @@ export default function mount(host, atf) {
       for (const b of pop.querySelectorAll('.fr-verdict')) b.classList.toggle('fr-on', b.dataset.v === v);
       reason.placeholder = v === 'wontfix' ? 'why not (optional): the decision, in a sentence' : 'what the agent got wrong (optional)';
       row.hidden = false;
+      placePop(from);
       reason.focus();
     };
     const row = el('div', { class: 'fr-pop-note', hidden: true }, reason, el('button', { class: 'btn', onclick: send }, 'Dismiss'));
@@ -2617,17 +2645,13 @@ export default function mount(host, atf) {
     pop.onkeydown = (e) => {
       e.stopPropagation();
       if (e.key === 'Escape') return e.preventDefault(), closePop(), detail.focus();
-      // (an on… handler that returns false cancels the key: the field would take no text)
-      if (e.target === reason) return void (e.key === 'Enter' && (e.preventDefault(), send()));
+      if (e.target === reason) return;
       if (prop && (e.key === 'a' || e.key === 'k')) return e.preventDefault(), closePop(), decideProposal(prop.key, e.key === 'a' ? 'accept' : 'reject');
       const v = { w: 'wontfix', n: 'irrelevant' }[e.key];
       if (v) e.preventDefault(), choose(v);
     };
     pop.hidden = false;
-    const r = btn.getBoundingClientRect();
-    const box = root.getBoundingClientRect();
-    pop.style.top = `${Math.min(r.bottom - box.top + 4, box.height - 160)}px`;
-    pop.style.left = `${Math.max(8, Math.min(r.right - box.left - 300, box.width - 320))}px`;
+    placePop(from);
     pop.tabIndex = -1;
     pop.focus();
   }
