@@ -5,6 +5,7 @@
 //
 // Found, later ones winning: fr's own (agent/agents, so it works without install.sh), the
 // user's (~/.pi/agent/agents), the nearest project's (.pi/agents above the feature).
+import { execFile } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -92,20 +93,36 @@ export function harnessDefinition(kind, name, root, env = process.env) {
 export const promptArgs = (kind, prompt) => (kind === 'copilot' ? ['-i', prompt] : kind === 'opencode' ? ['--prompt', prompt] : [prompt]);
 
 /**
+ * Whether opencode's full interface takes --agent and --model (1.x). From 2.0 only its
+ * smaller one does, `opencode mini`. Asked of its --help, through the login shell the agent
+ * is started with; no answer: true (starting it then shows why).
+ */
+export function opencodeTakesFlags(env = process.env) {
+  return new Promise((resolve) =>
+    execFile(env.SHELL || '/bin/sh', ['-lc', 'exec opencode --help'], { env, timeout: 15_000 }, (e, out, err) => {
+      const help = `${out ?? ''}${err ?? ''}`;
+      resolve(/--agent\b/.test(help) || !/--standalone\b/.test(help));
+    }),
+  );
+}
+
+/**
  * How `kind` runs as the definition `name`: → {name, args, model, preface}. Copilot,
  * Claude and opencode find it themselves when it is installed (--agent; its own model,
  * unless fr's agent.model is set). Else definitionArgs; a kind that takes no
  * instructions on its command line gets them as `preface`, before the first prompt.
- * Throws when there is no such definition.
+ * flags: false for an opencode whose full interface has no --agent and --model
+ * (opencodeTakesFlags): `mini` then, where one is needed. Throws when there is no such definition.
  */
-export function runAs(kind, name, root, { model = null, promptDir, env = process.env } = {}) {
+export function runAs(kind, name, root, { model = null, promptDir, env = process.env, flags = true } = {}) {
+  const own = (args) => (args.length && kind === 'opencode' && !flags ? ['mini', ...args] : args);
   const modelArgs = model ? ['--model', model] : [];
-  if (!name) return { name: null, args: modelArgs, model, preface: null };
-  if (harnessDefinition(kind, name, root, env)) return { name, args: [...modelArgs, '--agent', name], model, preface: null };
+  if (!name) return { name: null, args: own(modelArgs), model, preface: null };
+  if (harnessDefinition(kind, name, root, env)) return { name, args: own([...modelArgs, '--agent', name]), model, preface: null };
   const def = findDefinition(name, root, { env });
   if (!def) throw new Error(`no agent definition "${name}" (${HARNESS_AGENTS[kind] ? `${kind}'s agents, ` : ''}fr's agent/agents, ~/.pi/agent/agents, .pi/agents): check agent.definition`);
   const d = definitionArgs(kind, def, { model, promptDir, env });
-  return { name: def.name, ...d, preface: kind === 'pi' || kind === 'claude' ? null : def.prompt };
+  return { name: def.name, args: own(d.args), model: d.model, preface: kind === 'pi' || kind === 'claude' ? null : def.prompt };
 }
 
 /**

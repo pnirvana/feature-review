@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { askAgent, freeName, questionPrompt, sessionArgv, askSession, sessionFile, agentFile, ANSWERING } from '../src/agent.mjs';
-import { findDefinition, definitionArgs, parseFrontmatter } from '../src/agentdef.mjs';
+import { findDefinition, definitionArgs, parseFrontmatter, opencodeTakesFlags } from '../src/agentdef.mjs';
 
 /** A fake herdr: agents by pane, the calls made. */
 function fakeHerdr({ others = [], failStart = false } = {}) {
@@ -176,6 +176,50 @@ test('every harness: its own definition when installed, else the instructions an
   assert.ok(!('preface' in JSON.parse(fs.readFileSync(agentFile(root), 'utf8'))));
 });
 
+test('opencode 2 takes --agent and --model only in mini: that one then, in atf-web and in herdr', async () => {
+  const root = feature();
+  const home = path.join(root, '..', 'home');
+  const bin = path.join(root, '..', 'bin');
+  fs.mkdirSync(bin);
+  const env = { HOME: home, SHELL: '/bin/sh', PATH: `${bin}:/usr/bin:/bin` };
+  const help = (text) => fs.writeFileSync(path.join(bin, 'opencode'), `#!/bin/sh\n[ "$1" = --help ] && echo '${text}' >&2\n`, { mode: 0o755 });
+  // the login shell may put the machine's own opencode first: the fake one only, by its whole path
+  const sh = path.join(bin, 'sh');
+  fs.writeFileSync(sh, `#!/bin/sh\nPATH="${bin}:/usr/bin:/bin"; shift; eval "$1"\n`, { mode: 0o755 });
+  const probe = () => opencodeTakesFlags({ ...env, SHELL: sh });
+  help('  --agent  agent to use  --model');
+  assert.equal(await probe(), true);
+  help('  --standalone  Run with a private server  --prompt, -p');
+  assert.equal(await probe(), false);
+  fs.rmSync(path.join(bin, 'opencode'));
+  assert.equal(await probe(), true, 'no answer: as before');
+
+  const run = (o = {}) => sessionArgv({ root, kind: 'opencode', prompt: 'Q', env, flags: false, ...o }).argv.slice(5);
+  // the definition not installed: the instructions before the question; mini only for a model
+  let a = run();
+  assert.deepEqual([a.length, a[0]], [2, '--prompt']);
+  assert.match(a[1], /^# Answer the reviewer's questions[^]*\n---\n\nQ$/);
+  a = run({ model: 'p/m' });
+  assert.deepEqual(a.slice(0, -1), ['mini', '--model', 'p/m', '--prompt']);
+  // installed
+  const def = path.join(home, '.config/opencode/agents/feature-review-ask.md');
+  fs.mkdirSync(path.dirname(def), { recursive: true });
+  fs.writeFileSync(def, 'x');
+  const ask = 'feature-review-ask';
+  assert.deepEqual(run(), ['mini', '--agent', ask, '--prompt', 'Q']);
+  assert.deepEqual(run({ model: 'p/m' }), ['mini', '--model', 'p/m', '--agent', ask, '--prompt', 'Q']);
+  assert.deepEqual(run({ definition: '' }), ['--prompt', 'Q']);
+
+  let started;
+  const sessions = { get: () => null, start: async (o) => ((started = o), { id: 's1', name: 'n' }) };
+  const takesFlags = async () => false;
+  await askSession({ root, atfRoot: path.join(root, '.atf'), sessions, question: 'q', target: null, kind: 'opencode', env, takesFlags });
+  assert.deepEqual(started.argv.slice(4, 8), ['opencode', 'mini', '--agent', ask]);
+  const h = fakeHerdr();
+  await askAgent({ root, question: 'q', target: null, herdr: h.herdr, env, kind: 'opencode', takesFlags });
+  assert.deepEqual(h.calls.find((c) => c[1] === 'start').slice(-4), ['--', 'mini', '--agent', ask]);
+});
+
 test('in atf-web a follow-up is pasted, then sent with one enter: later for the agents that need the time', async () => {
   for (const [kind, want] of [['pi', [[undefined]]], ['opencode', [[{ submit: false }], ['\r', { paste: false, submit: false }]]]]) {
     const root = feature();
@@ -192,7 +236,7 @@ test('changed settings start another agent at the next question; the same ones d
   const root = feature();
   const started = [];
   const sessions = { get: () => ({ exited: false }), input: async () => {}, start: async ({ argv }) => (started.push(argv[4]), { id: `s${started.length}`, name: 'n' }) };
-  const ask = (o) => askSession({ root, atfRoot: path.join(root, '.atf'), sessions, question: 'q', target: null, env: { HOME: root }, submitDelay: 1, ...o });
+  const ask = (o) => askSession({ root, atfRoot: path.join(root, '.atf'), sessions, question: 'q', target: null, env: { HOME: root }, submitDelay: 1, takesFlags: async () => true, ...o });
   const seen = [];
   for (const o of [{ kind: 'pi' }, { kind: 'pi' }, { kind: 'opencode' }, { kind: 'opencode' }, { kind: 'opencode', model: 'p/m' }]) seen.push((await ask(o)).started);
   assert.deepEqual(seen, [true, false, true, false, true]);

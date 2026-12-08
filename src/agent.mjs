@@ -11,7 +11,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { runAs, promptArgs } from './agentdef.mjs';
+import { runAs, promptArgs, opencodeTakesFlags } from './agentdef.mjs';
 
 /** The instructions for answering, shipped with fr (the skill's reference file). */
 export const ANSWERING = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'agent', 'skill', 'feature-review', 'references', 'answering.md');
@@ -81,8 +81,9 @@ export async function findAgent(root, herdr) {
  * agent definition it runs as (agentdef.mjs; null: none); model: wins over the
  * definition's; args: extra arguments, last.
  */
-export async function startAgent({ root, herdr, env = process.env, kind = 'pi', definition = 'feature-review-ask', model = null, args = [] }) {
-  const d = runAs(kind, definition, root, { model, env, promptDir: path.join(root, '.feature-review', 'agent-prompts') });
+export async function startAgent({ root, herdr, env = process.env, kind = 'pi', definition = 'feature-review-ask', model = null, args = [], takesFlags = opencodeTakesFlags }) {
+  const flags = kind !== 'opencode' || (await takesFlags(env));
+  const d = runAs(kind, definition, root, { model, env, flags, promptDir: path.join(root, '.feature-review', 'agent-prompts') });
   const run = runOf({ kind, definition, model, args });
   args = [...d.args, ...args];
   const list = await herdr(['agent', 'list']).catch(() => ({ agents: [] }));
@@ -154,11 +155,11 @@ const withPreface = (preface, prompt) => (preface ? `${preface}\n\n---\n\n${prom
  * Asks: finds the agent (or starts it) and submits the question. → {name, pane, started}.
  * herdr: herdrCli() (tests pass a fake).
  */
-export async function askAgent({ root, question, target, id = null, herdr = herdrCli(), env = process.env, kind = 'pi', definition = 'feature-review-ask', model = null, args = [] }) {
+export async function askAgent({ root, question, target, id = null, herdr = herdrCli(), env = process.env, kind = 'pi', definition = 'feature-review-ask', model = null, args = [], takesFlags = opencodeTakesFlags }) {
   let agent = await findAgent(root, herdr);
   if (agent && !sameRun(agent, { kind, definition, model, args })) agent = null;
   const started = !agent;
-  if (!agent) agent = await startAgent({ root, herdr, env, kind, definition, model, args });
+  if (!agent) agent = await startAgent({ root, herdr, env, kind, definition, model, args, takesFlags });
   if (agent.status === 'blocked') throw new Error(`${agent.name} waits for an answer in its pane: answer it there first`);
   await herdr(['agent', 'prompt', agent.pane, withPreface(agent.preface, questionPrompt({ root, question, target, first: started, id }))]);
   return { name: agent.name, pane: agent.pane, started, definition: agent.definition ?? null, model: agent.model ?? null, kind: agent.kind ?? kind };
@@ -187,8 +188,8 @@ export function writeCursor(root, target) {
 export const sessionFile = (root) => path.join(root, '.feature-review', 'agent-session.json');
 
 /** The agent's command line in a session: its CLI (named as herdr names the kind), the definition's arguments, then the first prompt. */
-export function sessionArgv({ root, kind = 'pi', definition = 'feature-review-ask', model = null, args = [], prompt, env = process.env }) {
-  const d = runAs(kind, definition, root, { model, env, promptDir: path.join(root, '.feature-review', 'agent-prompts') });
+export function sessionArgv({ root, kind = 'pi', definition = 'feature-review-ask', model = null, args = [], prompt, env = process.env, flags = true }) {
+  const d = runAs(kind, definition, root, { model, env, flags, promptDir: path.join(root, '.feature-review', 'agent-prompts') });
   // through a login shell: the agent's CLI on the PATH the user's shell has
   return { argv: [env.SHELL || '/bin/sh', '-lc', 'exec "$@"', 'fr-ask', kind, ...d.args, ...args, ...promptArgs(kind, withPreface(d.preface, prompt))], definition: d.name, model: d.model };
 }
@@ -199,7 +200,7 @@ export function sessionArgv({ root, kind = 'pi', definition = 'feature-review-as
  * atf.sessions; atfRoot: the project's .atf folder (where atf-web starts it). → {name, id,
  * started, definition, model, kind}.
  */
-export async function askSession({ root, atfRoot, sessions, question, target, id = null, env = process.env, kind = 'pi', definition = 'feature-review-ask', model = null, args = [], submitDelay = 1000 }) {
+export async function askSession({ root, atfRoot, sessions, question, target, id = null, env = process.env, kind = 'pi', definition = 'feature-review-ask', model = null, args = [], submitDelay = 1000, takesFlags = opencodeTakesFlags }) {
   let rec = null;
   try {
     rec = JSON.parse(fs.readFileSync(sessionFile(root), 'utf8'));
@@ -217,7 +218,8 @@ export async function askSession({ root, atfRoot, sessions, question, target, id
     }
     return { name: rec.name, id: rec.id, started: false, definition: rec.definition ?? null, model: rec.model ?? null, kind: rec.kind ?? kind };
   }
-  const { argv, definition: defName, model: m } = sessionArgv({ root, kind, definition, model, args, env, prompt: questionPrompt({ root, question, target, first: true, id }) });
+  const flags = kind !== 'opencode' || (await takesFlags(env));
+  const { argv, definition: defName, model: m } = sessionArgv({ root, kind, definition, model, args, env, flags, prompt: questionPrompt({ root, question, target, first: true, id }) });
   const name = `fr-ask ${path.basename(path.resolve(root))}`;
   const s = await sessions.start({ root: atfRoot, name, argv, dir: path.relative(path.dirname(atfRoot), root) });
   const out = { name: s.name ?? name, id: s.id, kind, definition: defName, model: m, run: runOf({ kind, definition, model, args }), started: new Date().toISOString() };

@@ -738,6 +738,12 @@ definition to start as, gets the instructions before the first question. Found b
 it: opencode drops an ⏎ 200 ms after a paste (what `atf.sessions.input` does), so fr
 sends it a second later.
 
+opencode 2 (2026-12-08): its full interface takes neither `--agent` nor `--model`; its
+smaller one, `opencode mini`, does. fr looks in `opencode --help` and starts that one when
+it has an agent or a model to pass. Tried and dropped: passing them as configuration
+(`OPENCODE_CONFIG_CONTENT`, `--standalone`): the first prompt is submitted before the
+configured agent is loaded, so it ran as `build`.
+
 The settings the browser uses (`agent.*`, `feedback.file`) are in atf-web's settings
 dialog, declared in `web/workspace.json`. atf-web keeps them in its own config; fr reads
 them there too, over its own file, so the browser and the terminal ask the same agent.

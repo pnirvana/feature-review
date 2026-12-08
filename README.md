@@ -74,6 +74,9 @@ The agent asks for permission as it always does, in its terminal: the first time
 read the skill in this checkout, which is outside the feature's folder. `args` passes it
 options of its own, for example Copilot's `--add-dir=<this checkout> --allow-tool=write`.
 
+With opencode 2 the agent opens in opencode's smaller interface (`opencode mini`): the full
+one can no longer be started as a given agent or with a given model.
+
 ### Update, remove
 
 - **Update:** `git pull`, then `./install.sh` (enter: no new agent), and restart
