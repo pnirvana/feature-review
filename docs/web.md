@@ -77,7 +77,8 @@ Each step is usable on its own.
    resolve and take over, what needs the reviewer, how each stands against GitLab; the
    *Discussion* on a merge request as a whole on the Overview), what changed since the
    last round (*Since round n*, `D`; *base · round n* in a hunk's head, `d`), how each issue of the
-   round before was resolved (*Resolved since round n*: Confirm, Reopen; under a thread,
+   round before was resolved (*Resolved since round n*: Confirm, Reopen, its hunks as a diff since the round, to mark
+   reviewed there, and the changed hunks none cites; under a thread,
    under a finding still listed), next not reviewed. Comments and questions are written in a Markdown field (`web/mdedit.mjs`):
    formatted as they will read, or their source (`⌘/`); no editor library, the browser's
    contenteditable with atf's renderer one way and a serializer back to Markdown the other.

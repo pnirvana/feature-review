@@ -190,3 +190,30 @@ test("the web: a verdict on a thread's resolution answers with the thread as it 
   assert.deepEqual(JSON.parse(JSON.stringify(out.comment)), JSON.parse(JSON.stringify(model.state.comments.find((c) => c.id === thread))));
   write(JSON.parse(before));
 });
+
+test('the web: what changed since the round, of a hunk and of cited lines that are in no hunk any more', async () => {
+  const known = { root: path.join(dir, '.atf'), dir };
+  const r = routes({ projects: () => [known], project: () => known, log: () => {} }, { feedbackFile: path.join(top, 'fb.jsonl') });
+  const p = path.join(dir, 'refund-service', RS);
+  const values = path.join(dir, 'refund-service', 'helm/values.yaml');
+  const [was, wasValues] = [p, values].map((x) => fs.readFileSync(x, 'utf8'));
+  try {
+    fs.writeFileSync(p, was.replace('seen.add(key);', 'seen.add(key); // kept'));
+    const base = execFileSync('git', ['-C', path.join(dir, 'refund-service'), 'show', 'origin/main:helm/values.yaml'], { encoding: 'utf8' });
+    fs.writeFileSync(values, base); // the change undone: no hunk
+    const { model } = await r['GET review']({ root: known.root });
+    const f = model.files.find((x) => x.file === RS);
+    const unit = f.hunks.find((h) => h.lines.some((l) => /kept/.test(l[1]))).key;
+    assert.ok(model.state.rounds[0].changed.includes(unit));
+    const c = await r['GET compare']({ root: known.root, n: '1', unit });
+    assert.ok(c.lines.some((l) => l[0] === '+' && /kept/.test(l[1])) && c.lines.filter((l) => l[0] === '+').length < f.hunks.flatMap((h) => h.lines).filter((l) => l[0] === '+').length);
+    assert.ok(!model.files.some((x) => x.file === 'helm/values.yaml'));
+    const v = await r['GET compare']({ root: known.root, n: '1', repo: 'refund-service', file: 'helm/values.yaml', from: '1', to: '2' });
+    assert.ok(v.lines.some((l) => l[0] === '-'));
+    await assert.rejects(async () => r['GET compare']({ root: known.root, n: '1', repo: 'nope', file: 'x', from: '1', to: '2' }), /worktree/);
+    assert.ok((await r['GET compare']({ root: known.root, n: '7', unit })).error);
+  } finally {
+    fs.writeFileSync(p, was);
+    fs.writeFileSync(values, wasValues);
+  }
+});

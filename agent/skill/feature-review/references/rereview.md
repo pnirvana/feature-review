@@ -63,6 +63,10 @@ change, one entry in `resolutions` (`references/annotations.md`):
 - **`how`:** one to three sentences for the reviewer: what changed and where, or what is
   still missing. Cite code instead of describing it. Say what you ran, if you ran
   anything (in a copy: hard rule 1); never imply a test passed you did not run.
+- **`refs`:** every place that changed for it (the fix, its test, its configuration), each
+  the lines that changed, not the whole method or file. The reviewer sees those hunks as a
+  diff since the round and reviews them there; a changed hunk no resolution cites is listed
+  apart, without an explanation.
 - **A thread** that asked for a change: the same, keyed by its id. One that asks
   nothing of the code (a question, a remark): no resolution unless the change answers
   it; `fr check` lists the threads without one, name those in your done message.

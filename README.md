@@ -637,6 +637,11 @@ each and give your verdict:
   taken back. In the browser: Confirm, Reopen; on its page, the next one still to decide
   is then selected. On a thread of yours, confirming resolves
   it (sent to GitLab once you confirm, as any resolved state) and reopening opens it again.
+- In the browser, a resolution's page shows what changed for it: each hunk it cites that
+  changed since the round, compared with the round (*base* in its head: its whole change),
+  to mark reviewed there (`v`, *Reviewed*, `V` for all of them). *Other changes since round
+  n*, the section's last entry, has the changed hunks no resolution cites: the section is
+  everything that changed.
 - The summary counts the resolutions to confirm. They stay in fr: never posted.
 
 ```sh

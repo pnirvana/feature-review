@@ -6,7 +6,7 @@ import path from 'node:path';
 import { loadReview, commentShown } from '../src/model.mjs';
 import { peekLines, targetsFor, targetText } from '../src/peek.mjs';
 import { STATE_DIR, parsePatch } from '../src/workspace.mjs';
-import { hunkSinceRound } from '../src/rounds.mjs';
+import { hunkSinceRound, repoSinceRound } from '../src/rounds.mjs';
 import { resolutionsOf, setVerdict } from '../src/resolutions.mjs';
 import crypto from 'node:crypto';
 import { readState, update, setMarks, addComment, editComment, deleteComment, addQuestion, deleteQuestion, deleteExplanation, explanationId, dismissItem, dismissAnalysis, toCheck, itemText, ITEMS, restoreFinding, DISMISS_HOW, acceptProposal, rejectProposal } from '../src/state.mjs';
@@ -80,6 +80,20 @@ function askedAt(a) {
 
 export default function routes(atf, { feedbackFile: givenFile = null } = {}) {
   const changes = new Map(); // review folder → {ws, checked}: the change last read (for the peek)
+  // a repository's changes since a round: read once for the change last read, for all its hunks
+  const sinceRounds = new WeakMap(); // ws → Map 'n repo' → promise
+  const sinceOf = (ws, dir, n, repo) => {
+    if (!sinceRounds.has(ws)) sinceRounds.set(ws, new Map());
+    const of = sinceRounds.get(ws);
+    const key = `${n} ${repo}`;
+    if (!of.has(key)) {
+      const p = repoSinceRound(ws, readState(dir), n, repo);
+      of.set(key, p);
+      // (a failure is not kept: the next one tries again)
+      p.then((d) => d.error && of.delete(key), () => of.delete(key));
+    }
+    return of.get(key);
+  };
   const changeOf = async (dir) => {
     if (!changes.has(dir)) {
       const { ws, checked } = await loadReview(dir);
@@ -122,12 +136,20 @@ export default function routes(atf, { feedbackFile: givenFile = null } = {}) {
         return { dir, error: e.message };
       }
     },
-    /** GET compare?root&n&unit: a hunk compared with round n's code instead of the base (src/rounds.mjs hunkSinceRound). */
-    'GET compare': async ({ root, n, unit }) => {
+    /**
+     * GET compare?root&n&unit: a hunk compared with round n's code instead of the base
+     * (src/rounds.mjs hunkSinceRound); or &repo&file&from&to: those lines of a file.
+     */
+    'GET compare': async ({ root, n, unit, repo, file, from, to }) => {
       const dir = reviewDir(root);
       const ws = changes.get(dir)?.ws;
       if (!ws) throw bad('the review is not loaded: reload');
-      for (const r of ws.repos) for (const f of r.files) for (const h of f.hunks) if (h.key === unit) return hunkSinceRound(ws, readState(dir), Number(n), r.name, f, h);
+      for (const r of ws.repos) for (const f of r.files) for (const h of f.hunks) if (h.key === unit) return hunkSinceRound(ws, readState(dir), Number(n), r.name, f, h, await sinceOf(ws, dir, Number(n), r.name));
+      if (repo && file) {
+        const [a, b] = [Number(from), Number(to)];
+        if (!ws.repos.some((r) => r.name === repo) || !(a >= 1 && b >= a)) throw bad('repo, file, from, to: lines of a worktree of the review');
+        return hunkSinceRound(ws, readState(dir), Number(n), repo, { file }, { newStart: a, newCount: b - a + 1 }, await sinceOf(ws, dir, Number(n), repo));
+      }
       throw bad(`no hunk ${unit} in the change`);
     },
     /** GET stamp?root: changes when the annotations or the reviewer's state change (the page then reloads). */

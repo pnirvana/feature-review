@@ -94,6 +94,10 @@ export default function mount(host, atf) {
   let sel = 'overview';
   let whole = false;
   const compared = new Map(); // hunk key → that hunk compared with an earlier round (d): {n, lines…} | {n, none} | {n, error}
+  // on a resolution's page a hunk is compared with the round the resolution looks back at,
+  // unless the reader picks another there (chosen: hunk key → round, null: the base)
+  const sinceRound = new Map(); // 'n hunk key' (or lines of a file) → the comparison, or its promise
+  const chosen = new Map();
   let sinceOn = false; // only what changed since the last round ended open (D), the rest folded
   let layout = store.get('layout', 'unified');
   const lastSel = store.get('sel', {});
@@ -253,6 +257,7 @@ export default function mount(host, atf) {
       if (atf.pressing?.()) await new Promise((done) => atf.afterPress(done));
       data = r;
       compared.clear(); // (the code moved on: compared again on request)
+      sinceRound.clear();
       stamp = s.stamp;
       status.textContent = '';
     } catch (e) {
@@ -504,7 +509,7 @@ export default function mount(host, atf) {
     out.push({ id: 's:overview', title: 'Overview', items: [{ id: 'overview', label: a.intent ? 'Intent and how it works' : 'The change' }] });
     // how each issue of the round before was resolved, as the agent says: what waits for the reviewer's verdict first
     const rs = resolutionsInOrder();
-    if (rs.length) out.push({ id: 's:resolved', title: `Resolved since round ${Math.max(...rs.map((x) => x.round))}`, items: rs.map((x) => ({ id: `resolution:${x.key}`, label: resolutionLabel(x), tip: `${RESOLUTION_STATE[x.state] ?? x.state}: ${firstLine(x.how, 300)}`, attn: x.verdict ? 'low' : 'medium', rating: badge(RESOLUTION_STATE[x.state] ?? x.state, RESOLUTION_CLASS[x.state]), badges: [badge(x.kind), x.verdict ? badge(x.verdict.verdict, x.verdict.verdict === 'confirmed' ? 'fr-b-low' : 'fr-b-high') : badge('to confirm', 'fr-b-medium')] })) });
+    if (rs.length) out.push({ id: 's:resolved', title: `Resolved since round ${Math.max(...rs.map((x) => x.round))}`, items: rs.map((x) => ({ id: `resolution:${x.key}`, label: resolutionLabel(x), tip: `${RESOLUTION_STATE[x.state] ?? x.state}: ${firstLine(x.how, 300)}`, attn: x.verdict ? 'low' : 'medium', rating: badge(RESOLUTION_STATE[x.state] ?? x.state, RESOLUTION_CLASS[x.state]), badges: [badge(x.kind), x.verdict ? badge(x.verdict.verdict, x.verdict.verdict === 'confirmed' ? 'fr-b-low' : 'fr-b-high') : badge('to confirm', 'fr-b-medium')], waits: !x.verdict, ...progress(resolutionUnits(x)) })).concat(restUnits().length ? [{ id: 'resolved-rest', label: `Other changes since round ${lastRound().n}`, tip: `the hunks changed since round ${lastRound().n} that no resolution cites`, attn: null, ...progress(restUnits()) }] : []) });
     // the design delta: the map before the slices
     out.push({ id: 's:design', title: 'Design', items: list(a, 'design').map((d, i) => ({ id: `design:${i}`, label: d?.type ?? '?', attn: list(d, 'signals').length ? 'medium' : 'low', badges: [d?.change && badge(d.change), ...list(d, 'signals').slice(0, 1).map((s) => badge(s?.kind, 'fr-b-medium'))] })) });
     const groups = m.groups.map((g, gi) => {
@@ -715,7 +720,7 @@ export default function mount(host, atf) {
             const state = x.units?.length ? (x.done === x.units.length ? 'fr-st-done' : x.done ? 'fr-st-part' : 'fr-st-todo') : '';
             return el(
               'div',
-              { class: `fr-item ${x.file ? `fr-item-file fr-file-${x.file}` : ''} ${x.id === sel ? 'fr-sel' : ''} ${state} ${x.attn ? `fr-attn-${x.attn}` : ''}`, dataset: { id: x.id }, title: x.tip ?? x.label, onclick: () => (select(x.id), toPane()) },
+              { class: `fr-item ${x.file ? `fr-item-file fr-file-${x.file}` : ''} ${x.id === sel ? 'fr-sel' : ''} ${state} ${x.waits ? 'fr-waits' : ''} ${x.attn ? `fr-attn-${x.attn}` : ''}`, dataset: { id: x.id }, title: x.tip ?? x.label, onclick: () => (select(x.id), toPane()) },
               el('span', { class: 'fr-mark', ...(state ? { title: state === 'fr-st-done' ? 'reviewed: click for not reviewed' : 'click: all of it reviewed', onclick: (e) => (e.stopPropagation(), setMarked(x.units, state !== 'fr-st-done')) } : {}) }, state === 'fr-st-done' ? '✓' : state === 'fr-st-part' ? '◐' : state ? '○' : ''),
               el('span', { class: 'fr-label' }, x.label, x.sub ? el('span', { class: 'fr-item-sub meta' }, ` ${x.sub}`) : null),
               // a file: its status as one letter, as git says it (A new, D deleted, R renamed)
@@ -1560,6 +1565,72 @@ export default function mount(host, atf) {
     else for (const b of detail.querySelectorAll(`[data-resolution="${CSS.escape(x.key)}"]`)) b.replaceWith(resolutionBox(x, { head: Boolean(b.querySelector(':scope > .fr-callout-head')) }));
     drawExplorer();
   }
+  /** The hunks a resolution cites that changed since the round it looks back at. */
+  function resolutionUnits(x) {
+    const changed = new Set((M().state.rounds ?? []).find((r) => r.n === x.round)?.changed ?? []);
+    return [...new Set(list(A().resolutions?.[x.i], 'refs').flatMap((r) => resOf(r)?.units ?? []))].filter((u) => changed.has(u));
+  }
+  /** The hunks changed since the last round that no resolution cites. */
+  function restUnits() {
+    const cited = new Set((M().resolutions ?? []).flatMap(resolutionUnits));
+    return (lastRound()?.changed ?? []).filter((u) => !cited.has(u));
+  }
+  /** The round the page's hunks are compared with (a resolution's page, the other changes), or null. */
+  function pageRound() {
+    if (whole) return null;
+    if (sel === 'resolved-rest') return lastRound()?.n ?? null;
+    const k = /^resolution:(.+)$/.exec(sel ?? '')?.[1];
+    return k ? ((M()?.resolutions ?? []).find((x) => x.key === k)?.round ?? null) : null;
+  }
+  /** What a hunk is compared with now: the comparison, or null (the base). */
+  function cmpOf(unit) {
+    const n = pageRound();
+    if (n == null) return compared.get(unit) ?? null;
+    const at = chosen.has(unit) ? chosen.get(unit) : n;
+    const c = at == null ? null : sinceRound.get(`${at} ${unit}`);
+    return c && !c.then ? c : null;
+  }
+  /** Reads a comparison with round n once (q: the rest of the request). → it, or its promise. */
+  function readSince(n, key, q) {
+    const k = `${n} ${key}`;
+    if (!sinceRound.has(k)) {
+      const p = atf.fetch(`compare?root=${encodeURIComponent(cur.root)}&n=${n}&${q}`).catch((e) => ({ n, error: e.message }));
+      sinceRound.set(k, p);
+      p.then((c) => sinceRound.get(k) === p && sinceRound.set(k, c));
+    }
+    return sinceRound.get(k);
+  }
+  /** Draws with a comparison: at once when it was read, else when it comes. */
+  function whenRead(c, n, file, draw) {
+    const slot = el('div', { class: 'fr-since-slot' });
+    if (!c?.then) return slot.append(draw(c)), slot;
+    slot.append(el('div', { class: 'meta fr-cmp-note' }, `${file}: comparing with round ${n}…`));
+    c.then((got) => slot.isConnected && (slot.replaceChildren(draw(got)), showCursor()));
+    return slot;
+  }
+  /** A hunk on a resolution's page: what changed in it since the round, to be marked reviewed there. */
+  function sinceHunk(unit, n, opts = {}) {
+    const u = unitMap.get(unit);
+    const at = chosen.has(unit) ? chosen.get(unit) : n;
+    return whenRead(u?.h && at != null ? readSince(at, unit, `unit=${unit}`) : null, at, u?.f.file ?? '', () => unitView(unit, opts));
+  }
+  /** Cited code in no hunk changed since the round: what changed in those lines since (a change undone has no hunk), else the code. */
+  function sinceRef(r, n) {
+    const res = resOf(r);
+    const code = () => refBlock(res, r, { units: false });
+    if (!res?.ok || res.external || res.side === 'old' || res.units?.length || res.from == null) return code();
+    return whenRead(readSince(n, `${res.repo}/${res.file}:${res.from}-${res.to}`, new URLSearchParams({ repo: res.repo, file: res.file, from: res.from, to: res.to })), n, res.file, (c) =>
+      c?.lines
+        ? el('div', { class: 'fr-ref' }, el('div', { class: 'fr-hunk-head' }, whereEl(res, null, 'fr-path'), badge(`round ${n} → now`, 'fr-b-medium'), el('span', { class: 'meta' }, 'as the base has it now: no hunk to review')), el('div', { class: 'fr-table-wrap' }, hunkTable(atf, { file: res.file, repo: res.repo }, c, { layout })))
+        : code(),
+    );
+  }
+  function restView() {
+    const n = lastRound()?.n;
+    const units = restUnits();
+    if (!units.length) return el('p', { class: 'meta' }, 'No other hunk changed since the round.');
+    return el('div', { class: 'fr-doc' }, h2(`Other changes since round ${n}`), el('p', { class: 'meta' }, 'The hunks changed since the round that no resolution cites, each compared with the round.'), el('div', { class: 'fr-meta' }, el('span', { class: 'meta' }, progressText(units)), el('span', { class: 'fr-grow' }), markButton(units, 'All reviewed', 'V')), units.map((u) => sinceHunk(u, n)));
+  }
   function resolutionLabel(x) {
     if (x.kind === 'finding') return firstLine(x.finding?.note) || human(x.finding?.kind ?? x.id);
     const c = M().state.comments.find((y) => y.id === x.id);
@@ -1590,10 +1661,26 @@ export default function mount(host, atf) {
       { class: `fr-resolution${v ? ` fr-verdict-${v.verdict}` : ''}`, dataset: { resolution: x.key } },
       head ? el('div', { class: 'fr-callout-head' }, badge(RESOLUTION_STATE[x.state] ?? x.state, RESOLUTION_CLASS[x.state]), el('span', { class: 'meta' }, ` since round ${x.round}, the agent says`)) : null,
       md(x.how),
-      // (the cited lines only: the hunk itself would show this resolution again, under its thread or finding)
-      list(ra, 'refs').map((r) => refBlock(resOf(r), r, { units: false })),
+      // on its page, the changes are below; elsewhere: where they are, and the way there
+      !whole && sel === `resolution:${x.key}`
+        ? null
+        : list(ra, 'refs').length
+          ? el('div', { class: 'fr-res-refs meta' }, list(ra, 'refs').map((r) => [whereEl(resOf(r), r, 'fr-where', true), ' ']), el('a', { class: 'fr-link', href: '#', onclick: (e) => (e.preventDefault(), select(`resolution:${x.key}`)) }, 'see the change'))
+          : null,
       bar,
     );
+  }
+  /** On a resolution's page: the hunks that changed for it since the round, to review there; the rest it cites. */
+  function resolutionChanges(x) {
+    const refs = list(A().resolutions?.[x.i], 'refs');
+    const units = resolutionUnits(x);
+    const others = refs.filter((r) => !(resOf(r)?.units ?? []).some((u) => units.includes(u)));
+    // (the thread or finding is above already, with this resolution)
+    const without = x.kind === 'thread' ? { comment: x.id } : x.current ? { note: `finding:${x.findingIndex}` } : {};
+    return [
+      units.length ? [el('h3', {}, `What changed since round ${x.round}`), units.length > 1 ? el('div', { class: 'fr-meta' }, el('span', { class: 'meta' }, progressText(units)), el('span', { class: 'fr-grow' }), markButton(units, 'All reviewed', 'V')) : null, units.map((u) => sinceHunk(u, x.round, { without }))] : null,
+      others.length ? [el('h3', {}, units.length ? 'It also cites' : 'The code it cites'), others.map((r) => sinceRef(r, x.round))] : null,
+    ];
   }
   /** A resolution's page: the earlier finding (as the round had it) or the thread, then the resolution. */
   function resolutionView(key) {
@@ -1620,6 +1707,7 @@ export default function mount(host, atf) {
           : el('p', { class: 'meta' }, `No thread ${x.id} in the review.`),
       x.kind === 'thread' ? null : el('h3', {}, 'How it was resolved'),
       x.kind === 'thread' ? null : resolutionBox(x, { head: false }),
+      resolutionChanges(x),
     );
   }
   /**
@@ -2141,6 +2229,11 @@ export default function mount(host, atf) {
    * round ended (src/rounds.mjs hunkSinceRound); n null: the base again.
    */
   async function compareHunk(unit, n) {
+    if (pageRound() != null) {
+      chosen.set(unit, n);
+      if (n != null) await readSince(n, unit, `unit=${unit}`);
+      return redrawAt(unit);
+    }
     if (n == null) compared.delete(unit);
     else {
       try {
@@ -2157,20 +2250,20 @@ export default function mount(host, atf) {
   function nextCompare(unit) {
     const ns = (M().state.rounds ?? []).map((r) => r.n).reverse();
     if (!ns.length) return atf.toast('no round ended yet: d compares a hunk with an earlier round (fr round <dir> ends one)');
-    const now = compared.get(unit)?.n ?? null;
+    const now = cmpOf(unit)?.n ?? null;
     compareHunk(unit, now == null ? ns[0] : (ns[ns.indexOf(now) + 1] ?? null));
   }
   /** In a hunk's head: compare it with the base (its change), or with the code as a round ended. */
   function compareSeg(unit) {
     const rs = M().state.rounds ?? [];
     if (!rs.length) return null;
-    const now = compared.get(unit)?.n ?? null;
+    const now = cmpOf(unit)?.n ?? null;
     const opt = (n, label, title) => el('button', { class: `fr-cmp-btn${now === n ? ' fr-on' : ''}`, title, onclick: (e) => (e.stopPropagation(), now !== n && compareHunk(unit, n)) }, label);
     return el('span', { class: 'fr-cmp', title: 'compare this hunk with (d)' }, opt(null, 'base', 'its change: the base against now'), rs.map((r) => opt(r.n, `round ${r.n}`, `what changed since round ${r.n} ended${r.note ? ` (${r.note})` : ''}`)));
   }
 
-  /** One hunk (or a file without hunks), with its notes; `focus`: lines cited. */
-  function unitView(unit, { focus = null, note = null } = {}) {
+  /** One hunk (or a file without hunks), with its notes; `focus`: lines cited; `without`: {comment, note}, shown elsewhere on the page. */
+  function unitView(unit, { focus = null, note = null, without = {} } = {}) {
     const u = unitMap.get(unit);
     if (!u) return el('div', { class: 'meta err' }, `a hunk no longer in the change (${unit})`);
     const { f, h } = u;
@@ -2204,8 +2297,8 @@ export default function mount(host, atf) {
       const what = f.binary ? 'a binary file' : f.status === 'R' ? `renamed from ${f.old}` : f.status === 'D' ? 'deleted' : 'no lines changed';
       return withIntents(unit, el('div', { class: `fr-hunk ${marked(unit) ? 'fr-reviewed' : ''} ${changed && !changed.has(unit) ? 'fr-unchanged' : ''}`, dataset: { unit } }, head, el('div', { class: 'fr-whole meta' }, what), notesOf(unit)));
     }
-    const callouts = m.callouts[h.key] ?? [];
-    const comments = m.state.comments.filter((c) => c.repo === f.repo && c.file === f.file && c.loc && c.loc.line != null);
+    const callouts = (m.callouts[h.key] ?? []).filter((c) => c.key !== without.note);
+    const comments = m.state.comments.filter((c) => c.id !== without.comment && c.repo === f.repo && c.file === f.file && c.loc && c.loc.line != null);
     // questions asked on a line of this file (not on a note: those go under the note)
     const lineQs = m.state.questions.filter((q) => !q.callout && !q.entry && q.repo === f.repo && q.file === f.file && q.loc?.line != null && !q.loc.outdated);
     const used = new Set();
@@ -2215,7 +2308,7 @@ export default function mount(host, atf) {
     const hints = testsOf(h.key).map((n) => ({ n, m: methodOf(n, h.key) })).filter((x) => x.m);
     const hinted = new Set();
     // compared with an earlier round (d): its lines changed since; the notes stay, under their lines or below
-    const cmp = compared.get(unit) ?? null;
+    const cmp = cmpOf(unit);
     const shownH = cmp?.lines ? { ...h, oldStart: cmp.oldStart, oldCount: cmp.oldCount, newStart: cmp.newStart, newCount: cmp.newCount, lines: cmp.lines } : h;
     const cmpNote = cmp ? el('div', { class: `fr-cmp-note meta${cmp.error ? ' err' : ''}` }, badge(`round ${cmp.n} → now`, 'fr-b-medium'), ' ', cmp.error ?? (cmp.none ? `nothing in this hunk changed since round ${cmp.n}: its change since the base, as before` : `only what changed since round ${cmp.n} ended${cmp.baseMoved ? ' (the base moved since: its own changes show too)' : ''}`)) : null;
     // the whitespace changes hidden (W): the others, with the lines near them and those something is said about
@@ -2989,6 +3082,8 @@ export default function mount(host, atf) {
         return analysisView(key);
       case 'dismissed':
         return dismissedView(key);
+      case 'resolved-rest':
+        return restView();
       case 'resolution':
         return resolutionView(key);
       case 'ghost':
@@ -3318,7 +3413,12 @@ export default function mount(host, atf) {
     const on = !marked(u);
     curUnit = u;
     const written = setMarked([u], on);
-    if (on) nextUnreviewed(); // (at once: not after it is written)
+    // (at once: not after it is written; on a resolution's page: the next there, else it stays, to decide on it)
+    if (on && pageRound() == null) nextUnreviewed();
+    else if (on) {
+      const next = hunksShown().find((x) => !marked(x.dataset.unit));
+      if (next) setCursor(next);
+    }
     await written;
   }
   /** V: everything the detail shows reviewed (again: not). */

@@ -92,9 +92,9 @@ export function changedSince(ws, st, n) {
  * How a file changed since round n ended: the diff between the round's recorded code and
  * the code now (the working tree, uncommitted and untracked included), for that file. →
  * {patch (unified diff text), baseMoved (the round's base is not the base now: the diff
- * may hold the base's own changes)} | {error}.
+ * may hold the base's own changes)} | {error}. file null: the whole repository's.
  */
-export async function fileSinceRound(ws, st, n, repoName, file, old = null) {
+export async function fileSinceRound(ws, st, n, repoName, file = null, old = null) {
   const r = (st.rounds ?? []).find((x) => x.n === n);
   const rr = r?.repos.find((x) => x.name === repoName);
   const repo = ws.repos.find((x) => x.name === repoName);
@@ -103,7 +103,7 @@ export async function fileSinceRound(ws, st, n, repoName, file, old = null) {
   try {
     if (!idx.ok) return { error: idx.err };
     const paths = [...new Set([file, old].filter(Boolean))];
-    const d = await git(repo.dir, ['--no-pager', 'diff', '--cached', '-M', '--no-color', '--no-ext-diff', '-U3', rr.snapshot, '--', ...paths], { env: idx.env });
+    const d = await git(repo.dir, ['--no-pager', 'diff', '--cached', '-M', '--no-color', '--no-ext-diff', '-U3', rr.snapshot, ...(paths.length ? ['--', ...paths] : [])], { env: idx.env });
     if (!d.ok) return { error: d.err };
     return { patch: d.out, baseMoved: Boolean(rr.base && repo.base && rr.base !== repo.base) };
   } finally {
@@ -116,10 +116,11 @@ export async function fileSinceRound(ws, st, n, repoName, file, old = null) {
  * the parts of its file's diff since the round (fileSinceRound) that touch the hunk's lines
  * (by their place in the current code). {n, baseMoved, oldStart, oldCount, newStart,
  * newCount, lines} (the parts one after the other), {n, none: true} when nothing of the hunk
- * changed since, or {n, error}.
+ * changed since, or {n, error}. h: a hunk, or any lines ({newStart, newCount}); since: the
+ * repository's changes when they were read already (repoSinceRound).
  */
-export async function hunkSinceRound(ws, st, n, repoName, f, h) {
-  const d = await fileSinceRound(ws, st, n, repoName, f.file, f.old ?? null);
+export async function hunkSinceRound(ws, st, n, repoName, f, h, since = null) {
+  const d = since ?? (await fileSinceRound(ws, st, n, repoName, f.file, f.old ?? null));
   if (d.error) return { n, error: d.error };
   const from = h.newStart;
   const to = h.newStart + Math.max(h.newCount, 1) - 1;
@@ -133,8 +134,14 @@ export async function hunkSinceRound(ws, st, n, repoName, f, h) {
     }
     return false;
   };
-  const hits = parsePatch(d.patch).flatMap((x) => x.hunks).filter(touches);
+  const hits = (d.files ? d.files.filter((x) => x.file === f.file) : parsePatch(d.patch)).flatMap((x) => x.hunks).filter(touches);
   if (!hits.length) return { n, none: true, baseMoved: d.baseMoved };
   const last = hits.at(-1);
   return { n, baseMoved: d.baseMoved, oldStart: hits[0].oldStart, oldCount: last.oldStart + last.oldCount - hits[0].oldStart, newStart: hits[0].newStart, newCount: last.newStart + last.newCount - hits[0].newStart, lines: hits.flatMap((x) => x.lines) };
+}
+
+/** A repository's changes since round n ended, read once for many hunks: {files (parsed), baseMoved} | {error}. */
+export async function repoSinceRound(ws, st, n, repoName) {
+  const d = await fileSinceRound(ws, st, n, repoName);
+  return d.error ? d : { files: parsePatch(d.patch), baseMoved: d.baseMoved };
 }

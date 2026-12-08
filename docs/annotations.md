@@ -315,7 +315,9 @@ thread that asked for a change, whether it is resolved, how, and the code that d
 them; `.feature-review/rounds/<n>/annotations.json` is that round's file), or `thread`:
 a thread's id (`fr comment --list --json`); one of the two. `state`: `resolved` |
 `partly` | `not` | `obsolete` (the code it was about is gone). `how`: Markdown, short:
-what changed and where, or why it is not resolved. `refs`: the code that resolves it
+what changed and where, or why it is not resolved. `refs`: the code that resolves it,
+every place changed for it, only the lines that changed: its page shows their hunks as a
+diff since the round, to be reviewed there
 (`fr check` warns when a resolved one cites none). `round`: the round it looks back at
 (default: the last one ended).
 
