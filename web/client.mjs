@@ -38,6 +38,15 @@ const plainMd = (s) =>
     .replace(/[`*_]/g, '')
     .replace(/\s+/g, ' ')
     .trim();
+/** The entries to check besides the findings: their list, their name, whether one is flagged, its text (src/state.mjs ITEMS, toCheck, itemText). */
+const ITEM = {
+  finding: { list: 'findings', name: 'finding', open: () => true, text: (x) => x.note },
+  ghost: { list: 'ghosts', name: 'caller', open: (x) => x.status !== 'ok', text: (x) => x.why },
+  contract: { list: 'contracts', name: 'contract', open: (x) => x.compatible !== 'yes', text: (x) => x.name },
+  test: { list: 'tests', name: 'test', open: (x) => Array.isArray(x.flags) && x.flags.length > 0, text: (x) => x.name },
+  name: { list: 'names', name: 'name', open: (x) => Boolean(x.flag) && x.flag !== 'ok', text: (x) => x.name },
+  analysis: { name: 'analysis' },
+};
 const DISMISS = { wontfix: 'won’t fix', irrelevant: 'not relevant' };
 // how a thread stands against GitLab (src/threads.mjs syncStateOf): shown when the review syncs; posted says nothing
 const whenText = (t) => {
@@ -517,19 +526,23 @@ export default function mount(host, atf) {
       flagged.push({ kind: 'finding', i, id: `finding:${i}`, label: firstLine(f?.note) || human(f?.kind), attn: f?.$like || f?.severity === 'low' ? 'low' : f?.severity === 'high' ? 'high' : 'medium', rating: f?.severity && badge(f.severity, RISK[f.severity]), badges: [kindTag('finding', f?.kind), f?.$like && badge('like one dismissed', 'fr-b-info'), f?.$proposed && badge('dismissal proposed', 'fr-b-info')], ...(f?.$like ? { tip: likeText(f.$like) } : f?.$proposed ? { tip: `${f.$proposed.by} proposes to dismiss it: ${DISMISS[f.$proposed.how] ?? f.$proposed.how}, ${f.$proposed.reason} (R accepts it)` } : {}), ...progress(resOf(f?.ref)?.units ?? []) });
     });
     list(a, 'contracts').forEach((c, i) => {
+      if (c?.$dismissed) return;
       const x = { kind: 'contract', i, id: `contract:${i}`, label: c?.name ?? '?', attn: { no: 'high', unclear: 'medium', yes: 'low' }[c?.compatible] ?? 'medium', rating: c?.compatible && badge(c.compatible === 'yes' ? 'compatible' : c.compatible === 'no' ? 'incompatible' : 'compatible?', RISK[c.compatible]), badges: [kindTag('contract')] };
       (c?.compatible === 'yes' ? fine : flagged).push(x);
     });
     list(a, 'ghosts').forEach((g, i) => {
+      if (g?.$dismissed) return;
       const x = { kind: 'caller', i, id: `ghost:${i}`, label: where(resOf(g?.ref), g?.ref).split('/').pop(), tip: where(resOf(g?.ref), g?.ref), attn: { broken: 'high', unclear: 'medium', ok: 'low' }[g?.status] ?? 'medium', rating: badge({ broken: 'breaks', unclear: 'unclear', ok: 'still fine' }[g?.status] ?? 'unclear', RISK[g?.status] ?? 'fr-b-medium'), badges: [kindTag('caller')] };
       (g?.status === 'ok' ? fine : flagged).push(x);
     });
     list(a, 'tests').forEach((t, i) => {
+      if (t?.$dismissed) return;
       const flags = list(t, 'flags');
       const x = { kind: 'test', i, id: `test:${i}`, label: t?.name ?? where(resOf(t?.ref), t?.ref), attn: flags.length ? 'medium' : 'low', badges: flags.length ? flags.map((f) => kindTag('test', f?.kind)) : [kindTag('test')] };
       (flags.length ? flagged : fine).push(x);
     });
     list(a, 'names').forEach((n, i) => {
+      if (n?.$dismissed) return;
       const bad = n?.flag && n.flag !== 'ok';
       const x = { kind: 'name', i, id: `name:${i}`, label: n?.name ?? '?', attn: bad ? 'medium' : 'low', badges: [kindTag('name', bad ? n.flag : null)] };
       (bad ? flagged : fine).push(x);
@@ -592,9 +605,9 @@ export default function mount(host, atf) {
     }
     out.push({ id: 's:files', title: 'Files', items: files, count: true });
     out.push({ id: 's:fine', title: 'Nothing flagged', items: nothingFlagged });
-    // the findings the reviewer dismissed (won't fix, not relevant): out of the way, not gone
+    // what the reviewer dismissed (won't fix, not relevant): out of the way, not gone
     const dis = m.state.dismissed ?? [];
-    if (dis.length) out.push({ id: 's:dismissed', title: 'Dismissed', items: dis.map((d) => ({ id: `dismissed:${d.key}`, label: firstLine(d.finding?.note) || human(d.finding?.kind), tip: `${DISMISS[d.how] ?? d.how}${d.reason ? `: ${d.reason}` : ''}`, attn: 'low', badges: [badge(DISMISS[d.how] ?? d.how, 'fr-b-info'), d.i == null ? badge('gone from the file') : null] })) });
+    if (dis.length) out.push({ id: 's:dismissed', title: 'Dismissed', items: dis.map((d) => ({ id: `dismissed:${d.key}`, label: firstLine(d.finding?.note) || human(d.finding?.kind), tip: `${DISMISS[d.how] ?? d.how}${d.reason ? `: ${d.reason}` : ''}`, attn: 'low', badges: [badge(DISMISS[d.how] ?? d.how, 'fr-b-info'), d.what !== 'finding' ? kindTag(ITEM[d.what]?.name ?? d.what) : null, d.id == null ? badge(d.what === 'analysis' ? 'gone' : 'gone from the file') : null] })) });
     const c = m.check;
     const issues = c.errors.length + c.stale.length + (c.annError ? 1 : 0);
     if (issues || c.warnings.length) out.push({ id: 's:check', title: 'Check', items: [{ id: 'check', attn: issues ? 'high' : 'medium', label: issues ? `${c.errors.length} error${c.errors.length === 1 ? '' : 's'}${c.stale.length ? ', may be stale' : ''}` : `${c.warnings.length} warning${c.warnings.length === 1 ? '' : 's'}`, badges: [issues ? badge('fix', 'fr-b-high') : badge('warn', 'fr-b-medium')] }] });
@@ -1494,12 +1507,13 @@ export default function mount(host, atf) {
   function calloutBox(c) {
     const open = c.anchor && el('a', { class: 'fr-link fr-open', href: '#', onclick: (e) => (e.preventDefault(), select(`${c.anchor.kind}:${c.anchor.i}`)) }, 'open');
     const finding = c.anchor?.kind === 'finding' && !/:also:/.test(c.key);
+    const what = finding || c.anchor?.kind === 'ghost' || c.anchor?.kind === 'test' ? c.anchor.kind : null;
     // like a finding the reviewer dismissed: folded to its head until opened
     const like = c.like ? el('a', { class: 'fr-link fr-like-toggle', href: '#', onclick: (e) => (e.preventDefault(), box.classList.toggle('fr-folded')) }, likeText(c.like)) : null;
     const box = el(
       'div',
       { class: `${calloutClass(c)}${c.like ? ' fr-like fr-folded' : ''}` },
-      el('div', { class: 'fr-callout-head' }, badge(c.label), like ? [' ', like] : null, c.found_by ? el('span', { class: 'meta' }, ` found by ${c.found_by}`) : null, el('span', { class: 'fr-grow' }), open, askLink((a) => askOnNote(a, c.key, { side: c.side, n: c.to })), finding ? dismissButton(c.anchor.i) : null, fbButton(() => ({ about: c.about ?? `${c.source}:note`, line: { side: c.side, n: c.to } }))),
+      el('div', { class: 'fr-callout-head' }, badge(c.label), like ? [' ', like] : null, c.found_by ? el('span', { class: 'meta' }, ` found by ${c.found_by}`) : null, el('span', { class: 'fr-grow' }), open, askLink((a) => askOnNote(a, c.key, { side: c.side, n: c.to })), what ? dismissButton(what, c.anchor.i) : null, fbButton(() => ({ about: c.about ?? `${c.source}:note`, line: { side: c.side, n: c.to } }))),
       el('div', { class: 'fr-callout-body' }, c.question ? el('div', { class: 'fr-question' }, el('span', { class: 'fr-q' }, 'Q'), ' ', c.question) : null, c.md ? md(c.text) : el('div', { class: 'fr-text' }, c.text), c.ref ? refBlock(c.ref) : null, finding ? resolutionBox(resolutionOfFinding(c.anchor.i)) : null, finding ? dismissBanner({ $proposed: list(A(), 'findings')[c.anchor.i]?.$proposed }) : null),
     );
     return box;
@@ -1664,11 +1678,11 @@ export default function mount(host, atf) {
     const a = A();
     if (n.kind === 'finding') {
       const f = list(a, 'findings')[n.i] ?? {};
-      return el('div', { class: 'fr-note' }, el('div', { class: 'fr-callout-head' }, badge(f.kind || 'finding', f.$like ? 'fr-b-info' : 'fr-b-agent'), ' ', whereEl(n.res, f.ref), el('span', { class: 'fr-grow' }), openLink(`finding:${n.i}`), askLink((a) => askOnNote(a, `finding:${n.i}`)), dismissButton(n.i), fbButton(() => ({ about: `agent:finding${f.kind ? `:${f.kind}` : ''}` }))), f.$like ? el('div', { class: 'fr-like-note meta' }, likeText(f.$like)) : null, md(f.note), codeOf(n.res));
+      return el('div', { class: 'fr-note' }, el('div', { class: 'fr-callout-head' }, badge(f.kind || 'finding', f.$like ? 'fr-b-info' : 'fr-b-agent'), ' ', whereEl(n.res, f.ref), el('span', { class: 'fr-grow' }), openLink(`finding:${n.i}`), askLink((a) => askOnNote(a, `finding:${n.i}`)), dismissButton('finding', n.i), fbButton(() => ({ about: `agent:finding${f.kind ? `:${f.kind}` : ''}` }))), f.$like ? el('div', { class: 'fr-like-note meta' }, likeText(f.$like)) : null, md(f.note), codeOf(n.res));
     }
     if (n.kind === 'ghost') {
       const g = list(a, 'ghosts')[n.i] ?? {};
-      return el('div', { class: 'fr-note' }, el('div', { class: 'fr-callout-head' }, badge({ broken: 'breaks a caller', unclear: 'caller to check', ok: 'caller still fine' }[g.status] ?? 'caller to check', RISK[g.status] ?? 'fr-b-medium'), ' ', whereEl(n.res, g.ref), el('span', { class: 'fr-grow' }), openLink(`ghost:${n.i}`), askLink((a) => askOnNote(a, `ghost:${n.i}`)), fbButton(() => ({ about: `agent:ghost${g.status ? `:${g.status}` : ''}` }))), md(g.why), codeOf(n.res));
+      return el('div', { class: 'fr-note' }, el('div', { class: 'fr-callout-head' }, badge({ broken: 'breaks a caller', unclear: 'caller to check', ok: 'caller still fine' }[g.status] ?? 'caller to check', RISK[g.status] ?? 'fr-b-medium'), ' ', whereEl(n.res, g.ref), el('span', { class: 'fr-grow' }), openLink(`ghost:${n.i}`), askLink((a) => askOnNote(a, `ghost:${n.i}`)), dismissButton('ghost', n.i), fbButton(() => ({ about: `agent:ghost${g.status ? `:${g.status}` : ''}` }))), md(g.why), codeOf(n.res));
     }
     const t = list(a, 'tests')[n.i] ?? {};
     return el(
@@ -2309,10 +2323,11 @@ export default function mount(host, atf) {
   /**
    * The analysers' errors on lines the change added that no finding of the agent cites
    * (a dismissed one too: the reviewer has decided): "To check" lists them. Warnings and
-   * notes stay under their line only (PMD's and the like are many).
+   * notes stay under their line only (PMD's and the like are many). dismissed: with those
+   * the reviewer dismissed.
    * → [{key, f, h, s (the signal), tool, rule, message}]
    */
-  function analysisToCheck() {
+  function analysisToCheck(dismissed = false) {
     const m = M();
     const cited = new Set();
     for (const fd of list(A(), 'findings'))
@@ -2324,21 +2339,22 @@ export default function mount(host, atf) {
     for (const f of m.files)
       for (const h of f.hunks ?? [])
         (h.signals ?? []).forEach((s, k) => {
-          if (s.kind !== 'analysis' || s.severity !== 'error' || !s.at || cited.has(`${f.repo}\0${f.file}\0${s.at.line}`)) return;
+          if (s.kind !== 'analysis' || s.severity !== 'error' || !s.at || (s.dismissed && !dismissed) || cited.has(`${f.repo}\0${f.file}\0${s.at.line}`)) return;
           const [, rule, message] = /^([^:\s]+): ([\s\S]*)$/.exec(s.text) ?? [null, '', s.text];
-          out.push({ key: `${h.key}:${s.at.line}:${k}`, f, h, s, tool: s.label, rule, message });
+          out.push({ key: `${h.key}:${s.at.line}:${k}`, k, f, h, s, tool: s.label, rule, message });
         });
     return out;
   }
   function analysisView(key) {
-    const x = analysisToCheck().find((y) => y.key === key);
+    const x = analysisToCheck(true).find((y) => y.key === key);
     if (!x) return el('p', { class: 'meta' }, 'Not in the analysis any more: the code changed, a finding now covers it, or the report was run again.');
     const res = { ok: true, repo: x.f.repo, file: x.f.file, side: 'new', from: x.s.at.line, to: x.s.at.line, units: [x.h.key] };
     return el(
       'div',
       { class: 'fr-doc' },
       h2(badge(x.tool, 'fr-b-medium'), ' ', whereEl(res, null, 'fr-where', true)),
-      el('div', { class: 'fr-meta' }, el('span', {}, x.rule || 'issue'), el('span', { class: 'meta' }, 'error'), whereEl(res, null, 'fr-where meta'), x.s.help ? el('a', { href: x.s.help, target: '_blank', rel: 'noopener' }, 'the rule') : null),
+      el('div', { class: 'fr-meta' }, el('span', {}, x.rule || 'issue'), el('span', { class: 'meta' }, 'error'), whereEl(res, null, 'fr-where meta'), x.s.help ? el('a', { href: x.s.help, target: '_blank', rel: 'noopener' }, 'the rule') : null, el('span', { class: 'fr-grow' }), x.s.dismissed ? null : dismissButton('analysis', key, 'Dismiss…')),
+      x.s.dismissed ? dismissBanner({ $dismissed: (M().state.dismissed ?? []).find((d) => d.key === x.s.dismissed) }) : null,
       el('p', {}, x.message),
       el('p', { class: 'meta' }, `${x.tool} reports it on a line the change added. No finding of the agent is on this line: whether it is real is yours to judge (a comment, or the agent asked).`),
       refBlock(res),
@@ -2451,7 +2467,7 @@ export default function mount(host, atf) {
       'div',
       { class: 'fr-doc' },
       h2(badge(f.kind || 'finding', f.severity === 'low' ? 'fr-b-info' : f.severity === 'high' ? 'fr-b-high' : 'fr-b-medium'), ' ', whereEl(res, f.ref, 'fr-where', true)),
-      el('div', { class: 'fr-meta' }, f.severity ? el('span', {}, `severity ${f.severity}`) : null, whereEl(res, f.ref, 'fr-where meta'), f.id ? el('span', { class: 'meta' }, `#finding:${f.id}`) : null, el('span', { class: 'fr-grow' }), f.$dismissed ? null : dismissButton(i, 'Dismiss…')),
+      el('div', { class: 'fr-meta' }, f.severity ? el('span', {}, `severity ${f.severity}`) : null, whereEl(res, f.ref, 'fr-where meta'), f.id ? el('span', { class: 'meta' }, `#finding:${f.id}`) : null, el('span', { class: 'fr-grow' }), f.$dismissed ? null : dismissButton('finding', i, 'Dismiss…')),
       dismissBanner(f),
       md(f.note),
       resolutionBox(resolutionOfFinding(i)),
@@ -2460,10 +2476,17 @@ export default function mount(host, atf) {
     );
   }
 
-  /** A dismissed finding: as it was when dismissed, why, and a way back. */
+  /** On the page of another entry to check: Dismiss…, or that it is dismissed, with a way back. */
+  const dismissRow = (what, i) => {
+    const x = list(A(), ITEM[what].list)[i];
+    if (x?.$dismissed) return dismissBanner(x);
+    return x && ITEM[what].open(x) ? el('div', { class: 'fr-meta' }, el('span', { class: 'fr-grow' }), dismissButton(what, i, 'Dismiss…')) : null;
+  };
+  /** What was dismissed: as it was when dismissed, why, and a way back. */
   function dismissedView(key) {
     const d = (M().state.dismissed ?? []).find((x) => x.key === key);
     if (!d) return el('p', { class: 'meta' }, 'Not dismissed any more.');
+    if (d.what !== 'finding' && d.id) return itemBody(d.id); // its own page, which says so
     const f = d.i != null ? list(A(), 'findings')[d.i] : null;
     const res = f ? resOf(f.ref) : null;
     const ref = d.finding?.ref;
@@ -2472,7 +2495,7 @@ export default function mount(host, atf) {
       { class: 'fr-doc' },
       h2(badge(d.finding?.kind || 'finding', 'fr-b-info'), ' ', f ? whereEl(res, f.ref, 'fr-where', true) : ref?.repo ? `${ref.repo}/${ref.file}${ref.lines ? `:${ref.side === 'old' ? '-' : ''}${ref.lines}` : ''}` : ''),
       dismissBanner({ $dismissed: d }),
-      d.i == null ? el('p', { class: 'meta' }, 'The annotation file no longer has this finding as it was: the agent rewrote or dropped it. A finding like it shows folded, saying so.') : null,
+      d.i == null ? el('p', { class: 'meta' }, d.what === 'analysis' ? 'Not in the analysis any more: the code changed, or the report was run again.' : d.what !== 'finding' ? `The annotation file no longer has this ${ITEM[d.what]?.name ?? 'entry'}, or it now says something worse: then it is under To check.` : 'The annotation file no longer has this finding as it was: the agent rewrote or dropped it. A finding like it shows folded, saying so.') : null,
       md(d.finding?.note),
       f ? refBlock(res, f.ref) : null,
     );
@@ -2515,26 +2538,28 @@ export default function mount(host, atf) {
     const d = (M().state.dismissed ?? []).find((x) => x.key === key);
     const was = sel;
     if (!(await post('dismiss-undo', { key }))) return;
-    atf.toast('the finding shows again');
-    // from its page: to the finding (when the file still has it)
-    if (was === `dismissed:${key}` || (d?.i != null && was === `finding:${d.i}`)) select(d?.i != null ? `finding:${d.i}` : 'overview');
+    atf.toast(`the ${ITEM[d?.what]?.name ?? 'finding'} shows again`);
+    // from its page: to the entry (when it is still there)
+    if (was === `dismissed:${key}` || (d?.id && was === d.id)) select(d?.id ?? 'overview');
     else redrawKeep();
   }
-  const dismissButton = (i, label = 'dismiss') =>
-    el('button', { class: label === 'dismiss' ? 'fr-fb fr-dismiss-btn' : 'btn', title: "dismiss this finding: won't fix, or not relevant (x)", onclick: (e) => (e.stopPropagation(), openDismiss(e.currentTarget, i)) }, label === 'dismiss' ? '✕' : label);
+  /** what: finding, ghost, contract, test, name (i: its place in the file), analysis (i: its key). None on an entry with nothing flagged. */
+  const dismissButton = (what, i, label = 'dismiss') =>
+    !dismissable(what, i) ? null : el('button', { class: label === 'dismiss' ? 'fr-fb fr-dismiss-btn' : 'btn', title: `dismiss this ${ITEM[what].name}: won't fix, or not relevant (x)`, onclick: (e) => (e.stopPropagation(), openDismiss(e.currentTarget, what, i)) }, label === 'dismiss' ? '✕' : label);
   /** The dismiss popover: won't fix (w) or not relevant (n), then why. */
-  function openDismiss(btn, i) {
-    const f = list(A(), 'findings')[i];
+  function openDismiss(btn, what, i) {
+    const f = dismissable(what, i);
     if (!f) return;
+    const named = { finding: () => human(f.kind || 'finding'), ghost: () => where(resOf(f.ref), f.ref).split('/').pop(), test: () => `${f.name ?? ''} (${list(f, 'flags').map((x) => human(x?.kind)).join(', ')})`, analysis: () => `${f.tool} ${f.rule}` }[what]?.() ?? f.name ?? '';
     const reason = el('input', { class: 'fr-input', type: 'text' });
     let how = null;
     const send = async () => {
       if (!how) return;
       closePop();
-      const r = await post('dismiss', { i, note: f.note ?? '', how, reason: reason.value });
+      const r = await post('dismiss', what === 'analysis' ? { what, hunk: f.h.key, i: f.k, note: f.s.text, how, reason: reason.value } : { what, i, note: ITEM[what].text(f) ?? '', how, reason: reason.value });
       if (!r) return;
       atf.toast(`dismissed: ${DISMISS[how]}${how === 'irrelevant' ? ' (and feedback: wrong)' : ''}`);
-      if (sel === `finding:${i}`) select(`dismissed:${r.key}`);
+      if (sel === `${what}:${i}`) select(`dismissed:${r.key}`);
     };
     const choose = (v) => {
       how = v;
@@ -2546,11 +2571,11 @@ export default function mount(host, atf) {
     const row = el('div', { class: 'fr-pop-note', hidden: true }, reason, el('button', { class: 'btn', onclick: send }, 'Dismiss'));
     const prop = f.$proposed;
     pop.replaceChildren(
-      el('div', { class: 'fr-pop-head meta' }, `dismiss the finding: ${human(f.kind || 'finding')}`),
-      prop ? el('div', { class: 'fr-pop-note meta' }, `proposed by ${prop.by}: ${DISMISS[prop.how] ?? prop.how}, ${prop.reason} · `, el('button', { class: 'btn', onclick: () => (closePop(), decideProposal(prop.key, 'accept')) }, el('kbd', {}, 'a'), ' accept'), ' ', el('button', { class: 'btn', onclick: () => (closePop(), decideProposal(prop.key, 'reject')) }, el('kbd', {}, 'k'), ' keep it')) : null,
+      el('div', { class: 'fr-pop-head meta' }, `dismiss the ${ITEM[what].name}: ${named}`),
+      prop ? el('div', { class: 'fr-pop-note meta' }, `proposed by ${prop.by}: ${DISMISS[prop.how] ?? prop.how}, ${prop.reason} · `, el('button', { class: 'btn', onclick: () => (closePop(), decideProposal(prop.key, 'accept')) }, el('kbd', {}, 'a'), ' accept'), ' ', el('button', { class: 'btn', onclick: () => (closePop(), decideProposal(prop.key, 'reject')) }, el('kbd', {}, 'k'), ' keep it')) : '',
       el('div', { class: 'fr-pop-verdicts' }, el('button', { class: 'btn fr-verdict', dataset: { v: 'wontfix' }, title: 'a deliberate choice not to fix it', onclick: () => choose('wontfix') }, el('kbd', {}, 'w'), " won't fix"), el('button', { class: 'btn fr-verdict', dataset: { v: 'irrelevant' }, title: 'the agent was wrong (also recorded as feedback: wrong)', onclick: () => choose('irrelevant') }, el('kbd', {}, 'n'), ' not relevant')),
       row,
-      el('div', { class: 'meta fr-pop-foot' }, 'It is not shown again; one like it, in a later round, comes folded. Dismissed: in the list, to bring it back.'),
+      el('div', { class: 'meta fr-pop-foot' }, `${what === 'finding' ? 'It is not shown again; one like it, in a later round, comes folded.' : what === 'analysis' ? 'It leaves To check, in later rounds too, while its line reads the same; the note under the line stays.' : 'It is not shown again, in later rounds either, unless it then says something worse.'} Dismissed: in the list, to bring it back.`),
     );
     pop.onkeydown = (e) => {
       e.stopPropagation();
@@ -2569,7 +2594,32 @@ export default function mount(host, atf) {
     pop.tabIndex = -1;
     pop.focus();
   }
-  /** x: the finding at the cursor (its note in the code, or the finding's page) → its index, or null. */
+  /** The entry, when it can be dismissed: flagged, and not dismissed already. */
+  function dismissable(what, i) {
+    if (what === 'analysis') return analysisToCheck().find((x) => x.key === i) ?? null;
+    const x = list(A(), ITEM[what]?.list)[i];
+    return x && !x.$dismissed && ITEM[what].open(x) ? x : null;
+  }
+  /** x: the entry at the cursor (its note in the code, or its page) → {what, i}, or null. page: the page's only (x in the list). */
+  function entryAtCursor(page = false) {
+    const l = page ? null : cursorLine();
+    const note = l && /^(finding|ghost|flag|test):(\d+)/.exec(lineElement(l)?.closest('[data-note]')?.dataset.note ?? '');
+    const at = note ? { what: note[1] === 'flag' ? 'test' : note[1], i: +note[2] } : null;
+    if (at) return dismissable(at.what, at.i) ? at : null;
+    if (!page && (pageOf(sel) || whole)) return null;
+    const p = /^(finding|ghost|contract|test|name|analysis):(.+)$/.exec(sel ?? '');
+    const here = p && { what: p[1], i: p[1] === 'analysis' ? p[2] : +p[2] };
+    return here && dismissable(here.what, here.i) ? here : null;
+  }
+  function dismissAtCursor(page = false) {
+    const x = entryAtCursor(page);
+    if (!x) return atf.toast('x dismisses an entry to check (a finding, a caller, a test…): put the cursor on its note, or open its page');
+    // beside the cursor's line, else the entry's own dismiss button
+    const l = page ? null : cursorLine();
+    const at = (l && lineElement(l)) || detail.querySelector(`[data-note^="${x.what}:${x.i}"] .fr-dismiss-btn`) || [...detail.querySelectorAll('button')].find((b) => b.textContent === 'Dismiss…') || detail;
+    openDismiss(at, x.what, x.i);
+  }
+  /** R: the finding at the cursor (its note in the code, or the finding's page) → its index, or null. */
   function findingAtCursor() {
     const l = cursorLine();
     const node = l && lineElement(l);
@@ -2584,6 +2634,7 @@ export default function mount(host, atf) {
       { class: 'fr-doc' },
       h2(badge({ broken: 'breaks a caller', unclear: 'caller to check', ok: 'caller still fine' }[g.status] ?? 'caller to check', RISK[g.status] ?? 'fr-b-medium'), ' ', where(resOf(g.ref), g.ref)),
       g.found_by ? el('div', { class: 'meta' }, `found by ${g.found_by}`) : null,
+      dismissRow('ghost', i),
       md(g.why),
       el('h3', {}, 'The caller'),
       refBlock(resOf(g.ref), g.ref, { units: true }),
@@ -2597,6 +2648,7 @@ export default function mount(host, atf) {
       'div',
       { class: 'fr-doc' },
       h2(badge('test'), ' ', t.name ?? where(resOf(t.ref), t.ref)),
+      dismissRow('test', i),
       t.group ? el('div', { class: 'meta' }, 'change ', el('a', { class: 'fr-link', href: '#', onclick: (e) => (e.preventDefault(), go('group', t.group)) }, t.group)) : null,
       t.behaviour ? field('behaviour', md(t.behaviour)) : null,
       t.asserts ? field('asserts', md(t.asserts)) : null,
@@ -2627,6 +2679,7 @@ export default function mount(host, atf) {
       'div',
       { class: 'fr-doc' },
       h2(n.name ?? '?', n.kind ? el('span', { class: 'meta' }, `  ${n.kind}`) : null, ' ', n.flag ? badge(n.flag, n.flag === 'ok' ? 'fr-b-low' : 'fr-b-medium') : null),
+      dismissRow('name', i),
       n.note ? md(n.note) : null,
       list(n, 'codebase').length ? field('the codebase says', list(n, 'codebase').map((c) => el('div', {}, el('b', {}, c?.name ?? '?'), ' ', refBlock(resOf(c?.ref), c?.ref, { units: false })))) : null,
       n.ref ? [el('h3', {}, 'Where'), refBlock(resOf(n.ref), n.ref)] : null,
@@ -2641,6 +2694,7 @@ export default function mount(host, atf) {
       'div',
       { class: 'fr-doc' },
       h2(c.name ?? '?', c.kind ? el('span', { class: 'meta' }, `  ${c.kind}`) : null, ' ', c.compatible ? badge(c.compatible === 'yes' ? 'compatible' : c.compatible === 'no' ? 'incompatible' : 'compatible?', RISK[c.compatible]) : null),
+      dismissRow('contract', i),
       fields.length
         ? el('table', { class: 'fr-table' }, el('tr', {}, el('th', {}, 'field'), el('th', {}, 'producer'), el('th', {}, 'consumer'), el('th', {}, '')), fields.map((f) => el('tr', {}, el('td', {}, el('code', {}, f?.name ?? '')), el('td', {}, f?.producer ?? ''), el('td', {}, f?.consumer ?? ''), el('td', {}, f?.note ? md(f.note) : ''))))
         : null,
@@ -3258,7 +3312,7 @@ export default function mount(host, atf) {
     ['D', 'since the last round ended (fr round): only the hunks changed open, the rest folded (Since round n in the bar); D again: everything'],
     ['d', 'on a hunk: compare it with the last round instead of the base, only what changed since (base · round n in its head); again: the round before, … then the base'],
     ['R · x k', 'on a finding whose dismissal the coordinator proposed: accept it (dismissed) · keep it (it is not proposed again); also Dismiss it / Keep it on it'],
-    ['x', 'on a finding (its note, or its page): dismiss it, w won’t fix (a deliberate choice) or n not relevant (the agent was wrong: also feedback), then why; it is not shown again, one like it comes folded. Dismissed, in the list: bring one back'],
+    ['x', 'on an entry to check (a finding, a caller, a contract, a test, a name, an analyser’s error: its note, its page, or in the list): dismiss it, w won’t fix (a deliberate choice) or n not relevant (the agent was wrong: also feedback), then why; it is not shown again, one like it comes folded. Dismissed, in the list: bring one back'],
     ['A', 'ask the agent at the cursor: a line of code, a note, a line of text (shown under its paragraph)'],
     ['p', 'peek at what the cursor’s line points at (a line of code: its whole file); in the peek: n N or 1-9 another place, ⏎ go there, o editor, esc close. A link or a cited place: click it (⌘-click a link: go there)'],
     ['o', 'open the hunk in your editor (atf-web’s terminal panel)'],
@@ -3397,6 +3451,7 @@ export default function mount(host, atf) {
       if (e.key === 'j' || e.key === 'ArrowDown') move(1);
       else if (e.key === 'k' || e.key === 'ArrowUp') move(-1);
       else if (e.key === 'Enter' || e.key === 'l' || e.key === 'ArrowRight') detail.focus();
+      else if (e.key === 'x') dismissAtCursor(true);
       else done = false;
     }
     if (done) e.preventDefault(), e.stopPropagation();
@@ -3442,16 +3497,7 @@ export default function mount(host, atf) {
         if (p) decideProposal(p.key, 'accept');
         else atf.toast('R accepts a dismissal the coordinator proposed: put the cursor on such a finding');
       }
-      else if (e.key === 'x') {
-        const i = findingAtCursor();
-        if (i == null) atf.toast('x dismisses a finding: put the cursor on one (its note, or its page)');
-        else {
-          // beside the cursor's line, else the finding's own dismiss button
-          const l = cursorLine();
-          const at = (l && lineElement(l)) || detail.querySelector(`[data-note^="finding:${i}"] .fr-dismiss-btn`) || [...detail.querySelectorAll('button')].find((b) => b.textContent === 'Dismiss…') || detail;
-          openDismiss(at, i);
-        }
-      }
+      else if (e.key === 'x') dismissAtCursor();
       else if (e.key === 'ArrowLeft') explorer.focus();
       else done = false;
     }

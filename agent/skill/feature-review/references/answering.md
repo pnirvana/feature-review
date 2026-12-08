@@ -109,7 +109,8 @@ EOF
   it will not be fixed, and asks you to drop it: `fr comment` is not the way, nor
   editing `findings`; `fr dismiss <dir> --finding <id|#n> --irrelevant` (or `--wontfix`)
   `--reason '<their reason, in a sentence>'`. It is kept for the reviewer and the next
-  rounds.
+  rounds. A caller, contract, test or name to check the same way: `--finding caller#2`,
+  `contract#1`, `test#3`, `name#1` (its place in its list in the file, from 1).
 - **Changing one:** when the reviewer asks you to change, correct or shorten a comment
   you wrote, replace its text; do not add a second one beside it. When they ask you to
   remove it, delete it. Its id is the one fr printed, else `fr comment <dir> --list`

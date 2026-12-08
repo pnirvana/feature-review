@@ -180,6 +180,12 @@ same `kind` citing overlapping lines, shows folded as "like one you dismissed". 
 dismiss <dir> --list --json` gives the agent the dismissals (reason, the finding, the code
 it cited then); `fr check` warns about a finding like a dismissed one.
 
+The other entries to check can be dismissed too (`what` in the list: `ghost`, `contract`,
+`test`, `name`, `analysis`). They have no id: one is known again by the caller's lines and
+the changed file (`because`), or by its `name`, so keep names as they are when you revise
+the file. It stays hidden, reworded or not, until its `status`, `compatible` or `flags` say
+something worse.
+
 ### design: the design delta (§7)
 
 ```json

@@ -127,8 +127,8 @@ writes the same files as `fr`, so the two agree and you can switch between them.
   (`⌘/`) switches to its source and back; the field remembers which you used. Comments
   written there are kept as Markdown, and `fr` shows them rendered too. **Feedback:** the `!` on a note, a hunk or a
   group (or `!` on the cursor's hunk): helped, missing or wrong, into the log `fr
-  feedback` reads. **Dismissing a finding:** the ✕ on its note, *Dismiss…* on its page,
-  or `x` at the cursor: won't fix or not relevant, then why (see "Dismissing a finding");
+  feedback` reads. **Dismissing a finding**, or anything else under *To check*: the ✕ on
+  its note, *Dismiss…* on its page, or `x` at the cursor or in the list: won't fix or not relevant, then why (see "Dismissing a finding");
   the list's *Dismissed* section has them, with *Show again*. **Threads:** the merge
   requests' discussions with your comments, under their lines (see "Threads and the merge
   requests"): *reply*, *resolve* (*take over and resolve* on someone else's), *reopen*;
@@ -486,7 +486,7 @@ explain what fr has verified.
 | `D` · `d` | since the last round (`fr round` ended it): only the hunks changed since then open, the rest folded · on a hunk: compare it with the last round instead of the base, again: the round before, … the base; see "Rounds of review" |
 | `c` · `R` on a comment or thread | reply · resolve it, or open it again (the owner resolves: on someone else's, `R` twice takes it over); `space` opens a resolved one; see "Threads and the merge requests" |
 | `R` · `x` on a resolution | confirm it · reopen it (then why); again: taken back; see "Rounds of review" |
-| `x` on a finding | dismiss it: `w` won't fix (a deliberate choice) · `n` not relevant (the agent was wrong), then why; see "Dismissing a finding" |
+| `x` on a finding, a caller to check, a test's flag (in the overview: a flagged name or contract) | dismiss it: `w` won't fix (a deliberate choice) · `n` not relevant (the agent was wrong), then why; see "Dismissing a finding" |
 | `R` · `x` `k` on a finding the coordinator proposed to dismiss | accept the proposal (dismissed) · keep the finding (not proposed again); see "The coordinator's first pass" |
 | `o` | open the line in `$EDITOR` |
 | `p` | peek at the code a note points at, in a pane below; see "Peeking at what a note cites" |
@@ -664,6 +664,16 @@ fr dismiss <dir> --undo <id>                                # show it again
 ```
 
 The coordinator or the ask agent can dismiss one on your word the same way.
+
+**The rest of *To check*** is dismissed the same way: a caller to check, a contract, a
+test's flags (all of them; its intent stays), a flagged name, an analyser's error (its
+note stays under the line). These the agent words anew each round, so fr knows one again
+by what it is about: the caller's lines and the changed file it depends on; the
+contract's, the test's or the name's own name; the analyser's rule, message and line of
+code. It stays dismissed in later rounds, reworded or not, until it says something worse
+(a caller that was *unclear* now *breaks*, a test has a new kind of flag) or its line of
+code changes (an analyser's error). On the command line: `--finding caller#2`,
+`contract#1`, `test#3`, `name#1` (its place in its list, from 1).
 
 ### The coordinator's first pass
 

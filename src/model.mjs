@@ -7,7 +7,7 @@ import path from 'node:path';
 import { loadWorkspace } from './workspace.mjs';
 import { readAnnotations, checkAnnotations, unitIds } from './annotations.mjs';
 import { resolutionsOf } from './resolutions.mjs';
-import { readState, withReviewerState, locate, pendingQuestions, explanationId } from './state.mjs';
+import { readState, withReviewerState, locate, pendingQuestions, explanationId, ITEMS, analysisHash } from './state.mjs';
 import { collectCallouts } from './inline.mjs';
 import { changedSince } from './rounds.mjs';
 import { isMe, ownerOf, needsMe, syncStateOf, syncing } from './threads.mjs';
@@ -94,6 +94,16 @@ function reportsOf(ws, r) {
 export function toModel(ws, st, checked, annError = null) {
   const ids = new Map(unitIds(ws).map((u) => [u.unit, u.id]));
   const sig = ws.signals ?? { units: new Map(), files: new Map(), mechanical: new Set() };
+  // an analyser's error the reviewer dismissed: marked with its dismissal's key, and where it is in the list
+  const dismissedAnalysis = new Set((st.dismissed ?? []).filter((d) => d.what === 'analysis').map((d) => d.hash));
+  const analysisAt = new Map();
+  const dismissedSignal = (repo, file, h, s, k) => {
+    if (!dismissedAnalysis.size || s.kind !== 'analysis' || !s.at) return {};
+    const key = analysisHash(repo, file, s, h.lines.find((l) => l[0] === '+' && l[3] === s.at.line)?.[1]);
+    if (!dismissedAnalysis.has(key)) return {};
+    analysisAt.set(key, `analysis:${h.key}:${s.at.line}:${k}`);
+    return { dismissed: key };
+  };
   const files = ws.repos.flatMap((r) =>
     filesInReadingOrder(r, ws.signals).map((f) => ({
       fid: fid(f),
@@ -116,7 +126,7 @@ export function toModel(ws, st, checked, annError = null) {
         oldStart: h.oldStart,
         newStart: h.newStart,
         lines: h.lines,
-        signals: (sig.units.get(h.key) ?? []).map(({ at, ...s }) => ({ ...s, ...(at ? { at } : {}) })),
+        signals: (sig.units.get(h.key) ?? []).map(({ at, ...s }, k) => ({ ...s, ...(at ? { at } : {}), ...dismissedSignal(r.name, f.file, h, { at, ...s }, k) })),
         mechanical: sig.mechanical.has(h.key),
       })),
     })),
@@ -185,9 +195,14 @@ export function toModel(ws, st, checked, annError = null) {
       }),
       waiting: pendingQuestions(st, ann).map((q) => q.id),
       // the findings the reviewer dismissed: i, the finding in ann.findings when it is still there as it was
+      // (what: 'finding' or another entry to check; id: the entry in the browser's list, while there)
       dismissed: (st.dismissed ?? []).map((d) => {
+        if (d.what) {
+          const i = d.what === 'analysis' ? -1 : (ann?.[ITEMS[d.what]?.list] ?? []).findIndex((x) => x?.$dismissed?.key === d.hash);
+          return { key: d.hash, what: d.what, how: d.how, reason: d.reason, at: d.at, finding: d.finding, i: i >= 0 ? i : null, id: i >= 0 ? `${d.what}:${i}` : analysisAt.get(d.hash) ?? null };
+        }
         const i = Array.isArray(ann?.findings) ? ann.findings.findIndex((f) => f?.$dismissed && (f.$dismissed.key === (d.id ?? d.hash))) : -1;
-        return { key: d.id ?? d.hash, how: d.how, reason: d.reason, at: d.at, finding: d.finding, i: i >= 0 ? i : null };
+        return { key: d.id ?? d.hash, how: d.how, reason: d.reason, at: d.at, finding: d.finding, what: 'finding', i: i >= 0 ? i : null, id: i >= 0 ? `finding:${i}` : null };
       }),
     },
     // how each issue of the round before was resolved, as the agent says (src/resolutions.mjs):

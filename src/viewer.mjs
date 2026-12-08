@@ -8,7 +8,7 @@ import { loadWorkspace } from './workspace.mjs';
 import { changedSince, hunkSinceRound } from './rounds.mjs';
 import { resolutionsOf, markResolutions, setVerdict } from './resolutions.mjs';
 import { isMe, ownerOf, statusOf, nameOf, replyTo, editReply, deleteReply, setStatus, takeOver, needsMe } from './threads.mjs';
-import { readState, update, setMarks, addComment, editComment, deleteComment, addQuestion, pendingQuestions, deleteExplanation, deleteQuestion, withReviewerState, setThreads, markDismissed, dismissFinding, DISMISS_HOW, acceptProposal, rejectProposal } from './state.mjs';
+import { readState, update, setMarks, addComment, editComment, deleteComment, addQuestion, pendingQuestions, deleteExplanation, deleteQuestion, withReviewerState, setThreads, markDismissed, dismissItem, toCheck, ITEMS, DISMISS_HOW, acceptProposal, rejectProposal } from './state.mjs';
 import crypto from 'node:crypto';
 import { resolveSection } from './sections.mjs';
 import { sectionRows, buildRows, highlightFiles, fid, unitsOf, readingOrder, groupFoldId, UNGROUPED, LAYERS, proseText } from './rows.mjs';
@@ -53,7 +53,8 @@ const HELP = [
   '                for the next round); again: taken back. On a thread you own, that resolves or reopens it',
   'x               on a finding of the agent\'s: dismiss it, w won\'t fix (a deliberate choice) or n not relevant (the',
   '                agent was wrong: also feedback), then why; it is not shown again, and one like it comes folded',
-  '                (fr dismiss --list shows them, --undo brings one back)',
+  '                (fr dismiss --list shows them, --undo brings one back). Also on a caller to check, a test\'s flag,',
+  '                and in the overview (m) a flagged name or contract: gone until it says something worse',
   'R · x k         on a finding whose dismissal the coordinator proposed: accept it (dismissed) · keep it (why: for',
   '                the coordinator; it is not proposed again); x also offers a (accept)',
   'o               open the line in $EDITOR',
@@ -357,8 +358,8 @@ export async function runViewer({ hlBudget = 40_000, feedbackFile = feedbackPath
     if (ui.dm) {
       const f = ui.dm.f;
       return [
-        [[' dismiss the finding ', 'bold yellow'], [String(f.kind ?? 'finding'), 'bold'], ["   w won't fix (a deliberate choice)   n not relevant (the agent was wrong)", ''], ...(f.$proposed ? [['   a accept the proposal   k keep it', 'cyan']] : []), ['   esc cancel', 'dim']],
-        [[' ', ''], [`│ ${String(f.note ?? '').replace(/\s+/g, ' ').trim()}`, 'gray']],
+        [[` dismiss the ${ITEMS[ui.dm.what]?.name ?? 'finding'} `, 'bold yellow'], [String({ ghost: f.status, test: (f.flags ?? []).map((x) => x?.kind).join(', '), name: f.name, contract: f.name }[ui.dm.what] ?? f.kind ?? ''), 'bold'], ["   w won't fix (a deliberate choice)   n not relevant (the agent was wrong)", ''], ...(f.$proposed ? [['   a accept the proposal   k keep it', 'cyan']] : []), ['   esc cancel', 'dim']],
+        [[' ', ''], [`│ ${String((ui.dm.what === 'ghost' ? f.why : ui.dm.what === 'test' ? f.name : f.note) ?? '').replace(/\s+/g, ' ').trim()}`, 'gray']],
       ];
     }
     if (ui.fb) {
@@ -697,6 +698,12 @@ export async function runViewer({ hlBudget = 40_000, feedbackFile = feedbackPath
     else if (k === 'A') return startAsk();
     else if (k === 'p') return void openPeek();
     else if (k === 'x' && ui.ov.rows[ui.ov.cur]?.del) return deleteAnswer(ui.ov.rows[ui.ov.cur].del, () => ui.cur);
+    else if (k === 'x') {
+      const r = ui.ov.rows[ui.ov.cur];
+      const dm = r && itemOf(r);
+      if (!dm) return flash('x dismisses a flagged name or contract: put the cursor on one', 'yellow');
+      ui.dm = dm;
+    }
     else if (k === 'm' || k === '\x1b') (ui.lastTab = ui.ov.tab), (ui.ov = null);
     else if (k === 'q') return quit();
     else if (k === '?') ui.help = true;
@@ -1179,7 +1186,9 @@ export async function runViewer({ hlBudget = 40_000, feedbackFile = feedbackPath
     const r = ui.rows[ui.cur];
     if (r?.resolution) return verdictAt(r.resolution, 'reopened');
     // on a finding of the agent's (in the diff or under a hunk): dismiss it
-    if (r?.kind === 'note' && r.src && ui.ann?.ann?.findings?.includes(r.src)) return void ((ui.dm = { f: r.src, row: r }), draw());
+    // (or an unchanged caller, a test's flag: the test's flags)
+    const dm = r?.kind === 'note' && itemOf(r);
+    if (dm) return void ((ui.dm = dm), draw());
     if (r?.kind === 'note' && /^(explain|asked):/.test(r.callout ?? '')) return deleteAnswer(r.callout, () => {
       // the cursor goes to the line it was about
       const i = ui.rows.slice(0, ui.cur).findLastIndex((x) => x.hunk === r.hunk && (x.kind === 'code' || x.kind === 'hunk'));
@@ -1335,7 +1344,20 @@ export async function runViewer({ hlBudget = 40_000, feedbackFile = feedbackPath
     } else if (verdict === 'reject') flash('kept: it is not proposed again');
   }
 
-  // ---------- dismissing a finding (discovery §15) ----------
+  // ---------- dismissing a finding, or another entry to check (discovery §15) ----------
+  /** The entry a row is about, when it can be dismissed → {what, f, row}, or null. */
+  function itemOf(row) {
+    const ann = ui.ann?.ann;
+    if (!row?.src || !ann) return null;
+    const lists = { finding: 'findings', ...Object.fromEntries(Object.entries(ITEMS).map(([k, x]) => [k, x.list])) };
+    for (const [what, key] of Object.entries(lists)) {
+      const list = Array.isArray(ann[key]) ? ann[key] : [];
+      // a test's flag, in the code: its test
+      const f = list.includes(row.src) ? row.src : what === 'test' ? list.find((t) => Array.isArray(t?.flags) && t.flags.includes(row.src)) : null;
+      if (f) return toCheck(what, f) && !f.$dismissed ? { what, f, row } : null;
+    }
+    return null;
+  }
   /** After x on a finding: w won't fix, n not relevant, then why; saved in the review state. */
   function dismissKey(k) {
     const how = { w: 'wontfix', 1: 'wontfix', n: 'irrelevant', 2: 'irrelevant' }[k];
@@ -1348,7 +1370,7 @@ export async function runViewer({ hlBudget = 40_000, feedbackFile = feedbackPath
       return ask({ label: 'keep it · why (for the coordinator, optional): ', multiline: false, onSubmit: (why) => decideProposal(row, 'reject', why), onCancel: () => flash('nothing decided', 'dim') });
     }
     if (!how) return;
-    const { f, row } = ui.dm;
+    const { what, f, row } = ui.dm;
     ui.dm = null;
     ask({
       label: `${DISMISS_HOW[how]} · why (a sentence, optional): `,
@@ -1358,10 +1380,12 @@ export async function runViewer({ hlBudget = 40_000, feedbackFile = feedbackPath
         // the cursor goes to the line the finding was under
         const at = ui.rows.slice(0, ui.cur).findLastIndex((x) => x.hunk === row.hunk && (x.kind === 'code' || x.kind === 'hunk'));
         let d = null;
-        keepInPlace(at >= 0 ? at : ui.cur, () => {
-          if (!save((st) => (d = dismissFinding(st, f, how, reason, code)))) return;
+        const change = () => {
+          if (!save((st) => (d = dismissItem(st, what, f, how, reason, code)))) return;
           markDismissed(ui.ann.ann, ui.st);
-        });
+        };
+        if (ui.ov) ovKeep(() => (change(), relayout(), ovLayout())), ovMove(0), draw();
+        else keepInPlace(at >= 0 ? at : ui.cur, change);
         if (!d) return;
         try {
           dismissalFeedback(feedbackFile, d, ui.ws.root);
@@ -1783,10 +1807,10 @@ export async function runViewer({ hlBudget = 40_000, feedbackFile = feedbackPath
       return;
     }
     if (ui.peek) return peekKey(k);
+    if (ui.dm) return dismissKey(k);
     if (ui.ov) return ovKey(k);
     if (ui.layers) return layersKey(k);
     if (ui.fb) return feedbackKey(k);
-    if (ui.dm) return dismissKey(k);
     const half = Math.max(1, Math.floor((H() - 3) / 2));
     const p = ui.pending;
     ui.pending = '';

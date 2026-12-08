@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { loadWorkspace } from '../src/workspace.mjs';
-import { readState, withReviewerState, setThreads, setReview, update, addComment, editComment, deleteComment, commentPlace, questionPlace, locate, dismissFinding, restoreFinding, dismissalOf, DISMISS_HOW, proposeDismissal, acceptProposal, rejectProposal, findingHash } from '../src/state.mjs';
+import { readState, withReviewerState, setThreads, setReview, update, addComment, editComment, deleteComment, commentPlace, questionPlace, locate, dismissFinding, dismissItem, markDismissed, ITEMS, restoreFinding, dismissalOf, DISMISS_HOW, proposeDismissal, acceptProposal, rejectProposal, findingHash } from '../src/state.mjs';
 import { buildRows, highlightFiles } from '../src/rows.mjs';
 import { annotationsPath, readAnnotations, checkAnnotations, unitIds, hunkRange, stamp } from '../src/annotations.mjs';
 import { fit, plain } from '../src/md/term.mjs';
@@ -93,7 +93,8 @@ options:
   --list            with comment: the comments, with their ids, places and authors;
                     with dismiss: the dismissed findings, and whether the file still has them
   --finding F       with dismiss: the finding, by its id, or #n (its place in the
-                    annotation file's findings, from 1)
+                    annotation file's findings, from 1); another entry to check:
+                    caller#n, contract#n, test#n, name#n
   --wontfix         with dismiss: a deliberate choice not to fix it
   --irrelevant      with dismiss: the agent was wrong (also recorded as feedback: wrong)
   --reason R        with dismiss: why, in a sentence
@@ -521,16 +522,22 @@ async function dismiss() {
     return console.log(`rejected: finding ${o.reject} stays${o.reason ? ` (${o.reason})` : ''}`);
   }
   if (o.list) {
+    markDismissed(ann, readState(ws.root));
     const list = (readState(ws.root).dismissed ?? []).map((d) => {
+      // a caller, a contract, a test's flags, a name; an analyser's error (its report is not read here)
+      if (d.what) {
+        const i = d.what === 'analysis' ? -1 : (ann?.[ITEMS[d.what]?.list] ?? []).findIndex((x) => x?.$dismissed?.key === d.hash);
+        return { key: d.hash, what: d.what, how: d.how, reason: d.reason, at: d.at, now: d.what === 'analysis' ? 'from an analyser' : i >= 0 ? 'in the file' : 'gone from the file, or worse now', finding: d.finding, ...(d.code ? { code: d.code } : {}) };
+      }
       // still in the annotation file as it was, or like it, or gone
       const st1 = { dismissed: [d] };
       const i = findings.findIndex((f) => dismissalOf(st1, f)?.exact);
       const j = i >= 0 ? -1 : findings.findIndex((f) => dismissalOf(st1, f));
       const now = i >= 0 ? 'in the file' : j >= 0 ? `like #${j + 1}${findings[j].id ? ` (${findings[j].id})` : ''}` : 'gone from the file';
-      return { key: d.id ?? d.hash, how: d.how, reason: d.reason, at: d.at, now, finding: d.finding, ...(d.code ? { code: d.code } : {}) };
+      return { key: d.id ?? d.hash, what: 'finding', how: d.how, reason: d.reason, at: d.at, now, finding: d.finding, ...(d.code ? { code: d.code } : {}) };
     });
     if (o.json) return console.log(JSON.stringify(list, null, 2));
-    if (!list.length) return console.log('no dismissed findings');
+    if (!list.length) return console.log('nothing dismissed');
     for (const d of list) {
       const r = d.finding?.ref;
       console.log(`${d.key}  ${DISMISS_HOW[d.how]}${d.reason ? `: ${d.reason}` : ''}\n    ${d.finding?.kind ?? 'finding'}${r?.repo ? ` at ${r.repo}/${r.file}${r.lines ? `:${r.side === 'old' ? '-' : ''}${r.lines}` : ''}` : ''}  (${d.now})`);
@@ -541,10 +548,23 @@ async function dismiss() {
     let d;
     update(ws.root, (st) => (d = restoreFinding(st, o.undo)));
     if (!d) throw new Error(`dismiss: no dismissed finding ${o.undo} (fr dismiss --list)`);
-    return console.log(`finding ${o.undo} shown again`);
+    return console.log(`${d.what ? ITEMS[d.what]?.name ?? d.what : 'finding'} ${o.undo} shown again`);
   }
   if (!o.wontfix === !o.irrelevant) throw new Error('dismiss: say how: --wontfix (a deliberate choice) or --irrelevant (the agent was wrong)');
   const how = o.wontfix ? 'wontfix' : 'irrelevant';
+  // another entry to check: caller#2, contract#1, test#3, name#1 (its place in its list, from 1)
+  const it = /^(caller|ghost|contract|test|name)#(\d+)$/.exec(o.finding);
+  if (it) {
+    const what = it[1] === 'caller' ? 'ghost' : it[1];
+    const x = ann?.[ITEMS[what].list]?.[Number(it[2]) - 1];
+    if (!x) throw new Error(`dismiss: no ${o.finding} in the annotation file (${ITEMS[what].list}, from 1)`);
+    if (o.propose) throw new Error('dismiss --propose: findings only');
+    const code = (await checkAnnotations(ann, ws)).refs.get(x.ref)?.code?.slice(0, 40).map((y) => y.s) ?? null;
+    let d;
+    update(ws.root, (st) => (d = dismissItem(st, what, x, how, o.reason ?? '', code)));
+    dismissalFeedback(feedbackPath(process.env, set['feedback.file']), d, ws.root, 'cli');
+    return console.log(`dismissed ${o.finding} (${DISMISS_HOW[how]}${d.reason ? `: ${d.reason}` : ''})${how === 'irrelevant' ? '; recorded as feedback (wrong)' : ''}`);
+  }
   const n = /^#(\d+)$/.exec(o.finding);
   const f = n ? findings[Number(n[1]) - 1] : findings.find((x) => x?.id === o.finding);
   if (!f) throw new Error(`dismiss: no finding ${o.finding} in the annotation file (its id, or #n: its place among the findings, from 1)`);

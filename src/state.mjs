@@ -298,7 +298,7 @@ const overlaps = (a, b) => a && b && a.repo === b.repo && a.file === b.file && a
  * not proof (matching by wording stays rejected, discovery §13).
  */
 export function dismissalOf(st, f) {
-  const list = st?.dismissed ?? [];
+  const list = (st?.dismissed ?? []).filter((d) => !d.what);
   if (!list.length || !f) return null;
   const hash = findingHash(f);
   const exact = list.find((d) => d.hash === hash);
@@ -308,6 +308,102 @@ export function dismissalOf(st, f) {
   return like ? { d: like, exact: false } : null;
 }
 
+// ---------- the other entries to check, dismissed ----------
+// An unchanged caller, a contract, a test's flags, a name, an analyser's error: dismissed as
+// a finding is, in the same list (st.dismissed, with `what`). They have no id and the agent
+// words them anew each round, so one is matched by what it is about: the caller's lines and
+// the changed file, the contract's, test's or name's own name. It stays dismissed until it
+// says something worse than what was dismissed (a caller unclear, now broken; a new flag).
+
+/** what → the list it is in, and what it is called. */
+export const ITEMS = { ghost: { list: 'ghosts', name: 'caller' }, contract: { list: 'contracts', name: 'contract' }, test: { list: 'tests', name: 'test' }, name: { list: 'names', name: 'name' } };
+const WORSE = { unclear: 1, broken: 2, no: 2 };
+const arr = (x) => (Array.isArray(x) ? x : []);
+const sha = (x) => crypto.createHash('sha1').update(JSON.stringify(x)).digest('hex').slice(0, 12);
+const repoOf = (ref) => ref?.repo ?? ref?.path ?? (ref?.hunk ? String(ref.hunk).split(':')[0] : '');
+const flagKinds = (t) => arr(t?.flags).map((f) => String(f?.kind ?? ''));
+
+/** Whether an entry is one to check (the others were looked at and are fine): only those are dismissed. */
+export const toCheck = (what, x) =>
+  Boolean(x && typeof x === 'object') && (what === 'ghost' ? x.status !== 'ok' : what === 'contract' ? x.compatible !== 'yes' : what === 'test' ? arr(x.flags).length > 0 : what === 'name' ? Boolean(x.flag) && x.flag !== 'ok' : what === 'finding');
+
+/** An entry's own text: what a page or a command names it by. */
+export const itemText = (what, x) => String((what === 'finding' ? x?.note : what === 'ghost' ? x?.why : x?.name) ?? '');
+
+/** What an entry is about, as its dismissal keeps it: enough to know it again. */
+function aboutItem(what, x) {
+  if (what === 'ghost') return { ref: x.ref ?? null, because: arr(x.because).map((r) => [repoOf(r), r?.file ?? '']), level: WORSE[x.status] ?? 1 };
+  if (what === 'contract') return { name: String(x.name ?? ''), level: WORSE[x.compatible] ?? 1 };
+  if (what === 'test') return { name: String(x.name ?? ''), repo: repoOf(x.ref), flags: flagKinds(x) };
+  return { name: String(x.name ?? ''), repo: repoOf(x.ref), kind: x.kind ?? null, flag: x.flag };
+}
+const spanOf = (ref) => citedSpan(ref && { ...ref, repo: repoOf(ref) });
+/** Whether an entry is the one dismissed, written again, and says nothing worse. */
+function sameItem(d, x) {
+  const was = d.item;
+  const now = aboutItem(d.what, x);
+  if (d.what === 'ghost') {
+    const sameChange = now.because.some(([r, f]) => was.because.some(([r2, f2]) => r === r2 && (!f || !f2 || f === f2)));
+    return now.level <= was.level && sameChange && Boolean(overlaps(spanOf(was.ref), spanOf(now.ref)));
+  }
+  if (!now.name || now.name !== was.name) return false;
+  if (d.what === 'contract') return now.level <= was.level;
+  if (now.repo !== was.repo) return false;
+  return d.what === 'test' ? now.flags.every((k) => was.flags.includes(k)) : now.kind === was.kind && now.flag === was.flag;
+}
+const itemHash = (what, x) => sha([what, aboutItem(what, x), itemText(what, x)]);
+
+/** Dismiss an entry to check that is no finding (what: ITEMS' keys; x: as in the annotation file). → the record. */
+export function dismissItem(st, what, x, how, reason = '', code = null) {
+  if (what === 'finding') return dismissFinding(st, x, how, reason, code);
+  if (!ITEMS[what]) throw new Error(`dismiss: ${what}: one of finding, ${Object.keys(ITEMS).join(', ')}`);
+  if (!toCheck(what, x)) throw new Error(`dismiss: nothing is flagged on this ${ITEMS[what].name}`);
+  const named = [x.name, what === 'test' ? flagKinds(x).join(', ') : x.note].filter(Boolean).join(': ');
+  return keepItem(st, how, {
+    hash: itemHash(what, x),
+    what,
+    item: aboutItem(what, x),
+    about: `agent:${what}${what === 'ghost' && x.status ? `:${x.status}` : ''}`,
+    finding: { kind: ITEMS[what].name, severity: null, note: what === 'ghost' ? x.why ?? '' : named, ref: x.ref ?? x.producer?.ref ?? null },
+    ...(code ? { code } : {}),
+  }, reason);
+}
+function keepItem(st, how, d, reason) {
+  if (!DISMISS_HOW[how]) throw new Error(`dismiss: ${how}: use ${Object.keys(DISMISS_HOW).join(' or ')}`);
+  const out = { ...d, how, reason: String(reason ?? '').trim(), at: new Date().toISOString(), round: (st.rounds?.length ?? 0) + 1 };
+  st.dismissed = [...(st.dismissed ?? []).filter((x) => x.hash !== d.hash), out];
+  return out;
+}
+
+/** An analyser's issue, known again by its rule, message, file and line of code (not its number: lines move). */
+export const analysisHash = (repo, file, s, code) => sha(['analysis', repo, file, s.label, String(s.text).replace(/\blines? \d+(-\d+)?/gi, 'line'), String(code ?? '').trim()]);
+/** Dismiss an analyser's error (s: the signal, src/signals.mjs; code: the line it is on). → the record. */
+export const dismissAnalysis = (st, repo, file, s, code, how, reason = '') =>
+  keepItem(st, how, { hash: analysisHash(repo, file, s, code), what: 'analysis', about: 'fr:analysis', finding: { kind: `analysis: ${s.label}`, severity: s.severity ?? null, note: s.text, ref: { repo, file, lines: String(s.at.line) } }, ...(code != null ? { code: [code] } : {}) }, reason);
+
+/**
+ * The dismissed among a list's entries → Map entry → dismissal. The entry as it was wins;
+ * only when it is gone, the one entry about the same thing (two: neither, as fr cannot
+ * tell which was meant).
+ */
+export function dismissedItems(st, what, list) {
+  const out = new Map();
+  const open = arr(list).filter((x) => toCheck(what, x));
+  const ds = (st?.dismissed ?? []).filter((d) => d.what === what);
+  if (!ds.length) return out;
+  const gone = [];
+  for (const d of ds) {
+    const same = open.filter((x) => itemHash(what, x) === d.hash);
+    for (const x of same) out.set(x, d);
+    if (!same.length) gone.push(d);
+  }
+  for (const d of gone) {
+    const like = open.filter((x) => !out.has(x) && sameItem(d, x));
+    if (like.length === 1) out.set(like[0], d);
+  }
+  return out;
+}
+
 /** What a view shows of a dismissal: {how, reason, at, key}. */
 export const dismissalShown = (d) => ({ how: d.how, reason: d.reason, at: d.at, key: d.id ?? d.hash, ...(d.proposedBy ? { proposedBy: d.proposedBy } : {}) });
 
@@ -315,10 +411,19 @@ export const dismissalShown = (d) => ({ how: d.how, reason: d.reason, at: d.at, 
  * Marks the annotations' findings with the reviewer's dismissals (ann is changed in
  * place): `$dismissed` on a finding dismissed as it stands (the views leave it out; a link
  * to it still resolves), `$like` on one like a dismissed finding (shown folded, saying so).
+ * The other entries to check (ITEMS): `$dismissed` only.
  */
 export function markDismissed(ann, st) {
-  if (!ann || !Array.isArray(ann.findings)) return ann;
-  for (const f of ann.findings) {
+  if (!ann || typeof ann !== 'object') return ann;
+  for (const [what, { list }] of Object.entries(ITEMS)) {
+    const of = dismissedItems(st, what, ann[list]);
+    for (const x of arr(ann[list])) {
+      if (!x || typeof x !== 'object') continue;
+      delete x.$dismissed;
+      if (of.has(x)) x.$dismissed = dismissalShown(of.get(x));
+    }
+  }
+  for (const f of arr(ann.findings)) {
     if (!f || typeof f !== 'object') continue;
     delete f.$dismissed;
     delete f.$like;

@@ -122,7 +122,11 @@ a line); never imply you ran something you did not.
    not raise one again, nor one like it, unless the code it rests on changed in a way
    that matters; then say in the note what changed since, and quote the reason given. Give every
    finding an `id`, and keep it when you revise the file: fr matches dismissals by it.
-   `fr check` warns about a finding like a dismissed one.
+   `fr check` warns about a finding like a dismissed one. The list also has the callers,
+   contracts, test flags, names and analysers' errors dismissed (`what`): leave those out
+   too. fr hides one written again, however worded, unless its status is worse; when a
+   change since makes a dismissed caller or contract matter again, raise it as a finding
+   at the changed line, saying what changed.
 
 ## Procedure
 

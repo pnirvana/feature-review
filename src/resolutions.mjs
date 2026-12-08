@@ -207,7 +207,7 @@ export function brief(ws, st, { changed, ids, current = [] }) {
     changed: ids.filter((u) => changed.has(u.unit)).map((u) => u.id),
     unchanged: ids.filter((u) => !changed.has(u.unit)).map((u) => u.id),
     findings: roundFindings(ws.root, n).map((f) => ({ id: f.id ?? null, kind: f.kind ?? null, severity: f.severity ?? null, note: f.note ?? '', ref: f.ref ?? null, ...(f.id != null && dismissedIds.has(String(f.id)) ? { dismissed: true } : {}), ...(f.id != null && now.has(String(f.id)) ? { stillListed: true } : {}) })),
-    dismissed: (st.dismissed ?? []).map((d) => ({ id: d.id ?? null, how: d.how, reason: d.reason, finding: d.finding, ...(d.code ? { code: d.code } : {}) })),
+    dismissed: (st.dismissed ?? []).map((d) => ({ what: d.what ?? 'finding', id: d.id ?? null, how: d.how, reason: d.reason, finding: d.finding, ...(d.code ? { code: d.code } : {}) })),
     threads: requestThreads(st).map((c) => ({ id: c.id, author: c.author?.name ?? 'the reviewer', status: statusOf(c), repo: c.repo ?? null, file: c.file ?? null, line: c.line ?? null, text: c.text, replies: (c.replies ?? []).map((x) => ({ author: x.author?.name ?? 'the reviewer', text: x.text })) })),
     verdicts: Object.entries(st.verdicts ?? {}).map(([key, v]) => ({ key, verdict: v.verdict, ...(v.reason ? { reason: v.reason } : {}), round: v.round })),
   };

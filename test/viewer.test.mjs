@@ -366,6 +366,20 @@ test('x on a finding dismisses it: how, then why; it leaves the review, kept in 
   assert.ok(readFeedback(log).entries.some((e) => e.dismissed === 'irrelevant' && e.note === 'negatives cannot reach it' && e.about === 'agent:finding:deleted-check'));
 });
 
+test('x on a caller to check, and on a flagged name in the overview, dismisses it', async () => {
+  const { term, v } = await viewer({ rows: 40, cols: 130 });
+  await term.type('/', ...'CALLER TO CHECK', '\r', '\x1b', 'x');
+  assert.match(term.screen().join('\n'), /dismiss the caller unclear +w won't fix/);
+  await term.type('w', ...'an old checkout', '\r');
+  assert.ok(!v.ui.rows.some((r) => /CALLER TO CHECK/.test(rowText(r))), 'not shown any more');
+  await term.type('m');
+  while (v.ui.ov.tab !== 'names') await term.type('l');
+  await term.type('x', 'w', ...'kept', '\r');
+  assert.ok(v.ui.ov.rows.some((r) => /dismissed · won't fix: kept/.test(rowText(r))));
+  assert.deepEqual(readState(dir).dismissed.filter((d) => d.what).map((d) => [d.what, d.reason]), [['ghost', 'an old checkout'], ['name', 'kept']]);
+  update(dir, (st) => (st.dismissed = st.dismissed.filter((d) => !d.what)));
+});
+
 test('threads in fr: c replies, R resolves (on someone else\'s, twice: taking it over), space opens a resolved one', async () => {
   const { term, v } = await viewer({ rows: 50, cols: 130 });
   const ws = v.ui.ws;

@@ -50,6 +50,7 @@ export function collectCallouts(ws, ann) {
   const list = (k) => (Array.isArray(ann.ann[k]) ? ann.ann[k] : []);
 
   list('ghosts').forEach((g, i) => {
+    if (g?.$dismissed) return void inlined.add(g); // by the reviewer: not shown
     const b = (Array.isArray(g?.because) ? g.because : []).map(res).find(inChange);
     if (!b) return;
     inlined.add(g);
@@ -73,6 +74,7 @@ export function collectCallouts(ws, ann) {
 
   list('tests').forEach((t, i) =>
     (Array.isArray(t?.flags) ? t.flags : []).forEach((f, j) => {
+      if (t.$dismissed) return void inlined.add(f); // the test's flags; its intent stays
       const r = (Array.isArray(f?.refs) ? f.refs : []).map(res).find(inChange);
       if (!r) return;
       inlined.add(f);

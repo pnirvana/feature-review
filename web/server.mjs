@@ -9,7 +9,7 @@ import { STATE_DIR, parsePatch } from '../src/workspace.mjs';
 import { hunkSinceRound } from '../src/rounds.mjs';
 import { resolutionsOf, setVerdict } from '../src/resolutions.mjs';
 import crypto from 'node:crypto';
-import { readState, update, setMarks, addComment, editComment, deleteComment, addQuestion, deleteQuestion, deleteExplanation, explanationId, dismissFinding, restoreFinding, DISMISS_HOW, acceptProposal, rejectProposal } from '../src/state.mjs';
+import { readState, update, setMarks, addComment, editComment, deleteComment, addQuestion, deleteQuestion, deleteExplanation, explanationId, dismissItem, dismissAnalysis, toCheck, itemText, ITEMS, restoreFinding, DISMISS_HOW, acceptProposal, rejectProposal } from '../src/state.mjs';
 import { readAnnotations } from '../src/annotations.mjs';
 import { isMe, replyTo, editReply, deleteReply, setStatus, takeOver } from '../src/threads.mjs';
 import { askSession, sessionFile, placeText } from '../src/agent.mjs';
@@ -324,21 +324,37 @@ export default function routes(atf, { feedbackFile: givenFile = null } = {}) {
       return change(root, (st) => deleteExplanation(st, e));
     },
     /**
-     * POST dismiss {root, i, note, how, reason?}: the finding at i in the annotation file
-     * (its note as the page showed it: the file may have changed meanwhile) dismissed for
-     * the reviewer, won't fix or not relevant (that also as feedback: wrong).
+     * POST dismiss {root, what?, i, note, how, reason?}: the finding (or what: ghost,
+     * contract, test, name) at i in the annotation file (note: its text as the page showed
+     * it, state.mjs itemText: the file may have changed meanwhile) dismissed for the
+     * reviewer, won't fix or not relevant (that also as feedback: wrong). what 'analysis':
+     * an analyser's error, {hunk, i: its place among the hunk's signals}.
      */
-    'POST dismiss': (q, { root, i, note, how, reason } = {}) => {
+    'POST dismiss': (q, { root, what = 'finding', hunk, i, note, how, reason } = {}) => {
       const dir = reviewDir(root);
       if (!DISMISS_HOW[how]) throw bad(`how: one of ${Object.keys(DISMISS_HOW).join(', ')}`);
       // the review as the page has it (its citations resolved: the code the finding cites), else the file
       const shown = changes.get(dir)?.checked;
-      const list = shown?.ann?.findings ?? readAnnotations(dir).ann?.findings ?? [];
-      const f = Number.isInteger(i) ? list[i] : null;
-      if (!f || String(f.note ?? '') !== String(note ?? '')) throw bad('no such finding (the annotations changed meanwhile? reload)');
-      const code = shown?.refs?.get(f.ref)?.code?.slice(0, 40).map((x) => x.s) ?? null;
+      const why = typeof reason === 'string' ? reason.slice(0, 2000) : '';
+      let dismissIt;
+      if (what === 'analysis') {
+        const ws = changes.get(dir)?.ws;
+        const s = Number.isInteger(i) ? ws?.signals?.units?.get(hunk)?.[i] : null;
+        if (s?.kind !== 'analysis' || !s.at || s.text !== note) throw bad('no such issue (the code or the report changed meanwhile? reload)');
+        const [f, h] = ws.repos.flatMap((r) => r.files.flatMap((x) => x.hunks.map((y) => [x, y]))).find(([, y]) => y.key === hunk);
+        dismissIt = (st) => dismissAnalysis(st, f.repo, f.file, s, h.lines.find((l) => l[0] === '+' && l[3] === s.at.line)?.[1], how, why);
+      } else {
+        if (what !== 'finding' && !Object.hasOwn(ITEMS, what)) throw bad('what: finding, analysis, ' + Object.keys(ITEMS).join(', '));
+        const key = what === 'finding' ? 'findings' : ITEMS[what].list;
+        const list = shown?.ann?.[key] ?? readAnnotations(dir).ann?.[key] ?? [];
+        const f = Number.isInteger(i) ? list[i] : null;
+        if (!f || itemText(what, f) !== String(note ?? '')) throw bad(`no such ${what === 'finding' ? what : ITEMS[what].name} (the annotations changed meanwhile? reload)`);
+        if (!toCheck(what, f)) throw bad('nothing is flagged on it');
+        const code = shown?.refs?.get(f.ref)?.code?.slice(0, 40).map((x) => x.s) ?? null;
+        dismissIt = (st) => dismissItem(st, what, f, how, why, code);
+      }
       let d;
-      const out = change(root, (st) => void (d = dismissFinding(st, f, how, typeof reason === 'string' ? reason.slice(0, 2000) : '', code)));
+      const out = change(root, (st) => void (d = dismissIt(st)));
       try {
         dismissalFeedback(feedbackFile(), d, dir, 'web');
       } catch (e) {
@@ -372,9 +388,9 @@ export default function routes(atf, { feedbackFile: givenFile = null } = {}) {
         }
       return { ...out, ...(d ? { key: d.id ?? d.hash } : {}) };
     },
-    /** POST dismiss-undo {root, key}: a dismissed finding shown again. */
+    /** POST dismiss-undo {root, key}: a dismissed finding (or other entry) shown again. */
     'POST dismiss-undo': (q, { root, key } = {}) => change(root, (st) => {
-      if (!restoreFinding(st, str(key, 'key'))) throw bad('no such dismissed finding');
+      if (!restoreFinding(st, str(key, 'key'))) throw bad('no such dismissed entry');
     }),
     /**
      * POST feedback {root, verdict, note?, target: {about, text, repo?, file?, hunk?, group?,

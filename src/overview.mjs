@@ -8,6 +8,7 @@ import { renderBlock } from './md/render.mjs';
 import { parseDoc } from './md/parse.mjs';
 import { codeView } from './md/render.mjs';
 import { pad, plain, restyle } from './md/term.mjs';
+import { DISMISS_HOW } from './state.mjs';
 
 export const TABS = [
   { id: 'design', title: 'Design', count: (a) => (Array.isArray(a.design) ? a.design.length : 0) },
@@ -159,13 +160,16 @@ function design(ctx) {
   return rows;
 }
 
+/** A name or a contract the reviewer dismissed (x): said beside it. */
+const dismissedText = (d) => `dismissed · ${DISMISS_HOW[d.how] ?? d.how}${d.reason ? `: ${d.reason}` : ''}`;
 const NAME_FLAG = { ok: 'risklow', technical: 'riskmedium', 'differs-from-codebase': 'riskmedium', 'inconsistent-across-services': 'riskhigh' };
 
 function names(ctx) {
   const list = Array.isArray(ctx.ann.names) ? ctx.ann.names : [];
   if (!list.length) return empty('names list');
   // flagged names first, side by side; "ok" ones after
-  const order = [...list].sort((a, b) => (a?.flag === 'ok') - (b?.flag === 'ok'));
+  const settled = (n) => n?.flag === 'ok' || Boolean(n?.$dismissed);
+  const order = [...list].sort((a, b) => settled(a) - settled(b));
   const w = Math.min(28, Math.max(...order.map((n) => String(n?.name ?? '').length)));
   const rows = [];
   order.forEach((n, i) => {
@@ -179,7 +183,7 @@ function names(ctx) {
         ['  ', ''],
         [String(n?.kind ?? '').padEnd(10), 'dim'],
         ['  ', ''],
-        ...(n?.flag ? [badge(n.flag, NAME_FLAG[n.flag] ?? 'riskmedium')] : []),
+        ...(n?.$dismissed ? [[dismissedText(n.$dismissed), 'dim']] : n?.flag ? [badge(n.flag, NAME_FLAG[n.flag] ?? 'riskmedium')] : []),
       ],
     });
     if (n?.ref) rows.push(...refRows(ctx, n.ref, { indent: 3 }));
@@ -197,7 +201,7 @@ function contracts(ctx) {
   list.forEach((c, i) => {
     if (i) rows.push(spacer(), spacer());
     const from = rows.length;
-    rows.push(heading([[' ', ''], [String(c?.name ?? '?'), 'bold'], ['   ', ''], ...(c?.kind ? [[c.kind, 'dim'], ['   ', '']] : []), ['backward compatible ', ''], ...(c?.compatible ? [badge(c.compatible, BADGE[c.compatible] ?? 'riskmedium')] : [])], ctx.width));
+    rows.push(heading([[' ', ''], [String(c?.name ?? '?'), 'bold'], ['   ', ''], ...(c?.kind ? [[c.kind, 'dim'], ['   ', '']] : []), ['backward compatible ', ''], ...(c?.compatible ? [badge(c.compatible, c.$dismissed ? 'risklow' : BADGE[c.compatible] ?? 'riskmedium')] : []), ...(c?.$dismissed ? [['   ', ''], [dismissedText(c.$dismissed), 'dim']] : [])], ctx.width));
     if (c?.producer?.ref) rows.push(...refRows(ctx, c.producer.ref, { label: 'producer' }));
     const fields = Array.isArray(c?.fields) ? c.fields : [];
     if (fields.length) {
