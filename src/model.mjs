@@ -91,6 +91,12 @@ function reportsOf(ws, r) {
   return { reports: reps.length, newest: reps.length ? Math.max(...reps.map((x) => x.mtime)) : null };
 }
 
+/** A comment or thread, as the page shows it: where it is now, what it needs from the reviewer, how it stands against GitLab. */
+export function commentShown(c, st, ws, sync = syncing(st)) {
+  const loc = locate(c, ws);
+  return { ...c, loc: loc ? { side: loc.side, line: loc.line, outdated: loc.outdated, moved: Boolean(loc.moved), ...(loc.mr ? { mr: true } : {}) } : null, $needs: needsMe(c, st.gitlabUser ?? null), $sync: syncStateOf(c, sync), $mine: isMe(c.author), $owner: isMe(ownerOf(c)) ? null : ownerOf(c).name, replies: (c.replies ?? []).map((r) => ({ ...r, $mine: isMe(r.author), $sync: isMe(r.author) && sync && (c.links ?? []).length ? syncStateOf({ ...r, links: r.link ? [r.link] : [] }, true) : null })) };
+}
+
 export function toModel(ws, st, checked, annError = null) {
   const ids = new Map(unitIds(ws).map((u) => [u.unit, u.id]));
   const sig = ws.signals ?? { units: new Map(), files: new Map(), mechanical: new Set() };
@@ -180,10 +186,7 @@ export function toModel(ws, st, checked, annError = null) {
       marks: Object.keys(st.marks ?? {}),
       // the reviewer's comments and the merge requests' threads (src/threads.mjs): where each
       // is now, what it needs from the reviewer, how it stands against GitLab
-      comments: (st.comments ?? []).map((c) => {
-        const loc = locate(c, ws);
-        return { ...c, loc: loc ? { side: loc.side, line: loc.line, outdated: loc.outdated, moved: Boolean(loc.moved), ...(loc.mr ? { mr: true } : {}) } : null, $needs: needsMe(c, st.gitlabUser ?? null), $sync: syncStateOf(c, sync), $mine: isMe(c.author), $owner: isMe(ownerOf(c)) ? null : ownerOf(c).name, replies: (c.replies ?? []).map((r) => ({ ...r, $mine: isMe(r.author), $sync: isMe(r.author) && sync && (c.links ?? []).length ? syncStateOf({ ...r, links: r.link ? [r.link] : [] }, true) : null })) };
-      }),
+      comments: (st.comments ?? []).map((c) => commentShown(c, st, ws, sync)),
       syncing: sync,
       // the rounds of review ended (src/rounds.mjs), each with the hunks changed since it ended
       rounds: (st.rounds ?? []).map((r) => ({ n: r.n, at: r.at, ...(r.note ? { note: r.note } : {}), changed: [...(changedSince(ws, st, r.n) ?? [])], repos: r.repos.map(({ name, head, snapshot: s, error }) => ({ name, head, snapshot: s, ...(error ? { error } : {}) })) })),

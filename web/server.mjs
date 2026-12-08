@@ -3,7 +3,7 @@
 // (atf.project throws for any other).
 import fs from 'node:fs';
 import path from 'node:path';
-import { loadReview } from '../src/model.mjs';
+import { loadReview, commentShown } from '../src/model.mjs';
 import { peekLines, targetsFor, targetText } from '../src/peek.mjs';
 import { STATE_DIR, parsePatch } from '../src/workspace.mjs';
 import { hunkSinceRound } from '../src/rounds.mjs';
@@ -168,14 +168,20 @@ export default function routes(atf, { feedbackFile: givenFile = null } = {}) {
     /**
      * POST resolution-verdict {root, key, verdict, reason}: the reviewer's verdict on the
      * agent's resolution of an earlier finding or thread (src/resolutions.mjs): 'confirmed',
-     * 'reopened' (reason: why not), null (taken back).
+     * 'reopened' (reason: why not), null (taken back). → a thread's also as it now shows
+     * ({comment}), so the page need not read the review again.
      */
     'POST resolution-verdict': (q, { root, key, verdict, reason } = {}) => {
       const dir = reviewDir(root);
       const { ann } = readAnnotations(dir);
       const x = resolutionsOf(ann, readState(dir), dir).find((y) => y.key === key);
       if (!x) throw bad('no such resolution (the annotations changed meanwhile? reload)');
-      return change(root, (st) => void wrap(() => setVerdict(st, x.r, verdict ?? null, typeof reason === 'string' ? reason.slice(0, 2000) : '')));
+      const ws = changes.get(dir)?.ws;
+      return change(root, (st) => {
+        wrap(() => setVerdict(st, x.r, verdict ?? null, typeof reason === 'string' ? reason.slice(0, 2000) : ''));
+        const c = x.kind === 'thread' && ws ? (st.comments ?? []).find((y) => y.id === x.id) : null;
+        return c ? { comment: commentShown(c, st, ws) } : {};
+      });
     },
     /** POST thread-take {root, id}: the reviewer takes over a thread someone else started (resolves it from then on). */
     'POST thread-take': (q, { root, id } = {}) => change(root, (st) => void wrap(() => takeOver(st, str(id, 'id')))),

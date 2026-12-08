@@ -175,3 +175,18 @@ test('the web: the resolutions in the model; the verdict', async () => {
   m = (await r['GET review']({ root: known.root })).model;
   assert.equal(m.resolutions[0].verdict, null);
 });
+
+test("the web: a verdict on a thread's resolution answers with the thread as it now shows", async () => {
+  const before = fs.readFileSync(ANN(), 'utf8');
+  const ann = JSON.parse(before);
+  ann.resolutions = [...(ann.resolutions ?? []), { thread, state: 'resolved', how: 'Renamed.' }].filter((x, i, l) => l.findIndex((y) => y.thread === x.thread && y.finding === x.finding) === i);
+  write(ann);
+  const known = { root: path.join(dir, '.atf'), dir };
+  const r = routes({ projects: () => [known], project: () => known, log: () => {} }, { feedbackFile: path.join(top, 'fb.jsonl') });
+  await r['GET review']({ root: known.root });
+  const out = await r['POST resolution-verdict']({}, { root: known.root, key: `thread:${thread}`, verdict: 'confirmed' });
+  assert.deepEqual([out.comment.id, out.comment.status], [thread, 'resolved']);
+  const { model } = await r['GET review']({ root: known.root });
+  assert.deepEqual(JSON.parse(JSON.stringify(out.comment)), JSON.parse(JSON.stringify(model.state.comments.find((c) => c.id === thread))));
+  write(JSON.parse(before));
+});

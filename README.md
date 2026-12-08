@@ -634,7 +634,8 @@ each and give your verdict:
   how it was resolved. One partly or not resolved stays, its resolution under it.
 - A thread's resolution shows under the thread.
 - `R` confirms one, `x` reopens it (why, in a sentence: the next round reads it); again,
-  taken back. In the browser: Confirm, Reopen. On a thread of yours, confirming resolves
+  taken back. In the browser: Confirm, Reopen; on its page, the next one still to decide
+  is then selected. On a thread of yours, confirming resolves
   it (sent to GitLab once you confirm, as any resolved state) and reopening opens it again.
 - The summary counts the resolutions to confirm. They stay in fr: never posted.
 

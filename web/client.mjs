@@ -503,7 +503,7 @@ export default function mount(host, atf) {
     const progress = (units) => ({ units, done: units.filter(marked).length });
     out.push({ id: 's:overview', title: 'Overview', items: [{ id: 'overview', label: a.intent ? 'Intent and how it works' : 'The change' }] });
     // how each issue of the round before was resolved, as the agent says: what waits for the reviewer's verdict first
-    const rs = [...(m.resolutions ?? [])].sort((x, y) => Boolean(x.verdict) - Boolean(y.verdict));
+    const rs = resolutionsInOrder();
     if (rs.length) out.push({ id: 's:resolved', title: `Resolved since round ${Math.max(...rs.map((x) => x.round))}`, items: rs.map((x) => ({ id: `resolution:${x.key}`, label: resolutionLabel(x), tip: `${RESOLUTION_STATE[x.state] ?? x.state}: ${firstLine(x.how, 300)}`, attn: x.verdict ? 'low' : 'medium', rating: badge(RESOLUTION_STATE[x.state] ?? x.state, RESOLUTION_CLASS[x.state]), badges: [badge(x.kind), x.verdict ? badge(x.verdict.verdict, x.verdict.verdict === 'confirmed' ? 'fr-b-low' : 'fr-b-high') : badge('to confirm', 'fr-b-medium')] })) });
     // the design delta: the map before the slices
     out.push({ id: 's:design', title: 'Design', items: list(a, 'design').map((d, i) => ({ id: `design:${i}`, label: d?.type ?? '?', attn: list(d, 'signals').length ? 'medium' : 'low', badges: [d?.change && badge(d.change), ...list(d, 'signals').slice(0, 1).map((s) => badge(s?.kind, 'fr-b-medium'))] })) });
@@ -1523,6 +1523,43 @@ export default function mount(host, atf) {
   const RESOLUTION_CLASS = { resolved: 'fr-b-low', partly: 'fr-b-medium', not: 'fr-b-high', obsolete: 'fr-b-info' };
   const resolutionOfFinding = (i) => (M().resolutions ?? []).find((x) => x.kind === 'finding' && x.current && x.findingIndex === i) ?? null;
   const resolutionOfThread = (id) => (M().resolutions ?? []).find((x) => x.kind === 'thread' && x.id === id) ?? null;
+  /** As the list has them: what waits for the reviewer's verdict first. */
+  const resolutionsInOrder = () => [...(M().resolutions ?? [])].sort((x, y) => Boolean(x.verdict) - Boolean(y.verdict));
+  /**
+   * The reviewer's verdict on a resolution (null: taken back): shown at once, then written
+   * (reading the whole review again for it takes seconds when it is large). Decided on its
+   * page, the next one still to decide is selected: the one after it, else the first.
+   */
+  async function decideResolution(key, v, reason = '') {
+    const waiting = resolutionsInOrder().filter((x) => !x.verdict || x.key === key);
+    const x = (M().resolutions ?? []).find((y) => y.key === key);
+    if (!x) return;
+    const why = reason.trim();
+    x.verdict = v ? { verdict: v, ...(why ? { reason: why } : {}) } : null;
+    const at = waiting.indexOf(x);
+    const next = v && !whole && sel === `resolution:${key}` ? (waiting[at + 1] ?? waiting[0]) : null;
+    if (next && next !== x) select(`resolution:${next.key}`);
+    else showResolution(x);
+    detail.focus({ preventScroll: true }); // (the button that had it is gone)
+    const r = await post('resolution-verdict', { key, verdict: v, reason }, { reload: false });
+    if (!r) return load(); // what the file says
+    // a thread of the reviewer's: resolved with it, or open again
+    const c = r.comment && M()?.state.comments.find((y) => y.id === r.comment.id);
+    if (c) Object.assign(c, r.comment), showResolution((M().resolutions ?? []).find((y) => y.key === key));
+  }
+  /** A resolution (and its thread) brought up to date where it shows, and the list. */
+  function showResolution(x) {
+    if (!x) return;
+    const c = x.kind === 'thread' ? M().state.comments.find((y) => y.id === x.id) : null;
+    if (c)
+      for (const b of detail.querySelectorAll(`[data-comment="${CSS.escape(c.id)}"]`)) {
+        const now = commentView(c);
+        if (sel === `resolution:${x.key}` && !whole) now.classList.remove('fr-folded');
+        b.replaceWith(now);
+      }
+    else for (const b of detail.querySelectorAll(`[data-resolution="${CSS.escape(x.key)}"]`)) b.replaceWith(resolutionBox(x, { head: Boolean(b.querySelector(':scope > .fr-callout-head')) }));
+    drawExplorer();
+  }
   function resolutionLabel(x) {
     if (x.kind === 'finding') return firstLine(x.finding?.note) || human(x.finding?.kind ?? x.id);
     const c = M().state.comments.find((y) => y.id === x.id);
@@ -1535,7 +1572,7 @@ export default function mount(host, atf) {
   function resolutionBox(x, { head = true } = {}) {
     if (!x) return null;
     const ra = A().resolutions?.[x.i] ?? {};
-    const verdict = (v, reason = '') => post('resolution-verdict', { key: x.key, verdict: v, reason });
+    const verdict = (v, reason = '') => decideResolution(x.key, v, reason);
     const bar = el('div', { class: 'fr-res-verdict' });
     const v = x.verdict;
     if (v) bar.append(el('b', { class: v.verdict === 'confirmed' ? 'fr-res-ok' : 'fr-res-no' }, v.verdict === 'confirmed' ? '✓ You confirmed it' : '✗ You reopened it'), v.reason ? ` · ${v.reason}` : '', el('span', { class: 'fr-grow' }), el('button', { class: 'btn', onclick: () => verdict(null) }, 'Take back'));
