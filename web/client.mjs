@@ -119,31 +119,162 @@ export default function mount(host, atf) {
   }
 
   // ---------- frame ----------
-  // the plan picker: the browser's own list, under a face of ours (one line, cut off with …, ▼)
-  const picker = el('select', { class: 'fr-picker-select', 'aria-label': 'The plan whose review is shown', onchange: () => (picker.value === ADD ? ((picker.value = cur?.id ?? ''), syncPicker(), openAdd()) : (syncPicker(), choose(picker.value))) });
+  // the review picker: the open plans as a tree, each with its reviews (a popup of ours)
   const pickerLabel = el('span', { class: 'fr-picker-label' });
-  const pickerBox = el('span', { class: 'fr-picker' }, pickerLabel, el('span', { class: 'fr-caret', 'aria-hidden': 'true' }, '▼'), picker);
+  const pickerBox = el(
+    'button',
+    {
+      class: 'fr-picker',
+      type: 'button',
+      'aria-haspopup': 'listbox',
+      'aria-expanded': 'false',
+      onclick: () => (rpop ? closePicker() : openPicker()),
+      onkeydown: (e) => (e.key === 'ArrowDown' || e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), openPicker()),
+    },
+    pickerLabel,
+    el('span', { class: 'fr-caret', 'aria-hidden': 'true' }, '▼'),
+  );
+  const KIND = { project: 'plan', task: 'task', artifact: 'recorded', folder: 'folder', added: 'added' };
+  const KIND_TIP = {
+    project: 'the plan’s project folder',
+    task: 'the directory of one of the plan’s tasks',
+    artifact: 'recorded by one of the plan’s tasks (atf artifact)',
+    folder: 'a folder of the project no task claims',
+    added: 'added by you',
+  };
+  /** The plan shown, and which of its reviews (when it has several, or the review is not its folder's). */
   function syncPicker() {
-    const o = picker.selectedOptions[0];
-    const c = choices.find((x) => x.id === picker.value);
-    const multi = plans.some((p) => p.reviews.length > 1);
-    pickerLabel.textContent = c && multi ? `${c.title} › ${o?.textContent ?? ''}` : (o?.textContent ?? 'no open plan');
-    const about = 'The review shown: its plan, and which of its reviews (the project folder, a task’s, one added)';
-    pickerBox.title = c ? [c.title, c.dir ?? c.r?.dir ?? '', c.r?.how === 'added' ? ADDED_TIP : '', '', about].filter((x, i) => x || i > 2).join('\n') : about;
-    btnUnadd.hidden = cur?.how !== 'added';
+    const c = choices.find((x) => x.id === cur?.id);
+    const several = (plans.find((p) => p.key === c?.key)?.reviews.length ?? 0) > 1;
+    pickerLabel.replaceChildren(
+      ...(c
+        ? [el('span', { class: 'fr-picker-plan' }, c.title), ...(c.r && (several || c.r.where) ? [el('span', { class: 'fr-picker-sep', 'aria-hidden': 'true' }, '›'), el('span', { class: 'fr-picker-rev' }, whereText(c.r))] : [])]
+        : [plansKnown ? (plans.length ? 'choose a review' : 'no open plan') : 'looking for reviews…']),
+    );
+    pickerBox.title = c?.dir ? `${c.title}\n${c.dir}${c.r?.how === 'added' ? `\n\n${ADDED_TIP}` : ''}\n\nThe review shown: click for the plans and their reviews` : 'The plans and their reviews';
   }
-  const ADD = '\u0001add';
+  let rpop = null; // the picker's popup while open: {box, list, filter, rows: [{el, run}], i}
+  function openPicker() {
+    if (rpop) return;
+    const filter = el('input', { class: 'fr-rp-filter', type: 'search', placeholder: 'Filter: plan, folder, task', 'data-vi': 'off', spellcheck: 'false', 'aria-label': 'Filter the reviews' });
+    const list = el('div', { class: 'fr-rp-list', role: 'listbox', 'aria-label': 'The plans and their reviews' });
+    const box = el('div', { class: 'fr-rp', role: 'dialog', 'aria-label': 'Choose a review' }, el('div', { class: 'fr-rp-head' }, filter), list);
+    rpop = { box, list, filter, rows: [], i: 0 };
+    filter.addEventListener('input', () => fillPicker());
+    filter.addEventListener('keydown', pickerKey);
+    const b = pickerBox.getBoundingClientRect();
+    const r = root.getBoundingClientRect();
+    box.style.left = `${Math.max(8, b.left - r.left)}px`;
+    box.style.top = `${b.bottom - r.top + 4}px`;
+    box.style.width = `${Math.min(640, r.width - Math.max(8, b.left - r.left) - 12)}px`;
+    root.append(box);
+    fillPicker();
+    pickerBox.setAttribute('aria-expanded', 'true');
+    document.addEventListener('mousedown', outsidePicker, true);
+    filter.focus();
+    rpop.rows[rpop.i]?.el.scrollIntoView({ block: 'nearest' });
+  }
+  function closePicker(refocus = false) {
+    if (!rpop) return;
+    rpop.box.remove();
+    rpop = null;
+    pickerBox.setAttribute('aria-expanded', 'false');
+    document.removeEventListener('mousedown', outsidePicker, true);
+    if (refocus) pickerBox.focus();
+  }
+  const outsidePicker = (e) => rpop && !rpop.box.contains(e.target) && !pickerBox.contains(e.target) && closePicker();
+  function pickerKey(e) {
+    if (!rpop) return;
+    const move = (d) => (e.preventDefault(), (rpop.i = (rpop.i + d + rpop.rows.length) % rpop.rows.length), hilite(true));
+    if (e.key === 'ArrowDown') move(1);
+    else if (e.key === 'ArrowUp') move(-1);
+    else if (e.key === 'Enter') (e.preventDefault(), rpop.rows[rpop.i]?.run());
+    else if (e.key === 'Escape') (e.preventDefault(), e.stopPropagation(), closePicker(true));
+    else if (e.key === 'Tab') closePicker();
+  }
+  function hilite(scroll = false) {
+    rpop.rows.forEach((r, i) => r.el.classList.toggle('fr-rp-active', i === rpop.i));
+    if (scroll) rpop.rows[rpop.i]?.el.scrollIntoView({ block: 'nearest' });
+  }
+  /** The tree: each plan (its project folder dimmed), its reviews under it; the filter's words all in a row. */
+  function fillPicker() {
+    const words = rpop.filter.value.toLowerCase().split(/\s+/).filter(Boolean);
+    const match = (t) => words.every((w) => t.toLowerCase().includes(w));
+    rpop.rows = [];
+    const out = [];
+    for (const p of plans) {
+      const head = `${p.title} ${p.project?.dir ?? ''}`;
+      const mine = choices.filter((c) => c.key === p.key && match(`${head} ${c.r ? `${whereText(c.r)} ${aboutText(c.r)} ${KIND[c.r.how]} ${c.dir}` : ''}`));
+      if (!mine.length) continue;
+      const n = p.reviews.length;
+      out.push(
+        el(
+          'div',
+          { class: 'fr-rp-plan', title: p.project?.dir ?? '' },
+          el('span', { class: 'fr-rp-plan-title' }, p.title),
+          el('span', { class: 'fr-rp-plan-dir' }, tail(p.project?.dir ?? '')),
+          n ? el('span', { class: 'fr-rp-count' }, `${n} review${n === 1 ? '' : 's'}`) : null,
+        ),
+      );
+      const group = el('div', { class: 'fr-rp-group', role: 'group', 'aria-label': p.title });
+      for (const c of mine) {
+        if (!c.dir) {
+          group.append(el('div', { class: 'fr-rp-none' }, 'no review yet: ', el('code', {}, 'fr hunks <dir>'), ', or the prep agent'));
+          continue;
+        }
+        const on = c.id === cur?.id;
+        const i = rpop.rows.length;
+        const row = el(
+          'div',
+          { class: `fr-rp-row${on ? ' fr-on' : ''}`, role: 'option', 'aria-selected': String(on), title: `${c.dir}\n${KIND_TIP[c.r.how]}${c.r.how === 'added' ? `\n\n${ADDED_TIP}` : ''}` },
+          el('span', { class: `fr-rp-kind fr-rp-k-${c.r.how}` }, KIND[c.r.how]),
+          el('span', { class: 'fr-rp-main' }, el('span', { class: `fr-rp-where${c.r.where === '' ? ' fr-rp-plain' : ''}` }, whereText(c.r)), aboutText(c.r) ? el('span', { class: 'fr-rp-about' }, aboutText(c.r)) : null),
+          el('span', { class: 'fr-rp-date' }, day(c.r.at)),
+          c.r.how === 'added' ? el('button', { class: 'fr-rp-x', type: 'button', title: 'Remove from the list (the folder stays as it is)', 'aria-label': 'Remove from the list', onclick: (e) => (e.stopPropagation(), unadd(c)) }, '×') : null,
+        );
+        row.addEventListener('click', () => pickReview(c));
+        row.addEventListener('mousemove', () => rpop && rpop.i !== i && ((rpop.i = i), hilite()));
+        rpop.rows.push({ el: row, run: () => pickReview(c) });
+        group.append(row);
+      }
+      out.push(group);
+    }
+    if (!out.length) out.push(el('div', { class: 'fr-rp-empty' }, words.length ? 'nothing matches' : 'no open plan'));
+    const add = el(
+      'div',
+      { class: 'fr-rp-row fr-rp-add', role: 'option', title: 'A review the coordinator put elsewhere, or made without recording it (in your home folder)' },
+      el('span', { class: 'fr-rp-kind fr-rp-k-plus' }, '+'),
+      el('span', { class: 'fr-rp-main' }, el('span', { class: 'fr-rp-where' }, 'Open another folder…'), el('span', { class: 'fr-rp-about' }, 'a review elsewhere, or one no task recorded')),
+    );
+    const i = rpop.rows.length;
+    const runAdd = () => (closePicker(), openAdd());
+    add.addEventListener('click', runAdd);
+    add.addEventListener('mousemove', () => rpop && rpop.i !== i && ((rpop.i = i), hilite()));
+    rpop.rows.push({ el: add, run: runAdd });
+    rpop.list.replaceChildren(...out, plans.length ? el('div', { class: 'fr-rp-foot' }, add) : null);
+    const at = rpop.rows.findIndex((r) => r.el.classList.contains('fr-on'));
+    rpop.i = words.length || at < 0 ? 0 : at;
+    hilite();
+  }
+  function pickReview(c) {
+    closePicker(true);
+    if (c.id !== cur?.id) choose(c.id);
+  }
+  /** A folder's last two parts (the whole: its tooltip). */
+  const tail = (d) => {
+    const parts = d.split('/').filter(Boolean);
+    return parts.length > 2 ? `…/${parts.slice(-2).join('/')}` : d;
+  };
   const ADDED_TIP = 'Added by you: the plan’s coordinator does not know this review. To make it the plan’s, a task records it: atf artifact <task> <dir>/.feature-review/annotations.json';
   const choiceId = (key, dir) => `${key}\u0000${dir ?? ''}`;
   const day = (t) => (t ? new Date(t).toLocaleDateString(undefined, { day: 'numeric', month: 'short' }) : '');
-  /** A review as the picker lists it: where it is, what it is about (its task, or how it got there), when it was prepared. */
-  function reviewText(r) {
-    // outside the project: its last two folders (the whole path: the option's tooltip)
+  /** Where a review is, as the picker shows it: in the project, its path there; outside it, its last two folders (the whole: the tooltip). */
+  function whereText(r) {
     const parts = r.where.split('/');
-    const where = r.where === '' ? 'the plan’s folder' : (r.where.startsWith('/') || r.where.startsWith('~/')) && parts.length > 3 ? `${parts[0] || ''}/…/${parts.slice(-2).join('/')}` : r.where;
-    const about = r.task ? `${r.task.id} ${r.task.title}${r.task.holder ? ` · ${String(r.task.holder).split('@')[0]}` : ''}` : r.how === 'added' ? 'added by you' : r.where === '' ? '' : 'no task';
-    return [where, about, day(r.at)].filter(Boolean).join(' · ');
+    return r.where === '' ? 'the plan’s folder' : (r.where.startsWith('/') || r.where.startsWith('~/')) && parts.length > 3 ? `${parts[0] || ''}/…/${parts.slice(-2).join('/')}` : r.where;
   }
+  /** What a review is about: its task (and, in a team's plan, who holds it). */
+  const aboutText = (r) => (r.task ? `${r.task.id} ${r.task.title}${r.task.holder ? ` · ${String(r.task.holder).split('@')[0]}` : ''}` : '');
   // another folder: a row under the bar (the plan shown's project, or the first plan's)
   const addInput = el('input', { class: 'fr-add-input', type: 'text', placeholder: '~/path/to/the/feature  (a folder with .feature-review/annotations.json)', spellcheck: 'false', 'aria-label': 'A folder with a review' });
   const addFor = el('b', {});
@@ -191,16 +322,17 @@ export default function mount(host, atf) {
       addMsg.textContent = e.message;
     }
   }
-  async function unadd() {
-    if (cur?.how !== 'added') return;
+  /** A folder added by hand, taken off the list (c: its choice). */
+  async function unadd(c) {
+    if (c?.r?.how !== 'added') return;
     try {
-      await atf.fetch('review-remove', { root: cur.root, dir: cur.review });
+      await atf.fetch('review-remove', { root: c.root, dir: c.dir });
       const by = store.get('reviewOf', {});
-      delete by[cur.key];
+      if (by[c.key] === c.dir) delete by[c.key];
       store.set('reviewOf', by);
-      store.set('review', null);
-      cur = null;
+      if (cur?.id === c.id) (store.set('review', null), (cur = null));
       await refreshPlans();
+      if (rpop) fillPicker();
       atf.toast('taken off the list (the folder is as it was)');
     } catch (e) {
       atf.toast(e.message, true);
@@ -240,7 +372,6 @@ export default function mount(host, atf) {
     ['Side by side', 'The base on the left, the change on the right (s)', () => layout === 'split', () => toggleLayout()],
   ]);
   const btnNext = el('button', { class: 'btn', title: 'The next hunk not reviewed, in reading order (u)', onclick: () => nextUnreviewed() }, 'Next not reviewed');
-  const btnUnadd = el('button', { class: 'btn', hidden: true, title: 'Take this folder off the plan’s list of reviews (the folder stays as it is)', onclick: () => unadd() }, 'Remove from list');
   const btnReload = el('button', { class: 'btn', title: 'Read the change and the annotations again (r)', onclick: () => load(true) }, 'Reload');
   const btnSearch = el('button', { class: 'btn', title: 'Search the whole review: the code, the notes, the findings, the comments, the answers (S)', onclick: () => openSearch() }, 'Search');
   // since the last round of review ended (src/rounds.mjs): there once a round was ended
@@ -267,7 +398,7 @@ export default function mount(host, atf) {
   // back and forward: where the reader was before a jump (an entry picked, a link, ⏎ in the peek, u)
   const btnBack = el('button', { class: 'btn fr-nav', title: 'Back: where you were before the last jump (ctrl-o, the mouse’s back button)', disabled: true, onclick: () => navBack() }, '←');
   const btnFwd = el('button', { class: 'btn fr-nav', title: 'Forward (ctrl-i, the mouse’s forward button)', disabled: true, onclick: () => navForward() }, '→');
-  const bar = el('div', { class: 'fr-bar' }, el('span', { class: 'fr-navs' }, btnBack, btnFwd), pickerBox, btnUnadd, title, roundChip, status, el('span', { class: 'fr-grow' }), btnSearch, btnSince, btnNext, layersSlot, btnLayout, btnWhole, btnReload);
+  const bar = el('div', { class: 'fr-bar' }, el('span', { class: 'fr-navs' }, btnBack, btnFwd), pickerBox, title, roundChip, status, el('span', { class: 'fr-grow' }), btnSearch, btnSince, btnNext, layersSlot, btnLayout, btnWhole, btnReload);
   const explorer = el('nav', { class: 'fr-explorer', tabindex: '0' });
   const detail = el('main', { class: 'fr-detail', tabindex: '0' });
   const help = el('div', { class: 'fr-help', hidden: true });
@@ -309,21 +440,8 @@ export default function mount(host, atf) {
     };
     const lastPlan = store.get('plan', null);
     const pick = (cur && avail.find((c) => c.id === cur.id && c.dir)) ?? avail.find((c) => c.id === store.get('review', null) && c.dir) ?? (lastPlan && ofPlan(lastPlan)?.dir ? ofPlan(lastPlan) : null) ?? avail.find((c) => c.dir && c === ofPlan(c.key)) ?? avail[0] ?? null;
-    const multi = plans.some((p) => p.reviews.length > 1);
-    const option = (c) =>
-      c.dir
-        ? el('option', { value: c.id, title: c.dir }, multi ? reviewText(c.r) : `${c.title}${c.r.where ? ` · ${c.r.where}` : ''}`)
-        : el('option', { value: c.id, disabled: true, title: plans.find((p) => p.key === c.key)?.project?.dir ?? '' }, multi ? 'no review' : `${c.title} (no review)`);
-    picker.replaceChildren(
-      ...(plans.length ? [] : [el('option', { value: '' }, 'no open plan')]),
-      ...plans.flatMap((p) => {
-        const opts = choices.filter((c) => c.key === p.key).map(option);
-        return multi ? [el('optgroup', { label: p.title }, opts)] : opts;
-      }),
-      ...(plans.length ? [el('option', { value: ADD, title: 'A review the coordinator put elsewhere, or made without recording it (in your home folder)' }, 'Open another folder…')] : []),
-    );
-    if (pick) picker.value = pick.id;
     syncPicker();
+    if (rpop) fillPicker();
     if ((pick?.id ?? null) !== (cur?.id ?? null)) await choose(pick?.id ?? null);
     else if (!cur) draw();
   }
@@ -331,7 +449,6 @@ export default function mount(host, atf) {
   async function choose(key) {
     const c = choices.find((x) => x.id === key) ?? null;
     cur = c ? { id: c.id, key: c.key, root: c.root, title: c.title, review: c.dir, how: c.r?.how ?? null } : null;
-    if (c) picker.value = c.id;
     syncPicker();
     data = null;
     stamp = null;

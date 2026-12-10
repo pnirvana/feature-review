@@ -38,9 +38,11 @@ popovers and the mouse.
    folders added by hand (fr's config folder, `web-reviews.json`, per project; in the home
    folder only). A folder is listed once (by its real path); one a task claims belongs to
    that task's plan, the rest to every plan of the project. Each request names the review
-   by its folder, and the server reads only one of that list. The picker groups them by
-   plan when a plan has several (where, its task, who holds it in a team's plan, when it
-   was prepared), and follows the plan in focus (`F`), on the review last opened there.
+   by its folder, and the server reads only one of that list. The picker is a popup of
+   fr's own (not the browser's select): the plans as headings (their project folder
+   dimmed), each plan's reviews indented under a guide line, one row each (its kind, where,
+   its task and who holds it in a team's plan, when it was prepared), a filter, the keys.
+   It follows the plan in focus (`F`), on the review last opened there.
    A plan without one is listed greyed, with how to make one (`fr hunks`, the prep
    agent). A review added by hand is one the coordinator does not know: said in the
    picker's tooltip, with how to record it. Its agent (`A`) starts in the home folder,

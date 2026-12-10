@@ -133,7 +133,15 @@ export function resolver(ws) {
     let repoName = ref.repo ?? null;
     if (ref.path) {
       // code outside the feature: another checkout
-      const dir = path.resolve(ws.root, ref.path);
+      // (the feature opened through a link: `..` also from where the link points, as the agent saw it there)
+      let dir = path.resolve(ws.root, ref.path);
+      if (!fs.existsSync(dir) && !path.isAbsolute(ref.path)) {
+        let real = null;
+        try {
+          real = fs.realpathSync(ws.root);
+        } catch {}
+        if (real && fs.existsSync(path.resolve(real, ref.path))) dir = path.resolve(real, ref.path);
+      }
       if (!fs.existsSync(dir)) return { ok: false, error: `path ${ref.path} does not exist` };
       const rev = side === 'old' ? (ref.rev ?? 'HEAD') : (ref.rev ?? null);
       text = await readText(`${dir}\0${rev}\0${ref.file}`, () => textOf(dir, rev, ref.file));

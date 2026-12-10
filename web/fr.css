@@ -8,11 +8,48 @@
 .fr-seg-btn:hover { background: var(--hover); color: var(--fg); }
 .fr-seg-btn.fr-on { background: var(--sel); color: var(--fg); font-weight: 600; cursor: default; }
 /* the plan picker: one line (a long title cut off, whole in its tooltip), the browser's list on click */
-.fr-picker { position: relative; flex: 0 1 auto; display: inline-flex; align-items: center; gap: 6px; min-width: 110px; max-width: 300px; background: var(--surface0); color: var(--fg); border: 1px solid var(--line); border-radius: var(--radius); padding: 3px 8px; font-size: 12.5px; cursor: pointer; }
+.fr-picker { position: relative; flex: 0 1 auto; display: inline-flex; align-items: center; gap: 6px; min-width: 110px; max-width: 420px; background: var(--surface0); color: var(--fg); border: 1px solid var(--line); border-radius: var(--radius); padding: 3px 8px; font: inherit; font-size: 12.5px; cursor: pointer; text-align: left; }
 .fr-picker:hover { background: var(--hover); }
-.fr-picker:focus-within { border-color: var(--accent); }
+.fr-picker:focus-visible, .fr-picker[aria-expanded="true"] { border-color: var(--accent); outline: none; }
 .fr-picker-label { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.fr-picker-select { position: absolute; inset: 0; width: 100%; opacity: 0; cursor: pointer; font: inherit; }
+.fr-picker-sep { margin: 0 5px; color: var(--fg-dim); }
+.fr-picker-rev { font-family: var(--mono); font-size: 12px; color: var(--subtext0); }
+
+/* the review picker's popup: plans as headings, their reviews indented under a guide line */
+.fr-rp { position: absolute; z-index: 30; display: grid; grid-template-rows: auto minmax(0, 1fr); max-height: min(70vh, 560px); background: var(--bg); color: var(--fg); border: 1px solid var(--line); border-radius: calc(var(--radius) + 2px); box-shadow: 0 10px 28px rgb(0 0 0 / .28); overflow: hidden; font-size: 12.5px; }
+.fr-rp-head { padding: 8px; border-bottom: 1px solid var(--line); background: var(--bg-side); }
+.fr-rp-filter { width: 100%; box-sizing: border-box; font: inherit; padding: 4px 8px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg); color: var(--fg); outline: none; }
+.fr-rp-filter:focus { border-color: var(--accent); }
+.fr-rp-list { overflow-y: auto; padding: 4px 0 0; overscroll-behavior: contain; }
+.fr-rp-plan { display: flex; align-items: baseline; gap: 8px; padding: 8px 12px 3px; min-width: 0; }
+.fr-rp-plan-title { font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.fr-rp-plan-dir { font-family: var(--mono); font-size: 11px; color: var(--fg-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 1; }
+.fr-rp-count { font-size: 11px; color: var(--fg-dim); white-space: nowrap; }
+.fr-rp-group { margin: 0 8px 4px 18px; padding-left: 8px; border-left: 1px solid var(--line); }
+.fr-rp-row { display: grid; grid-template-columns: 80px minmax(0, 1fr) auto auto; align-items: center; gap: 8px; padding: 4px 8px; border-radius: var(--radius); cursor: pointer; position: relative; }
+.fr-rp-row.fr-rp-active { background: var(--hover); }
+.fr-rp-row.fr-on { background: var(--sel); }
+.fr-rp-row.fr-on::before { content: ''; position: absolute; left: -10px; top: 4px; bottom: 4px; width: 3px; border-radius: 2px; background: var(--accent); }
+.fr-rp-kind { justify-self: start; font-size: 10px; font-weight: 700; letter-spacing: .4px; text-transform: uppercase; padding: 1px 5px; border-radius: 3px; border: 1px solid currentColor; line-height: 1.3; opacity: .9; }
+.fr-rp-k-project { color: var(--mauve, var(--accent)); }
+.fr-rp-k-task { color: var(--teal); }
+.fr-rp-k-artifact { color: var(--blue); }
+.fr-rp-k-folder { color: var(--subtext0); }
+.fr-rp-k-added { color: var(--peach); }
+.fr-rp-k-plus { color: var(--accent); border-style: dashed; text-align: center; min-width: 14px; }
+.fr-rp-main { display: flex; flex-direction: column; min-width: 0; }
+.fr-rp-where { font-family: var(--mono); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fr-rp-about { font-size: 11.5px; color: var(--subtext0); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fr-rp-date { font-size: 11px; color: var(--fg-dim); white-space: nowrap; }
+.fr-rp-x { font: inherit; font-size: 14px; line-height: 1; padding: 0 5px; border: 0; border-radius: var(--radius); background: transparent; color: var(--fg-dim); cursor: pointer; visibility: hidden; }
+.fr-rp-row:hover .fr-rp-x, .fr-rp-row.fr-rp-active .fr-rp-x { visibility: visible; }
+.fr-rp-x:hover { color: var(--red); background: var(--surface0); }
+.fr-rp-none { padding: 4px 8px; font-size: 11.5px; font-style: italic; color: var(--fg-dim); }
+.fr-rp-none code { font-style: normal; font-family: var(--mono); }
+.fr-rp-empty { padding: 14px 12px; color: var(--fg-dim); }
+.fr-rp-foot { position: sticky; bottom: 0; margin-top: 4px; padding: 4px 8px; border-top: 1px solid var(--line); background: var(--bg); }
+.fr-rp-add .fr-rp-where, .fr-rp-where.fr-rp-plain { font-family: var(--ui); font-size: 12.5px; }
+.fr-rp-where.fr-rp-plain { color: var(--subtext1, var(--fg)); }
 /* the bar: its buttons keep their size; the picker and the review's name give way */
 .fr-bar > :not(.fr-picker, .fr-title, .fr-status, .fr-grow) { flex-shrink: 0; }
 .fr-round { font-size: 12px; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--line); color: var(--fg-dim); white-space: nowrap; }

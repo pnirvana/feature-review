@@ -271,6 +271,15 @@ test('citations: hunk ids, ranges on either side, unchanged code, other checkout
   assert.deepEqual([yml.ok, yml.units.length], [true, 1]);
   const other = await resolve({ path: '../remotes/refund-service-seed', file: 'src/main/java/shop/refund/Legacy.java', lines: '4' });
   assert.deepEqual([other.ok, other.external, other.code[0].s.trim()], [true, true, '// old refund path']);
+  // the feature opened through a link elsewhere (a plan's project pointing at it): `..` from where the link points too
+  const link = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'fr-link-')), 'review');
+  fs.symlinkSync(dir, link);
+  try {
+    const viaLink = await resolver(await loadWorkspace(link)).resolve({ path: '../remotes/refund-service-seed', file: 'src/main/java/shop/refund/Legacy.java', lines: '4' });
+    assert.deepEqual([viaLink.ok, viaLink.code?.[0].s.trim()], [true, '// old refund path']);
+  } finally {
+    fs.rmSync(path.dirname(link), { recursive: true, force: true }); // (the link and its folder, not the sample)
+  }
   for (const [ref, msg] of [
     [{ hunk: 'gateway:H9' }, /no hunk gateway:H9/],
     [{ repo: 'nope', file: 'x', lines: '1' }, /no worktree "nope"/],
