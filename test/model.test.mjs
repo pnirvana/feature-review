@@ -74,6 +74,21 @@ test('the server part: only the folders of projects ATF knows', async () => {
   assert.throws(() => r['GET stamp']({ root: '/etc/.atf' }), /unknown project/);
 });
 
+test('the server part: a review in a folder of the project (the feature beside the plan\'s documents)', async () => {
+  const proj = fs.mkdtempSync(path.join(top, 'proj-'));
+  fs.mkdirSync(path.join(proj, 'docs'));
+  fs.symlinkSync(dir, path.join(proj, 'review'));
+  const known = { root: path.join(proj, '.atf'), dir: proj };
+  const r = routes({ projects: () => [known], project: () => known, log: () => {} });
+  assert.deepEqual(await r['GET reviews'](), { [known.root]: true });
+  const got = await r['GET review']({ root: known.root });
+  assert.equal(got.dir, path.join(proj, 'review'));
+  assert.equal(got.model.name, 'review'); // (named after its folder)
+  fs.unlinkSync(path.join(proj, 'review')); // (the link, not the sample)
+  assert.deepEqual(await r['GET reviews'](), { [known.root]: false });
+  assert.deepEqual(await r['GET review']({ root: known.root }), { none: true, dir: proj });
+});
+
 test('the server part writes what fr writes: marks, comments, feedback; nothing for a folder without a review', async () => {
   const known = { root: path.join(dir, '.atf'), dir };
   const feedbackFile = path.join(top, 'feedback.jsonl');

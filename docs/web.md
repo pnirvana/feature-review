@@ -30,7 +30,9 @@ popovers and the mouse.
    waits).
 3. **The review is chosen by plan.** A plan records its project folder: the feature's
    folder, with one worktree per service, which is what `fr <dir>` takes. The workspace
-   lists the open plans whose folder has a review (`.feature-review/annotations.json`), and
+   lists the open plans whose folder has a review (`.feature-review/annotations.json`, in
+   the folder or in a folder of it: the feature beside the plan's documents; several: the
+   one annotated last), and
    follows the plan in focus (`F`). A plan without one is listed greyed, with how to make
    one (`fr hunks`, the prep agent). Two plans on one folder share its review: the review
    belongs to the folder.

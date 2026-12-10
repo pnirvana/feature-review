@@ -1,5 +1,5 @@
 // The feature-review workspace, server part (docs/web.md): a plan's review, read with fr's
-// own modules from the plan's project folder. Only known projects' folders are read
+// own modules from the plan's project folder (or a folder in it). Only known projects' folders are read
 // (atf.project throws for any other).
 import fs from 'node:fs';
 import path from 'node:path';
@@ -17,6 +17,20 @@ import { loadConfig } from '../src/config.mjs';
 import { recordFeedback, feedbackPath, VERDICTS, dismissalFeedback } from '../src/feedback.mjs';
 
 const has = (dir) => fs.existsSync(path.join(dir, STATE_DIR, 'annotations.json'));
+/**
+ * The review in a project's folder: the folder itself, else one of its folders (the feature
+ * beside the plan's documents: ATF's New plan makes a project folder per plan); several:
+ * the one annotated last. null: none.
+ */
+export function reviewIn(dir) {
+  if (has(dir)) return dir;
+  let names = [];
+  try {
+    names = fs.readdirSync(dir).filter((n) => !n.startsWith('.') && n !== 'node_modules'); // (has() checks: a folder, or a link to one)
+  } catch {}
+  const found = names.map((n) => path.join(dir, n)).filter(has);
+  return found.sort((a, b) => mtime(path.join(b, STATE_DIR, 'annotations.json')) - mtime(path.join(a, STATE_DIR, 'annotations.json')))[0] ?? null;
+}
 const mtime = (p) => {
   try {
     return fs.statSync(p).mtimeMs;
@@ -103,11 +117,12 @@ export default function routes(atf, { feedbackFile: givenFile = null } = {}) {
   };
   const peekSets = new Map(); // id → [target]: the places a peek lists (the page asks for each by its number)
   const feedbackFile = () => givenFile ?? feedbackPath(process.env, settings()['feedback.file'] || ''); // (each time: it can change in the settings dialog)
-  /** A project's review folder, checked: atf.project throws for an unknown root. */
+  /** A project's review folder (reviewIn), checked: atf.project throws for an unknown root. */
   const reviewDir = (root) => {
     const { dir } = atf.project(root);
-    if (!has(dir)) throw bad(`${dir} has no review`);
-    return dir;
+    const r = reviewIn(dir);
+    if (!r) throw bad(`${dir} has no review`);
+    return r;
   };
   const stampOf = (dir) => {
     const d = path.join(dir, STATE_DIR);
@@ -122,11 +137,12 @@ export default function routes(atf, { feedbackFile: givenFile = null } = {}) {
   };
   return {
     /** GET reviews: which projects have a review ({root: true|false}). */
-    'GET reviews': () => Object.fromEntries(atf.projects().map((p) => [p.root, has(p.dir)])),
+    'GET reviews': () => Object.fromEntries(atf.projects().map((p) => [p.root, Boolean(reviewIn(p.dir))])),
     /** GET review?root: the review of that project's folder (src/model.mjs). */
     'GET review': async ({ root }) => {
-      const { dir } = atf.project(root);
-      if (!has(dir)) return { none: true, dir };
+      const { dir: proj } = atf.project(root);
+      const dir = reviewIn(proj);
+      if (!dir) return { none: true, dir: proj };
       try {
         const { ws, checked, model } = await loadReview(dir);
         changes.set(dir, { ws, checked });
@@ -153,7 +169,7 @@ export default function routes(atf, { feedbackFile: givenFile = null } = {}) {
       throw bad(`no hunk ${unit} in the change`);
     },
     /** GET stamp?root: changes when the annotations or the reviewer's state change (the page then reloads). */
-    'GET stamp': ({ root }) => ({ stamp: stampOf(atf.project(root).dir) }),
+    'GET stamp': ({ root }) => ({ stamp: stampOf(reviewIn(atf.project(root).dir) ?? atf.project(root).dir) }),
     /** POST mark {root, units, on}: these hunks (or whole files) reviewed, or not. */
     'POST mark': (q, { root, units, on } = {}) => {
       if (!Array.isArray(units) || !units.length || units.some((u) => typeof u !== 'string' || !/^[0-9a-f]{16}$/.test(u))) throw bad('units: hunk keys');

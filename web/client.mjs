@@ -3164,7 +3164,7 @@ export default function mount(host, atf) {
     }
     if (data.none || data.error) {
       explorer.replaceChildren();
-      detail.replaceChildren(el('div', { class: 'fr-empty-state' }, el('h2', {}, data.error ? 'Could not read the review' : 'No review here'), el('p', { class: data.error ? 'err' : 'meta' }, data.error ?? `${data.dir} has no .feature-review/annotations.json.`)));
+      detail.replaceChildren(el('div', { class: 'fr-empty-state' }, el('h2', {}, data.error ? 'Could not read the review' : 'No review here'), el('p', { class: data.error ? 'err' : 'meta' }, data.error ?? `${data.dir} has no .feature-review/annotations.json, nor has a folder in it.`)));
       return;
     }
     const m = data.model;
