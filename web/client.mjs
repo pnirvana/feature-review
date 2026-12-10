@@ -390,6 +390,8 @@ export default function mount(host, atf) {
       'div',
       { class: `fr-rp-frow${isReview ? ' fr-rp-isrev' : ''}`, role: 'treeitem', 'aria-expanded': isReview || self ? null : String(open), style: `padding-left:${8 + depth * 16}px`, title: p },
       el('span', { class: 'fr-rp-tw', 'aria-hidden': 'true' }, isReview || self ? '' : open ? '▾' : '▸'),
+      // (the symbol font atf-web's terminals and Files use: a folder, open or closed)
+      el('span', { class: `fr-rp-ic${isReview ? ' fr-rp-ic-rev' : ''}`, 'aria-hidden': 'true' }, open ? '\ue5fe' : '\ue5ff'),
       el('span', { class: 'fr-rp-nm' }, self ? `${name}  (this folder)` : name),
       isReview ? el('span', { class: 'fr-rp-kind fr-rp-k-review' }, 'review') : inside ? el('span', { class: 'fr-rp-inside' }, `${inside} review${inside === 1 ? '' : 's'} inside`) : null,
       isReview ? el('span', { class: 'fr-rp-date' }, day(review)) : null,

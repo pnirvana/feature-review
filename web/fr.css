@@ -72,6 +72,10 @@
 .fr-rp-frow.fr-rp-active { background: var(--hover); }
 .fr-rp-tree:focus .fr-rp-frow.fr-rp-active { box-shadow: inset 2px 0 0 var(--accent); }
 .fr-rp-tw { width: 10px; flex: none; color: var(--fg-dim); font-size: 10px; }
+/* the folders' icons, as in atf-web's Files: a soft blue; one with a review green */
+.fr-rp-ic { font-family: 'Symbols Nerd Font Mono'; font-size: 13px; width: 14px; text-align: center; flex: none; color: color-mix(in srgb, var(--blue) 75%, var(--overlay1, var(--fg-dim))); }
+.fr-rp-frow.fr-rp-active .fr-rp-ic { color: var(--blue); }
+.fr-rp-ic.fr-rp-ic-rev, .fr-rp-frow.fr-rp-active .fr-rp-ic.fr-rp-ic-rev { color: var(--green); }
 .fr-rp-nm { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .fr-rp-isrev .fr-rp-nm { font-weight: 600; }
 .fr-rp-k-review { color: var(--green); margin-left: 6px; }
