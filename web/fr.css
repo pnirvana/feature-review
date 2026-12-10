@@ -1,6 +1,6 @@
 /* The feature-review workspace (docs/web.md). Colours from atf-web's theme variables only,
    so every theme (light and dark) reads well. Classes start with fr-. */
-.fr-root { position: absolute; inset: 0; display: grid; grid-template-rows: auto auto minmax(0, 1fr); background: var(--bg); color: var(--fg); font-family: var(--ui); font-size: 13.5px; }
+.fr-root { position: absolute; inset: 0; display: grid; grid-template-rows: auto auto auto minmax(0, 1fr); background: var(--bg); color: var(--fg); font-family: var(--ui); font-size: 13.5px; }
 .fr-bar { display: flex; align-items: center; gap: 10px; padding: 6px 12px; border-bottom: 1px solid var(--line); background: var(--bg-side); min-width: 0; }
 .fr-seg { display: inline-flex; border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
 .fr-seg-btn { font: inherit; font-size: 12.5px; padding: 3px 10px; border: 0; background: transparent; color: var(--subtext0); cursor: pointer; }
@@ -331,8 +331,14 @@ tr.fr-above > td { padding: 0; }
 .fr-find { flex-basis: 100%; display: flex; align-items: center; gap: 8px; margin: 4px -10px -4px; padding: 5px 10px; background: color-mix(in srgb, var(--accent) 12%, var(--surface0)); border-top: 1px solid var(--accent); }
 .fr-find[hidden] { display: none; }
 .fr-root > .fr-bar { grid-row: 1; }
-.fr-root > .fr-find-row { grid-row: 2; padding: 0 10px; border-bottom: 1px solid var(--line); background: var(--bg-side); }
-.fr-root > .fr-panes { grid-row: 3; }
+/* another folder (the picker's last entry): a path, Open */
+.fr-root > .fr-add-row { grid-row: 2; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 6px 12px; border-bottom: 1px solid var(--line); background: var(--bg-side); font-size: 12.5px; }
+.fr-add-row[hidden] { display: none; }
+.fr-add-input { flex: 1 1 320px; min-width: 160px; font: 12.5px var(--mono); padding: 3px 7px; border: 1px solid var(--accent); border-radius: var(--radius); background: var(--bg); color: var(--fg); outline: none; }
+.fr-add-msg { flex-basis: 100%; overflow-wrap: anywhere; }
+.fr-add-msg:empty { display: none; }
+.fr-root > .fr-find-row { grid-row: 3; padding: 0 10px; border-bottom: 1px solid var(--line); background: var(--bg-side); }
+.fr-root > .fr-panes { grid-row: 4; }
 .fr-find-row[hidden] { display: none; }
 .fr-find-row > .fr-find { margin: 0 -10px; border-top: 0; }
 .fr-find-where { font-family: var(--mono); }

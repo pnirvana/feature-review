@@ -91,10 +91,18 @@ one can no longer be started as a given agent or with a given model.
 The same review in atf-web, ATF's web UI, as a tab of its own (**Review**). It reads and
 writes the same files as `fr`, so the two agree and you can switch between them.
 
-- **By plan:** the review of the plan's project folder (the feature's folder). The
-  picker lists the open plans; a plan without a review is greyed. It follows the plan in
-  focus (`F`). Each review is back where you left it after a reload of the page: the
-  entry, the whole review or not, the scroll and the cursor (kept in this browser).
+- **By plan, and which of its reviews:** a plan can have several. The picker lists, under
+  each open plan: the review in its project folder (the feature's folder); each of its
+  tasks' directories with one (ATF's task directories: `<project>/T3-cancellation`); a
+  review one of its tasks recorded (`atf artifact <task> <dir>/.feature-review/annotations.json`),
+  wherever it is; the project's other folders with one. Each says where it is, its task
+  (and, in a team's plan, who holds it) and when it was prepared. A plan without a review
+  is greyed. **Open another folder…** (the last entry) adds a review the coordinator put
+  elsewhere or did not record, in your home folder: kept for the project, marked *added by
+  you* (the coordinator does not know it), and taken off the list again with *Remove from
+  list* (the folder stays). The picker follows the plan in focus (`F`), showing the review
+  you last opened there. Each review is back where you left it after a reload of the
+  page: the entry, the whole review or not, the scroll and the cursor (kept in this browser).
 - **An explorer and a detail:** on the left the review as a list: overview, design,
   changes; **to check**, everything flagged as one list, the most attention first
   (findings, incompatible contracts, callers to check, test flags, names); rollout,

@@ -85,9 +85,10 @@ const HUNK_ID = /(?<![\w/.:-])([A-Za-z0-9][\w.-]*):H(\d+)(?![\w-])/g;
 export default function mount(host, atf) {
   css();
   // ---------- state ----------
-  let plans = []; // open plans: {key, id, title, root, review}
+  let plans = []; // open plans: {key, id, title, root, project, reviews: [the server's (GET reviews)]}
+  let choices = []; // what the picker offers: {id, key, root, title, dir, r} (dir null: the plan has no review)
   let plansKnown = false; // which plans have a review: not known until the first answer (till then: looking)
-  let cur = null; // the plan shown: {key, root}
+  let cur = null; // the review shown: {id, key, root, title, review: its folder (null: none), how}
   let data = null; // {model} | {none, dir} | {error}
   let stamp = null;
   let loading = false;
@@ -110,23 +111,108 @@ export default function mount(host, atf) {
     if (restoring || !cur || !data?.model) return;
     clearTimeout(saveTimer);
     saveTimer = setTimeout(() => {
-      pos[cur.root] = { sel, whole, top: Math.round(detail.scrollTop), y: cursorY == null ? null : Math.round(cursorY) };
+      pos[cur.id] = { sel, whole, top: Math.round(detail.scrollTop), y: cursorY == null ? null : Math.round(cursorY) };
       store.set('pos', pos);
       store.set('plan', cur.key);
+      store.set('review', cur.id);
     }, 250);
   }
 
   // ---------- frame ----------
   // the plan picker: the browser's own list, under a face of ours (one line, cut off with …, ▼)
-  const picker = el('select', { class: 'fr-picker-select', 'aria-label': 'The plan whose review is shown', onchange: () => (syncPicker(), choose(picker.value)) });
+  const picker = el('select', { class: 'fr-picker-select', 'aria-label': 'The plan whose review is shown', onchange: () => (picker.value === ADD ? ((picker.value = cur?.id ?? ''), syncPicker(), openAdd()) : (syncPicker(), choose(picker.value))) });
   const pickerLabel = el('span', { class: 'fr-picker-label' });
   const pickerBox = el('span', { class: 'fr-picker' }, pickerLabel, el('span', { class: 'fr-caret', 'aria-hidden': 'true' }, '▼'), picker);
   function syncPicker() {
     const o = picker.selectedOptions[0];
-    pickerLabel.textContent = o?.textContent ?? 'no open plan';
-    const chosen = plans.find((p) => p.key === picker.value);
-    pickerBox.title = chosen ? `${chosen.title}${chosen.project?.dir ? `\n${chosen.project.dir}` : ''}\n\nThe plan whose review is shown (its project folder)` : 'The plan whose review is shown (its project folder)';
+    const c = choices.find((x) => x.id === picker.value);
+    const multi = plans.some((p) => p.reviews.length > 1);
+    pickerLabel.textContent = c && multi ? `${c.title} › ${o?.textContent ?? ''}` : (o?.textContent ?? 'no open plan');
+    const about = 'The review shown: its plan, and which of its reviews (the project folder, a task’s, one added)';
+    pickerBox.title = c ? [c.title, c.dir ?? c.r?.dir ?? '', c.r?.how === 'added' ? ADDED_TIP : '', '', about].filter((x, i) => x || i > 2).join('\n') : about;
+    btnUnadd.hidden = cur?.how !== 'added';
   }
+  const ADD = '\u0001add';
+  const ADDED_TIP = 'Added by you: the plan’s coordinator does not know this review. To make it the plan’s, a task records it: atf artifact <task> <dir>/.feature-review/annotations.json';
+  const choiceId = (key, dir) => `${key}\u0000${dir ?? ''}`;
+  const day = (t) => (t ? new Date(t).toLocaleDateString(undefined, { day: 'numeric', month: 'short' }) : '');
+  /** A review as the picker lists it: where it is, what it is about (its task, or how it got there), when it was prepared. */
+  function reviewText(r) {
+    // outside the project: its last two folders (the whole path: the option's tooltip)
+    const parts = r.where.split('/');
+    const where = r.where === '' ? 'the plan’s folder' : (r.where.startsWith('/') || r.where.startsWith('~/')) && parts.length > 3 ? `${parts[0] || ''}/…/${parts.slice(-2).join('/')}` : r.where;
+    const about = r.task ? `${r.task.id} ${r.task.title}${r.task.holder ? ` · ${String(r.task.holder).split('@')[0]}` : ''}` : r.how === 'added' ? 'added by you' : r.where === '' ? '' : 'no task';
+    return [where, about, day(r.at)].filter(Boolean).join(' · ');
+  }
+  // another folder: a row under the bar (the plan shown's project, or the first plan's)
+  const addInput = el('input', { class: 'fr-add-input', type: 'text', placeholder: '~/path/to/the/feature  (a folder with .feature-review/annotations.json)', spellcheck: 'false', 'aria-label': 'A folder with a review' });
+  const addFor = el('b', {});
+  const addMsg = el('span', { class: 'fr-add-msg meta' });
+  const addRow = el(
+    'div',
+    { class: 'fr-add-row', hidden: true },
+    el('span', { class: 'meta' }, 'Open another folder for '),
+    addFor,
+    addInput,
+    el('button', { class: 'btn', onclick: () => addFolder() }, 'Open'),
+    el('button', { class: 'btn', onclick: () => closeAdd() }, 'Cancel'),
+    addMsg,
+  );
+  addInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') (e.preventDefault(), addFolder());
+    else if (e.key === 'Escape') (e.preventDefault(), e.stopPropagation(), closeAdd());
+  });
+  const addPlan = () => plans.find((p) => p.key === cur?.key) ?? plans[0] ?? null;
+  function openAdd() {
+    const p = addPlan();
+    if (!p) return atf.toast('no open plan to add a review to', true);
+    addFor.textContent = p.title;
+    addMsg.textContent = '';
+    addRow.hidden = false;
+    addInput.focus();
+  }
+  function closeAdd() {
+    addRow.hidden = true;
+    addInput.value = '';
+  }
+  async function addFolder() {
+    const p = addPlan();
+    const dir = addInput.value.trim();
+    if (!p || !dir) return;
+    addMsg.textContent = 'looking…';
+    try {
+      const r = await atf.fetch('review-add', { root: p.root, dir });
+      closeAdd();
+      remember(p.key, r.review.dir);
+      await refreshPlans();
+      await choose(choiceId(p.key, r.review.dir));
+      atf.toast('added: listed with the plan’s reviews');
+    } catch (e) {
+      addMsg.textContent = e.message;
+    }
+  }
+  async function unadd() {
+    if (cur?.how !== 'added') return;
+    try {
+      await atf.fetch('review-remove', { root: cur.root, dir: cur.review });
+      const by = store.get('reviewOf', {});
+      delete by[cur.key];
+      store.set('reviewOf', by);
+      store.set('review', null);
+      cur = null;
+      await refreshPlans();
+      atf.toast('taken off the list (the folder is as it was)');
+    } catch (e) {
+      atf.toast(e.message, true);
+    }
+  }
+  /** The review last shown of a plan (by its key): shown again when the plan is. */
+  function remember(key, dir) {
+    const by = store.get('reviewOf', {});
+    by[key] = dir;
+    store.set('reviewOf', by);
+  }
+  const qs = () => `root=${encodeURIComponent(cur.root)}${cur.review ? `&review=${encodeURIComponent(cur.review)}` : ''}`;
   const title = el('span', { class: 'fr-title' });
   const status = el('span', { class: 'fr-status meta' });
   const roundChip = el('span', { class: 'fr-round', hidden: true });
@@ -154,6 +240,7 @@ export default function mount(host, atf) {
     ['Side by side', 'The base on the left, the change on the right (s)', () => layout === 'split', () => toggleLayout()],
   ]);
   const btnNext = el('button', { class: 'btn', title: 'The next hunk not reviewed, in reading order (u)', onclick: () => nextUnreviewed() }, 'Next not reviewed');
+  const btnUnadd = el('button', { class: 'btn', hidden: true, title: 'Take this folder off the plan’s list of reviews (the folder stays as it is)', onclick: () => unadd() }, 'Remove from list');
   const btnReload = el('button', { class: 'btn', title: 'Read the change and the annotations again (r)', onclick: () => load(true) }, 'Reload');
   const btnSearch = el('button', { class: 'btn', title: 'Search the whole review: the code, the notes, the findings, the comments, the answers (S)', onclick: () => openSearch() }, 'Search');
   // since the last round of review ended (src/rounds.mjs): there once a round was ended
@@ -180,7 +267,7 @@ export default function mount(host, atf) {
   // back and forward: where the reader was before a jump (an entry picked, a link, ⏎ in the peek, u)
   const btnBack = el('button', { class: 'btn fr-nav', title: 'Back: where you were before the last jump (ctrl-o, the mouse’s back button)', disabled: true, onclick: () => navBack() }, '←');
   const btnFwd = el('button', { class: 'btn fr-nav', title: 'Forward (ctrl-i, the mouse’s forward button)', disabled: true, onclick: () => navForward() }, '→');
-  const bar = el('div', { class: 'fr-bar' }, el('span', { class: 'fr-navs' }, btnBack, btnFwd), pickerBox, title, roundChip, status, el('span', { class: 'fr-grow' }), btnSearch, btnSince, btnNext, layersSlot, btnLayout, btnWhole, btnReload);
+  const bar = el('div', { class: 'fr-bar' }, el('span', { class: 'fr-navs' }, btnBack, btnFwd), pickerBox, btnUnadd, title, roundChip, status, el('span', { class: 'fr-grow' }), btnSearch, btnSince, btnNext, layersSlot, btnLayout, btnWhole, btnReload);
   const explorer = el('nav', { class: 'fr-explorer', tabindex: '0' });
   const detail = el('main', { class: 'fr-detail', tabindex: '0' });
   const help = el('div', { class: 'fr-help', hidden: true });
@@ -190,7 +277,7 @@ export default function mount(host, atf) {
   const side = el('div', { class: 'fr-side' }, secIndex, el('div', { class: 'fr-filter-row' }, filterInput), explorer);
   // (the page's and the review's search, /: a row of its own under the bar)
   const findRow = el('div', { class: 'fr-find-row', hidden: true });
-  const root = el('div', { class: 'fr-root' }, bar, findRow, el('div', { class: 'fr-panes' }, side, detail), help);
+  const root = el('div', { class: 'fr-root' }, bar, addRow, findRow, el('div', { class: 'fr-panes' }, side, detail), help);
   host.append(root);
 
   atf.context(() => (cur ? { plan: cur.key } : {}));
@@ -207,31 +294,52 @@ export default function mount(host, atf) {
     } catch (e) {
       status.textContent = e.message;
     }
-    plans = atf.plans().map((p) => ({ key: p.key, id: p.id, title: p.title, root: p.root, project: p.project, review: Boolean(reviews[p.root]) }));
+    // a plan's reviews: those of its project for all its plans, and those its own tasks claim
+    plans = atf.plans().map((p) => ({ key: p.key, id: p.id, title: p.title, root: p.root, project: p.project, reviews: (Array.isArray(reviews[p.root]) ? reviews[p.root] : []).filter((r) => !r.plans || r.plans.includes(p.id)) }));
+    choices = plans.flatMap((p) => (p.reviews.length ? p.reviews : [null]).map((r) => ({ id: choiceId(p.key, r?.dir), key: p.key, root: p.root, title: p.title, dir: r?.dir ?? null, r })));
     plansKnown = true;
     const focus = atf.focus();
-    const inFocus = focus ? plans.filter((p) => p.id === focus || p.key === focus) : plans;
-    const last = store.get('plan', null);
-    const pick = (inFocus.find((p) => cur && p.key === cur.key && p.review) ?? inFocus.find((p) => p.key === last && p.review) ?? inFocus.find((p) => p.review) ?? inFocus[0] ?? null)?.key ?? null;
+    const inFocus = new Set((focus ? plans.filter((p) => p.id === focus || p.key === focus) : plans).map((p) => p.key));
+    const avail = choices.filter((c) => inFocus.has(c.key));
+    const by = store.get('reviewOf', {});
+    // a plan's: the one last shown, the project folder's, the one prepared last
+    const ofPlan = (key) => {
+      const mine = avail.filter((c) => c.key === key);
+      return mine.find((c) => c.dir && c.dir === by[key]) ?? mine.find((c) => c.r?.where === '') ?? [...mine].sort((a, b) => (b.r?.at ?? 0) - (a.r?.at ?? 0))[0] ?? null;
+    };
+    const lastPlan = store.get('plan', null);
+    const pick = (cur && avail.find((c) => c.id === cur.id && c.dir)) ?? avail.find((c) => c.id === store.get('review', null) && c.dir) ?? (lastPlan && ofPlan(lastPlan)?.dir ? ofPlan(lastPlan) : null) ?? avail.find((c) => c.dir && c === ofPlan(c.key)) ?? avail[0] ?? null;
+    const multi = plans.some((p) => p.reviews.length > 1);
+    const option = (c) =>
+      c.dir
+        ? el('option', { value: c.id, title: c.dir }, multi ? reviewText(c.r) : `${c.title}${c.r.where ? ` · ${c.r.where}` : ''}`)
+        : el('option', { value: c.id, disabled: true, title: plans.find((p) => p.key === c.key)?.project?.dir ?? '' }, multi ? 'no review' : `${c.title} (no review)`);
     picker.replaceChildren(
       ...(plans.length ? [] : [el('option', { value: '' }, 'no open plan')]),
-      ...plans.map((p) => el('option', { value: p.key, disabled: !p.review, title: p.project?.dir ?? '' }, `${p.title}${p.review ? '' : ' (no review)'}`)),
+      ...plans.flatMap((p) => {
+        const opts = choices.filter((c) => c.key === p.key).map(option);
+        return multi ? [el('optgroup', { label: p.title }, opts)] : opts;
+      }),
+      ...(plans.length ? [el('option', { value: ADD, title: 'A review the coordinator put elsewhere, or made without recording it (in your home folder)' }, 'Open another folder…')] : []),
     );
-    if (pick) picker.value = pick;
+    if (pick) picker.value = pick.id;
     syncPicker();
-    if ((pick ?? null) !== (cur?.key ?? null)) await choose(pick);
+    if ((pick?.id ?? null) !== (cur?.id ?? null)) await choose(pick?.id ?? null);
     else if (!cur) draw();
   }
 
   async function choose(key) {
-    const p = plans.find((x) => x.key === key) ?? null;
-    cur = p ? { key: p.key, root: p.root, title: p.title } : null;
+    const c = choices.find((x) => x.id === key) ?? null;
+    cur = c ? { id: c.id, key: c.key, root: c.root, title: c.title, review: c.dir, how: c.r?.how ?? null } : null;
+    if (c) picker.value = c.id;
+    syncPicker();
     data = null;
     stamp = null;
     hist.back.length = hist.fwd.length = 0;
     syncNav();
-    const was = cur ? pos[cur.root] : null;
-    sel = was?.sel || (cur && lastSel[cur.root]) || 'overview';
+    // (before reviews per task: kept by the plan's project, for its folder's review)
+    const was = cur ? (pos[cur.id] ?? (cur.how === 'project' ? pos[cur.root] : null)) : null;
+    sel = was?.sel || (cur && (lastSel[cur.id] ?? (cur.how === 'project' ? lastSel[cur.root] : null))) || 'overview';
     whole = Boolean(was?.whole);
     btnWhole.sync();
     restoring = true;
@@ -243,7 +351,11 @@ export default function mount(host, atf) {
       if (was.y != null) (cursorY = was.y), showCursor();
     }
     restoring = false;
-    if (cur) store.set('plan', cur.key);
+    if (cur) {
+      store.set('plan', cur.key);
+      store.set('review', cur.id);
+      if (cur.review) remember(cur.key, cur.review);
+    }
   }
 
   async function load(fresh = false) {
@@ -251,7 +363,7 @@ export default function mount(host, atf) {
     loading = true;
     status.textContent = 'reading the change…';
     try {
-      const [r, s] = await Promise.all([atf.fetch(`review?root=${encodeURIComponent(cur.root)}`), atf.fetch(`stamp?root=${encodeURIComponent(cur.root)}`)]);
+      const [r, s] = await Promise.all([atf.fetch(`review?${qs()}`), atf.fetch(`stamp?${qs()}`)]);
       // not under a click: a redraw while a mouse button is held replaces what it was
       // pressed on, and the click is lost (the poll's reloads come at any time)
       if (atf.pressing?.()) await new Promise((done) => atf.afterPress(done));
@@ -283,7 +395,7 @@ export default function mount(host, atf) {
     const before = posts;
     if (posting || !cur || loading || !stamp || document.visibilityState !== 'visible' || !host.offsetParent) return;
     try {
-      const s = await atf.fetch(`stamp?root=${encodeURIComponent(cur.root)}`);
+      const s = await atf.fetch(`stamp?${qs()}`);
       if (s.stamp !== stamp && posts === before) await load();
     } catch {}
   }, 3000);
@@ -376,7 +488,7 @@ export default function mount(host, atf) {
     }
     let r;
     try {
-      r = p.set ? await atf.fetch(`peek-target?root=${encodeURIComponent(cur.root)}&id=${p.set}&n=${p.i}`) : await atf.fetch(`peek?root=${encodeURIComponent(cur.root)}&repo=${encodeURIComponent(t.repo)}&file=${encodeURIComponent(t.file)}&side=${t.side}`);
+      r = p.set ? await atf.fetch(`peek-target?${qs()}&id=${p.set}&n=${p.i}`) : await atf.fetch(`peek?${qs()}&repo=${encodeURIComponent(t.repo)}&file=${encodeURIComponent(t.file)}&side=${t.side}`);
     } catch (e) {
       return show(el('div', { class: 'fr-peek-body' }, el('p', { class: 'meta err' }, e.message)));
     }
@@ -455,7 +567,7 @@ export default function mount(host, atf) {
     const row = lineText(detail, l);
     let r;
     try {
-      r = await atf.fetch('peek-targets', { root: cur.root, src, row });
+      r = await atf.fetch('peek-targets', { root: cur.root, review: cur.review, src, row });
     } catch (e) {
       atf.toast(e.message, true);
       return true;
@@ -1356,7 +1468,7 @@ export default function mount(host, atf) {
     whole = Boolean(p.whole);
     btnWhole.sync();
     sel = itemExists(p.sel) ? p.sel : 'overview';
-    if (cur) (lastSel[cur.root] = sel), store.set('sel', lastSel);
+    if (cur) (lastSel[cur.id] = sel), store.set('sel', lastSel);
     spyQuiet = performance.now() + 500;
     drawExplorer();
     drawDetail(false);
@@ -1397,7 +1509,7 @@ export default function mount(host, atf) {
     if (whole && !/^(group:|ungrouped|overview)/.test(id)) whole = false;
     const before = shownPage();
     sel = id;
-    if (cur) (lastSel[cur.root] = id), store.set('sel', lastSel);
+    if (cur) (lastSel[cur.id] = id), store.set('sel', lastSel);
     savePos();
     drawExplorer();
     const page = shownPage();
@@ -1594,7 +1706,7 @@ export default function mount(host, atf) {
   function readSince(n, key, q) {
     const k = `${n} ${key}`;
     if (!sinceRound.has(k)) {
-      const p = atf.fetch(`compare?root=${encodeURIComponent(cur.root)}&n=${n}&${q}`).catch((e) => ({ n, error: e.message }));
+      const p = atf.fetch(`compare?${qs()}&n=${n}&${q}`).catch((e) => ({ n, error: e.message }));
       sinceRound.set(k, p);
       p.then((c) => sinceRound.get(k) === p && sinceRound.set(k, c));
     }
@@ -1825,7 +1937,7 @@ export default function mount(host, atf) {
     posts++;
     posting++;
     try {
-      const r = await atf.fetch(route, { root: cur.root, ...body });
+      const r = await atf.fetch(route, { root: cur.root, review: cur.review, ...body });
       if (r?.stamp) stamp = r.stamp;
       if (reload) await load();
       return r ?? true;
@@ -1990,7 +2102,7 @@ export default function mount(host, atf) {
   }
   async function askCoordinator(question, target) {
     try {
-      const { text } = await atf.fetch('coordinator-text', { root: cur.root, question, target: target ?? null });
+      const { text } = await atf.fetch('coordinator-text', { root: cur.root, review: cur.review, question, target: target ?? null });
       return Boolean(atf.askCoordinator(text));
     } catch (e) {
       atf.toast(e.message, true);
@@ -2001,7 +2113,7 @@ export default function mount(host, atf) {
   async function showAgent() {
     if (!cur) return;
     try {
-      const r = await atf.fetch(`agent?root=${encodeURIComponent(cur.root)}`);
+      const r = await atf.fetch(`agent?${qs()}`);
       if (r.session) atf.showTerminal(r.session.id);
       else atf.toast(r.sessions ? 'no agent runs for this review yet: ask something first' : 'this atf-web cannot run the agent (it needs workspace sessions)', !r.sessions);
     } catch (e) {
@@ -2237,7 +2349,7 @@ export default function mount(host, atf) {
     if (n == null) compared.delete(unit);
     else {
       try {
-        compared.set(unit, await atf.fetch(`compare?root=${encodeURIComponent(cur.root)}&n=${n}&unit=${unit}`));
+        compared.set(unit, await atf.fetch(`compare?${qs()}&n=${n}&unit=${unit}`));
       } catch (e) {
         return atf.toast(e.message, true);
       }

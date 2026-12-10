@@ -48,6 +48,14 @@ when one is missing.
   dismissed for one reason): a guideline is missing or wrong. Suggest the rule to the
   reviewer, with the level it belongs to; write it on their word.
 
+**Which folder.** One review per feature folder. In a plan with task directories (ATF's
+`task_dirs`), a task's change is reviewed in its own directory (`<project>/T3-cancellation`,
+`atf workspace T3` first when it is not on this devpod), not in the project folder. Else
+the project folder, when it holds the feature. A review elsewhere, or a second one beside
+it: say so to the reviewer. Every review is recorded on its task (the prep agent's Finish:
+`atf artifact`); atf-web's Review tab lists it under the plan from that record, and a
+folder nobody recorded is one only the reviewer knows of.
+
 Starting the prep agent: its task names the feature directory, the intent, any other
 checkouts to search, and that the feature's rules are in `fr guidelines <dir>`. Start it
 as the agent definition `feature-review-prep` (`--agent`; Pi, Copilot, opencode and Claude

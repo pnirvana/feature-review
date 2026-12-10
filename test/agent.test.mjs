@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { askAgent, freeName, questionPrompt, sessionArgv, askSession, sessionFile, agentFile, ANSWERING } from '../src/agent.mjs';
+import { askAgent, freeName, questionPrompt, sessionArgv, askSession, sessionFile, agentFile, ANSWERING, sessionPlace } from '../src/agent.mjs';
 import { findDefinition, definitionArgs, parseFrontmatter, opencodeTakesFlags } from '../src/agentdef.mjs';
 
 /** A fake herdr: agents by pane, the calls made. */
@@ -244,4 +244,21 @@ test('changed settings start another agent at the next question; the same ones d
   const h = fakeHerdr();
   const inHerdr = async (kind) => (await askAgent({ root, question: 'q', target: null, herdr: h.herdr, env: { HOME: root }, kind })).started;
   assert.deepEqual([await inHerdr('pi'), await inHerdr('pi'), await inHerdr('codex')], [true, false, true]);
+});
+
+test("where atf-web starts the agent: in the plan's project, else in the home folder (a review added from elsewhere)", () => {
+  const top = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'fr-place-')));
+  try {
+    const proj = path.join(top, 'home', 'atf', 'projects', 'fees');
+    const out = path.join(top, 'home', 'reviews', 'fix-2');
+    for (const d of [path.join(proj, 'T3-cancellation'), out, path.join(top, 'other')]) fs.mkdirSync(d, { recursive: true });
+    const env = { HOME: path.join(top, 'home') };
+    const atfRoot = path.join(proj, '.atf');
+    assert.deepEqual(sessionPlace(path.join(proj, 'T3-cancellation'), atfRoot, env), { root: atfRoot, dir: 'T3-cancellation' });
+    assert.deepEqual(sessionPlace(proj, atfRoot, env), { root: atfRoot, dir: '' });
+    assert.deepEqual(sessionPlace(out, atfRoot, env), { root: null, dir: path.join('reviews', 'fix-2') });
+    assert.throws(() => sessionPlace(path.join(top, 'other'), atfRoot, env), /neither in the plan's project nor in your home folder/);
+  } finally {
+    fs.rmSync(top, { recursive: true, force: true });
+  }
 });

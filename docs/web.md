@@ -28,14 +28,23 @@ popovers and the mouse.
    3 seconds), never while a mouse button is held: a redraw then would replace what was
    pressed and lose the click (`atf.pressing()`, `atf.afterPress()`; ATF's `change` already
    waits).
-3. **The review is chosen by plan.** A plan records its project folder: the feature's
-   folder, with one worktree per service, which is what `fr <dir>` takes. The workspace
-   lists the open plans whose folder has a review (`.feature-review/annotations.json`, in
-   the folder or in a folder of it: the feature beside the plan's documents; several: the
-   one annotated last), and
-   follows the plan in focus (`F`). A plan without one is listed greyed, with how to make
-   one (`fr hunks`, the prep agent). Two plans on one folder share its review: the review
-   belongs to the folder.
+3. **The review is chosen by plan, then among its reviews.** A plan records its project
+   folder: the feature's folder, with one worktree per service, which is what `fr <dir>`
+   takes. A review is a folder with `.feature-review/annotations.json`; a plan can have
+   several (2026-12-10, with ATF's team plans: a review per task). The server lists, per
+   project (`web/server.mjs` reviewsOf): the project folder; each task directory with one
+   (a task's `workspace`, `<project>/<name>`); a review a task recorded as an artifact,
+   wherever it is; the project's other folders with one (a coordinator's choice); the
+   folders added by hand (fr's config folder, `web-reviews.json`, per project; in the home
+   folder only). A folder is listed once (by its real path); one a task claims belongs to
+   that task's plan, the rest to every plan of the project. Each request names the review
+   by its folder, and the server reads only one of that list. The picker groups them by
+   plan when a plan has several (where, its task, who holds it in a team's plan, when it
+   was prepared), and follows the plan in focus (`F`), on the review last opened there.
+   A plan without one is listed greyed, with how to make one (`fr hunks`, the prep
+   agent). A review added by hand is one the coordinator does not know: said in the
+   picker's tooltip, with how to record it. Its agent (`A`) starts in the home folder,
+   of no project, when it is outside the project (ATF's `atf.sessions` with no root).
 4. **An explorer and a detail, not one document.** On the left, the review as a list:
    - Overview: the intent and how it works;
    - Groups, in reading order, each with its risk and progress;

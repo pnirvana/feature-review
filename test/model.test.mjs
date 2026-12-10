@@ -67,7 +67,7 @@ test('the server part: only the folders of projects ATF knows', async () => {
     },
     log: () => {},
   });
-  assert.deepEqual(await r['GET reviews'](), { [known.root]: true });
+  assert.deepEqual((await r['GET reviews']())[known.root].map((x) => [x.dir, x.how, x.where]), [[dir, 'project', '']]);
   const got = await r['GET review']({ root: known.root });
   assert.equal(got.model.name, path.basename(dir));
   assert.match((await r['GET stamp']({ root: known.root })).stamp, /^\d/);
@@ -79,14 +79,68 @@ test('the server part: a review in a folder of the project (the feature beside t
   fs.mkdirSync(path.join(proj, 'docs'));
   fs.symlinkSync(dir, path.join(proj, 'review'));
   const known = { root: path.join(proj, '.atf'), dir: proj };
-  const r = routes({ projects: () => [known], project: () => known, log: () => {} });
-  assert.deepEqual(await r['GET reviews'](), { [known.root]: true });
+  const r = routes({ projects: () => [known], project: () => known, log: () => {} }, { added: path.join(top, 'added-none.json') });
+  assert.deepEqual((await r['GET reviews']())[known.root].map((x) => [x.how, x.where]), [['folder', 'review']]);
   const got = await r['GET review']({ root: known.root });
-  assert.equal(got.dir, path.join(proj, 'review'));
+  assert.equal(got.dir, path.join(proj, 'review')); // (as found: a link stays in the project)
   assert.equal(got.model.name, 'review'); // (named after its folder)
   fs.unlinkSync(path.join(proj, 'review')); // (the link, not the sample)
-  assert.deepEqual(await r['GET reviews'](), { [known.root]: false });
+  assert.deepEqual(await r['GET reviews'](), { [known.root]: [] });
   assert.deepEqual(await r['GET review']({ root: known.root }), { none: true, dir: proj });
+});
+
+test("the server part: a plan's reviews: its tasks' directories, what its tasks recorded, the project's folders, folders added; only those are read", async () => {
+  const proj = fs.mkdtempSync(path.join(top, 'plans-'));
+  const fake = (d) => (fs.mkdirSync(path.join(d, '.feature-review'), { recursive: true }), fs.writeFileSync(path.join(d, '.feature-review', 'annotations.json'), '{}'), d);
+  fs.symlinkSync(dir, path.join(proj, 'T3-cancellation')); // a task directory (a real review: opened below)
+  fake(path.join(proj, 'review')); // a folder no task claims
+  fs.mkdirSync(path.join(proj, 'docs')); // no review
+  const elsewhere = fake(path.join(top, 'elsewhere', 'fix-2')); // outside the project: only through the task that recorded it
+  const mine = fake(path.join(top, 'mine')); // added by hand
+  const known = { root: path.join(proj, '.atf'), dir: proj };
+  const tasks = {
+    T3: { id: 'T3', title: 'Cancellation', holder: 'lea@example.com', status: 'in_progress', workspace: { name: 'T3-cancellation', branch: 'atf/p/T3' }, artifacts: [] },
+    T5: { id: 'T5', title: 'Prepare the review', holder: 'greg@example.com', status: 'done', artifacts: [{ kind: 'file', ref: path.join(elsewhere, '.feature-review', 'annotations.json') }, { kind: 'file', ref: 'notes.md' }] },
+  };
+  const atf = { projects: () => [known], project: (root) => (root === known.root ? known : (() => { throw new Error('unknown project'); })()), plans: () => [{ id: 'p1', status: 'active', tasks }, { id: 'p2', status: 'active', tasks: {} }], log: () => {} };
+  // (one person's plan: who holds a task is not said, it is always them)
+  const solo = routes({ ...atf, plans: () => [{ id: 'p1', status: 'active', tasks: { T3: tasks.T3 } }] }, { added: path.join(top, 'added-none.json') });
+  assert.equal(solo['GET reviews']()[known.root][0].task.holder, null);
+  const addedFile = path.join(top, 'added.json');
+  const r = routes(atf, { added: addedFile });
+  const list = () => r['GET reviews']()[known.root];
+  assert.deepEqual(
+    list().map((x) => [x.how, x.where, x.plans, x.task?.id ?? null, x.task?.holder ?? null]),
+    [
+      ['task', 'T3-cancellation', ['p1'], 'T3', 'lea@example.com'],
+      ['artifact', path.join(top, 'elsewhere', 'fix-2'), ['p1'], 'T5', 'greg@example.com'],
+      ['folder', 'review', null, null, null],
+    ],
+  );
+  // a review is read by its folder, and only one of the list
+  const got = await r['GET review']({ root: known.root, review: path.join(proj, 'T3-cancellation') });
+  assert.equal(got.model.name, 'T3-cancellation');
+  assert.match(r['GET stamp']({ root: known.root, review: path.join(proj, 'review') }).stamp, /^\d/);
+  assert.equal(r['GET stamp']({ root: known.root, review: dir }).stamp, r['GET stamp']({ root: known.root, review: path.join(proj, 'T3-cancellation') }).stamp); // (the link's target: the same review)
+  assert.throws(() => r['GET stamp']({ root: known.root, review: '/etc' }), /not a review/);
+  assert.throws(() => r['POST mark']({}, { root: known.root, review: path.join(proj, 'docs'), units: ['0123456789abcdef'], on: true }), /not a review/);
+  // added by hand: in the home folder, with a review; kept for the project; taken off again
+  const home = process.env.HOME;
+  process.env.HOME = top;
+  try {
+    assert.throws(() => r['POST review-add']({}, { root: known.root, dir: '/etc' }), /home folder/);
+    assert.throws(() => r['POST review-add']({}, { root: known.root, dir: path.join(top, 'nothing-here') }), /no folder/);
+    assert.throws(() => r['POST review-add']({}, { root: known.root, dir: path.join(proj, 'docs') }), /has no review/);
+    const a = r['POST review-add']({}, { root: known.root, dir: '~/mine' });
+    assert.deepEqual([a.review.how, a.review.where], ['added', '~/mine']);
+    assert.deepEqual(JSON.parse(fs.readFileSync(addedFile, 'utf8'))[known.root], [fs.realpathSync(mine)]);
+    assert.ok(routes(atf, { added: addedFile })['GET reviews']()[known.root].some((x) => x.how === 'added')); // (kept: another server reads it)
+    r['POST review-remove']({}, { root: known.root, dir: a.review.dir });
+    assert.ok(!list().some((x) => x.how === 'added'));
+    assert.ok(fs.existsSync(path.join(mine, '.feature-review', 'annotations.json'))); // (nothing deleted)
+  } finally {
+    process.env.HOME = home;
+  }
 });
 
 test('the server part writes what fr writes: marks, comments, feedback; nothing for a folder without a review', async () => {

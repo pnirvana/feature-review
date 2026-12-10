@@ -195,6 +195,30 @@ export function sessionArgv({ root, kind = 'pi', definition = 'feature-review-as
 }
 
 /**
+ * Where atf-web starts the agent for a review: in the project (atfRoot's folder) when the
+ * review is in it, else in the home folder, of no project (ATF since its teams release: a
+ * review added from elsewhere). → {root, dir} for atf.sessions.start.
+ */
+export function sessionPlace(root, atfRoot, env = process.env) {
+  const real = (p) => {
+    try {
+      return fs.realpathSync(p);
+    } catch {
+      return path.resolve(p);
+    }
+  };
+  const inside = (base) => {
+    const rel = path.relative(real(base), real(root));
+    return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel)) ? rel : null;
+  };
+  const rel = atfRoot ? inside(path.dirname(atfRoot)) : null;
+  if (rel != null) return { root: atfRoot, dir: rel };
+  const home = inside(env.HOME || os.homedir());
+  if (home != null) return { root: null, dir: home };
+  throw new Error(`${root} is neither in the plan's project nor in your home folder: atf-web cannot start the agent there (fr ${root} can)`);
+}
+
+/**
  * Asks through atf-web's sessions: the session recorded for this feature if it still runs,
  * else a new one with the question as its first prompt. sessions: the workspace's
  * atf.sessions; atfRoot: the project's .atf folder (where atf-web starts it). → {name, id,
@@ -221,7 +245,7 @@ export async function askSession({ root, atfRoot, sessions, question, target, id
   const flags = kind !== 'opencode' || (await takesFlags(env));
   const { argv, definition: defName, model: m } = sessionArgv({ root, kind, definition, model, args, env, flags, prompt: questionPrompt({ root, question, target, first: true, id }) });
   const name = `fr-ask ${path.basename(path.resolve(root))}`;
-  const s = await sessions.start({ root: atfRoot, name, argv, dir: path.relative(path.dirname(atfRoot), root) });
+  const s = await sessions.start({ name, argv, ...sessionPlace(root, atfRoot, env) });
   const out = { name: s.name ?? name, id: s.id, kind, definition: defName, model: m, run: runOf({ kind, definition, model, args }), started: new Date().toISOString() };
   fs.mkdirSync(path.dirname(sessionFile(root)), { recursive: true });
   fs.writeFileSync(sessionFile(root), JSON.stringify(out, null, 2) + '\n');
