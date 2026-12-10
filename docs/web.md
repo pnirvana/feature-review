@@ -41,7 +41,9 @@ popovers and the mouse.
    by its folder, and the server reads only one of that list. The picker is a popup of
    fr's own (not the browser's select): the plans as headings (their project folder
    dimmed), each plan's reviews indented under a guide line, one row each (its kind, where,
-   its task and who holds it in a team's plan, when it was prepared), a filter, the keys.
+   its task and who holds it in a team's plan, when it was prepared), a filter, the keys; and a second tab, Another folder: a folder tree of
+   the home folder (`GET folders`: folders only, which hold a review, how many have one
+   inside), as atf-web's Files browses, from which a review is added and opened.
    It follows the plan in focus (`F`), on the review last opened there.
    A plan without one is listed greyed, with how to make one (`fr hunks`, the prep
    agent). A review added by hand is one the coordinator does not know: said in the

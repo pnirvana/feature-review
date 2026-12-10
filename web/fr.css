@@ -1,6 +1,6 @@
 /* The feature-review workspace (docs/web.md). Colours from atf-web's theme variables only,
    so every theme (light and dark) reads well. Classes start with fr-. */
-.fr-root { position: absolute; inset: 0; display: grid; grid-template-rows: auto auto auto minmax(0, 1fr); background: var(--bg); color: var(--fg); font-family: var(--ui); font-size: 13.5px; }
+.fr-root { position: absolute; inset: 0; display: grid; grid-template-rows: auto auto minmax(0, 1fr); background: var(--bg); color: var(--fg); font-family: var(--ui); font-size: 13.5px; }
 .fr-bar { display: flex; align-items: center; gap: 10px; padding: 6px 12px; border-bottom: 1px solid var(--line); background: var(--bg-side); min-width: 0; }
 .fr-seg { display: inline-flex; border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
 .fr-seg-btn { font: inherit; font-size: 12.5px; padding: 3px 10px; border: 0; background: transparent; color: var(--subtext0); cursor: pointer; }
@@ -16,7 +16,7 @@
 .fr-picker-rev { font-family: var(--mono); font-size: 12px; color: var(--subtext0); }
 
 /* the review picker's popup: plans as headings, their reviews indented under a guide line */
-.fr-rp { position: absolute; z-index: 30; display: grid; grid-template-rows: auto minmax(0, 1fr); max-height: min(70vh, 560px); background: var(--bg); color: var(--fg); border: 1px solid var(--line); border-radius: calc(var(--radius) + 2px); box-shadow: 0 10px 28px rgb(0 0 0 / .28); overflow: hidden; font-size: 12.5px; }
+.fr-rp { position: absolute; z-index: 30; display: grid; grid-template-rows: auto minmax(0, 1fr); height: min(70vh, 540px); background: var(--bg); color: var(--fg); border: 1px solid var(--line); border-radius: calc(var(--radius) + 2px); box-shadow: 0 10px 28px rgb(0 0 0 / .28); overflow: hidden; font-size: 12.5px; }
 .fr-rp-head { padding: 8px; border-bottom: 1px solid var(--line); background: var(--bg-side); }
 .fr-rp-filter { width: 100%; box-sizing: border-box; font: inherit; padding: 4px 8px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg); color: var(--fg); outline: none; }
 .fr-rp-filter:focus { border-color: var(--accent); }
@@ -48,6 +48,40 @@
 .fr-rp-none code { font-style: normal; font-family: var(--mono); }
 .fr-rp-empty { padding: 14px 12px; color: var(--fg-dim); }
 .fr-rp-foot { position: sticky; bottom: 0; margin-top: 4px; padding: 4px 8px; border-top: 1px solid var(--line); background: var(--bg); }
+/* its tabs: Plans · Another folder */
+.fr-rp-tabs { display: flex; align-items: flex-end; gap: 2px; padding: 6px 8px 0; border-bottom: 1px solid var(--line); background: var(--bg-side); }
+.fr-rp-tab { font: inherit; font-size: 12.5px; padding: 5px 12px; border: 1px solid transparent; border-bottom: 0; border-radius: var(--radius) var(--radius) 0 0; background: transparent; color: var(--subtext0); cursor: pointer; margin-bottom: -1px; }
+.fr-rp-tab:hover { color: var(--fg); }
+.fr-rp-tab[aria-selected="true"] { color: var(--fg); font-weight: 600; background: var(--bg); border-color: var(--line); }
+.fr-rp-tab:focus-visible { outline: 1px solid var(--accent); outline-offset: -2px; }
+.fr-rp-keys { margin-left: auto; align-self: center; font-size: 11px; color: var(--fg-dim); padding-bottom: 4px; white-space: nowrap; }
+.fr-rp-body { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; min-height: 0; }
+.fr-rp-body > .fr-rp-head { border-bottom: 1px solid var(--line); }
+/* Another folder: the path (each part a way up, ✎ to type one) and a folder tree, as atf-web's Files */
+.fr-rp-crumbrow { display: flex; align-items: center; gap: 8px; }
+.fr-rp-crumb { flex: 1; min-width: 0; display: flex; align-items: center; gap: 3px; flex-wrap: wrap; font-family: var(--mono); font-size: 12px; }
+.fr-rp-crumb a { color: var(--accent); cursor: pointer; text-decoration: none; }
+.fr-rp-crumb a:hover { text-decoration: underline; }
+.fr-rp-sep { color: var(--fg-dim); }
+.fr-rp-edit { font: inherit; font-size: 12px; margin-left: 4px; padding: 0 5px; border: 0; border-radius: var(--radius); background: transparent; color: var(--fg-dim); cursor: pointer; }
+.fr-rp-edit:hover { color: var(--fg); background: var(--surface0); }
+.fr-rp-dot { font: 600 10.5px var(--mono); padding: 2px 6px; border: 1px solid var(--line); border-radius: var(--radius); background: transparent; color: var(--fg-dim); cursor: pointer; }
+.fr-rp-dot[aria-pressed="true"] { color: var(--accent); border-color: var(--accent); }
+.fr-rp-tree { overflow-y: auto; padding: 4px 0; outline: none; overscroll-behavior: contain; }
+.fr-rp-frow { display: flex; align-items: center; gap: 6px; padding: 3px 10px 3px 8px; cursor: pointer; white-space: nowrap; font-size: 12.5px; min-height: 22px; }
+.fr-rp-frow.fr-rp-active { background: var(--hover); }
+.fr-rp-tree:focus .fr-rp-frow.fr-rp-active { box-shadow: inset 2px 0 0 var(--accent); }
+.fr-rp-tw { width: 10px; flex: none; color: var(--fg-dim); font-size: 10px; }
+.fr-rp-nm { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.fr-rp-isrev .fr-rp-nm { font-weight: 600; }
+.fr-rp-k-review { color: var(--green); margin-left: 6px; }
+.fr-rp-inside { margin-left: 6px; font-size: 11px; color: var(--teal); }
+.fr-rp-frow .fr-rp-date { margin-left: auto; }
+.fr-rp-open { padding: 1px 10px; font-size: 12px; visibility: hidden; }
+.fr-rp-frow:hover .fr-rp-open, .fr-rp-frow.fr-rp-active .fr-rp-open { visibility: visible; }
+.fr-rp-ffoot { display: flex; align-items: center; gap: 8px; padding: 6px 12px; border-top: 1px solid var(--line); background: var(--bg-side); font-size: 11.5px; }
+.fr-rp-hint { color: var(--fg-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fr-rp-hint b { color: var(--fg); font-weight: 600; }
 .fr-rp-add .fr-rp-where, .fr-rp-where.fr-rp-plain { font-family: var(--ui); font-size: 12.5px; }
 .fr-rp-where.fr-rp-plain { color: var(--subtext1, var(--fg)); }
 /* the bar: its buttons keep their size; the picker and the review's name give way */
@@ -368,14 +402,8 @@ tr.fr-above > td { padding: 0; }
 .fr-find { flex-basis: 100%; display: flex; align-items: center; gap: 8px; margin: 4px -10px -4px; padding: 5px 10px; background: color-mix(in srgb, var(--accent) 12%, var(--surface0)); border-top: 1px solid var(--accent); }
 .fr-find[hidden] { display: none; }
 .fr-root > .fr-bar { grid-row: 1; }
-/* another folder (the picker's last entry): a path, Open */
-.fr-root > .fr-add-row { grid-row: 2; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 6px 12px; border-bottom: 1px solid var(--line); background: var(--bg-side); font-size: 12.5px; }
-.fr-add-row[hidden] { display: none; }
-.fr-add-input { flex: 1 1 320px; min-width: 160px; font: 12.5px var(--mono); padding: 3px 7px; border: 1px solid var(--accent); border-radius: var(--radius); background: var(--bg); color: var(--fg); outline: none; }
-.fr-add-msg { flex-basis: 100%; overflow-wrap: anywhere; }
-.fr-add-msg:empty { display: none; }
-.fr-root > .fr-find-row { grid-row: 3; padding: 0 10px; border-bottom: 1px solid var(--line); background: var(--bg-side); }
-.fr-root > .fr-panes { grid-row: 4; }
+.fr-root > .fr-find-row { grid-row: 2; padding: 0 10px; border-bottom: 1px solid var(--line); background: var(--bg-side); }
+.fr-root > .fr-panes { grid-row: 3; }
 .fr-find-row[hidden] { display: none; }
 .fr-find-row > .fr-find { margin: 0 -10px; border-top: 0; }
 .fr-find-where { font-family: var(--mono); }

@@ -153,26 +153,51 @@ export default function mount(host, atf) {
     );
     pickerBox.title = c?.dir ? `${c.title}\n${c.dir}${c.r?.how === 'added' ? `\n\n${ADDED_TIP}` : ''}\n\nThe review shown: click for the plans and their reviews` : 'The plans and their reviews';
   }
-  let rpop = null; // the picker's popup while open: {box, list, filter, rows: [{el, run}], i}
-  function openPicker() {
-    if (rpop) return;
-    const filter = el('input', { class: 'fr-rp-filter', type: 'search', placeholder: 'Filter: plan, folder, task', 'data-vi': 'off', spellcheck: 'false', 'aria-label': 'Filter the reviews' });
-    const list = el('div', { class: 'fr-rp-list', role: 'listbox', 'aria-label': 'The plans and their reviews' });
-    const box = el('div', { class: 'fr-rp', role: 'dialog', 'aria-label': 'Choose a review' }, el('div', { class: 'fr-rp-head' }, filter), list);
-    rpop = { box, list, filter, rows: [], i: 0 };
-    filter.addEventListener('input', () => fillPicker());
-    filter.addEventListener('keydown', pickerKey);
+  let rpop = null; // the picker's popup while open: {box, tab, body, rows: [{el, run}], i, filter?, fs?}
+  let pickTab = store.get('pickTab', 'plans'); // its tab: 'plans' | 'folder' (kept)
+  function openPicker(tab = pickTab) {
+    if (rpop) return showTab(tab);
+    const tabs = el('div', { class: 'fr-rp-tabs', role: 'tablist' });
+    const body = el('div', { class: 'fr-rp-body' });
+    const box = el('div', { class: 'fr-rp', role: 'dialog', 'aria-label': 'Choose a review' }, tabs, body);
+    rpop = { box, tabs, body, tab: null, rows: [], i: 0 };
+    box.addEventListener('keydown', pickerKey);
     const b = pickerBox.getBoundingClientRect();
     const r = root.getBoundingClientRect();
     box.style.left = `${Math.max(8, b.left - r.left)}px`;
     box.style.top = `${b.bottom - r.top + 4}px`;
-    box.style.width = `${Math.min(640, r.width - Math.max(8, b.left - r.left) - 12)}px`;
+    box.style.width = `${Math.min(680, r.width - Math.max(8, b.left - r.left) - 12)}px`;
+    // as tall as the page has room for under the bar (the terminal panel may take the rest)
+    box.style.height = `${Math.max(220, Math.min(540, r.bottom - b.bottom - 12))}px`;
     root.append(box);
-    fillPicker();
     pickerBox.setAttribute('aria-expanded', 'true');
     document.addEventListener('mousedown', outsidePicker, true);
-    filter.focus();
-    rpop.rows[rpop.i]?.el.scrollIntoView({ block: 'nearest' });
+    showTab(tab);
+  }
+  /** One of the popup's two tabs: the plans and their reviews, or another folder (a folder tree of the home folder). */
+  function showTab(tab) {
+    if (!rpop) return;
+    rpop.tab = pickTab = tab === 'folder' ? 'folder' : 'plans';
+    store.set('pickTab', pickTab);
+    const btn = (t, label, tip) => el('button', { class: 'fr-rp-tab', type: 'button', role: 'tab', 'aria-selected': String(rpop.tab === t), title: tip, onclick: () => showTab(t) }, label);
+    rpop.tabs.replaceChildren(
+      btn('plans', 'Plans', 'the open plans and their reviews'),
+      btn('folder', 'Another folder', 'a review elsewhere in your home folder, or one no task recorded: added to the plan’s list'),
+      el('span', { class: 'fr-rp-keys' }, '↑↓ ⏎ · ⌥←→ tabs · esc'),
+    );
+    rpop.rows = [];
+    rpop.i = 0;
+    if (rpop.tab === 'plans') {
+      const filter = el('input', { class: 'fr-rp-filter', type: 'search', placeholder: 'Filter: plan, folder, task', 'data-vi': 'off', spellcheck: 'false', 'aria-label': 'Filter the reviews' });
+      const list = el('div', { class: 'fr-rp-list', role: 'listbox', 'aria-label': 'The plans and their reviews' });
+      rpop.filter = filter;
+      rpop.list = list;
+      filter.addEventListener('input', () => fillPicker());
+      rpop.body.replaceChildren(el('div', { class: 'fr-rp-head' }, filter), list);
+      fillPicker();
+      filter.focus();
+      inView(rpop.rows[rpop.i]?.el);
+    } else folderTab();
   }
   function closePicker(refocus = false) {
     if (!rpop) return;
@@ -185,19 +210,32 @@ export default function mount(host, atf) {
   const outsidePicker = (e) => rpop && !rpop.box.contains(e.target) && !pickerBox.contains(e.target) && closePicker();
   function pickerKey(e) {
     if (!rpop) return;
-    const move = (d) => (e.preventDefault(), (rpop.i = (rpop.i + d + rpop.rows.length) % rpop.rows.length), hilite(true));
+    if (e.key === 'Escape') return (e.preventDefault(), e.stopPropagation(), closePicker(true));
+    if (e.altKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) return (e.preventDefault(), showTab(e.key === 'ArrowLeft' ? 'plans' : 'folder'));
+    if (e.target.closest?.('.fr-rp-typed')) return; // (typing a path: its own keys)
+    const n = rpop.rows.length;
+    const move = (d) => (e.preventDefault(), n && ((rpop.i = (rpop.i + d + n) % n), hilite(true)));
     if (e.key === 'ArrowDown') move(1);
     else if (e.key === 'ArrowUp') move(-1);
     else if (e.key === 'Enter') (e.preventDefault(), rpop.rows[rpop.i]?.run());
-    else if (e.key === 'Escape') (e.preventDefault(), e.stopPropagation(), closePicker(true));
-    else if (e.key === 'Tab') closePicker();
+    else if (rpop.tab === 'folder' && (e.key === 'ArrowRight' || e.key === 'ArrowLeft')) (e.preventDefault(), rpop.rows[rpop.i]?.[e.key === 'ArrowRight' ? 'open' : 'close']?.());
+    else if (rpop.tab === 'folder' && e.key === 'Backspace') (e.preventDefault(), rpop.fs && rpop.fs.dir !== rpop.fs.home && browse(parentOf(rpop.fs.dir)));
   }
   function hilite(scroll = false) {
     rpop.rows.forEach((r, i) => r.el.classList.toggle('fr-rp-active', i === rpop.i));
-    if (scroll) rpop.rows[rpop.i]?.el.scrollIntoView({ block: 'nearest' });
+    if (scroll) inView(rpop.rows[rpop.i]?.el);
+  }
+  /** A row of the popup scrolled into its list's view: only the list scrolls (scrollIntoView moved the page too). */
+  function inView(row) {
+    const list = row?.closest('.fr-rp-list, .fr-rp-tree');
+    if (!list) return;
+    const top = row.offsetTop - list.offsetTop;
+    if (top < list.scrollTop) list.scrollTop = top;
+    else if (top + row.offsetHeight > list.scrollTop + list.clientHeight) list.scrollTop = top + row.offsetHeight - list.clientHeight;
   }
   /** The tree: each plan (its project folder dimmed), its reviews under it; the filter's words all in a row. */
   function fillPicker() {
+    if (rpop?.tab !== 'plans') return;
     const words = rpop.filter.value.toLowerCase().split(/\s+/).filter(Boolean);
     const match = (t) => words.every((w) => t.toLowerCase().includes(w));
     rpop.rows = [];
@@ -223,7 +261,6 @@ export default function mount(host, atf) {
           continue;
         }
         const on = c.id === cur?.id;
-        const i = rpop.rows.length;
         const row = el(
           'div',
           { class: `fr-rp-row${on ? ' fr-on' : ''}`, role: 'option', 'aria-selected': String(on), title: `${c.dir}\n${KIND_TIP[c.r.how]}${c.r.how === 'added' ? `\n\n${ADDED_TIP}` : ''}` },
@@ -232,33 +269,181 @@ export default function mount(host, atf) {
           el('span', { class: 'fr-rp-date' }, day(c.r.at)),
           c.r.how === 'added' ? el('button', { class: 'fr-rp-x', type: 'button', title: 'Remove from the list (the folder stays as it is)', 'aria-label': 'Remove from the list', onclick: (e) => (e.stopPropagation(), unadd(c)) }, '×') : null,
         );
-        row.addEventListener('click', () => pickReview(c));
-        row.addEventListener('mousemove', () => rpop && rpop.i !== i && ((rpop.i = i), hilite()));
-        rpop.rows.push({ el: row, run: () => pickReview(c) });
+        addRow(row, () => pickReview(c));
         group.append(row);
       }
       out.push(group);
     }
     if (!out.length) out.push(el('div', { class: 'fr-rp-empty' }, words.length ? 'nothing matches' : 'no open plan'));
-    const add = el(
+    const other = el(
       'div',
-      { class: 'fr-rp-row fr-rp-add', role: 'option', title: 'A review the coordinator put elsewhere, or made without recording it (in your home folder)' },
+      { class: 'fr-rp-row fr-rp-add', role: 'option', title: 'The Another folder tab (⌥→)' },
       el('span', { class: 'fr-rp-kind fr-rp-k-plus' }, '+'),
-      el('span', { class: 'fr-rp-main' }, el('span', { class: 'fr-rp-where' }, 'Open another folder…'), el('span', { class: 'fr-rp-about' }, 'a review elsewhere, or one no task recorded')),
+      el('span', { class: 'fr-rp-main' }, el('span', { class: 'fr-rp-where' }, 'Another folder…'), el('span', { class: 'fr-rp-about' }, 'a review elsewhere, or one no task recorded')),
     );
-    const i = rpop.rows.length;
-    const runAdd = () => (closePicker(), openAdd());
-    add.addEventListener('click', runAdd);
-    add.addEventListener('mousemove', () => rpop && rpop.i !== i && ((rpop.i = i), hilite()));
-    rpop.rows.push({ el: add, run: runAdd });
-    rpop.list.replaceChildren(...out, plans.length ? el('div', { class: 'fr-rp-foot' }, add) : null);
+    addRow(other, () => showTab('folder'));
+    rpop.list.replaceChildren(...out, plans.length ? el('div', { class: 'fr-rp-foot' }, other) : null);
     const at = rpop.rows.findIndex((r) => r.el.classList.contains('fr-on'));
     rpop.i = words.length || at < 0 ? 0 : at;
     hilite();
   }
+  /** A row the keys reach: Enter runs it; (folder tab) → / ← unfold and fold it. */
+  function addRow(row, run, more = {}) {
+    const i = rpop.rows.length;
+    row.addEventListener('click', run);
+    row.addEventListener('mousemove', () => rpop && rpop.i !== i && ((rpop.i = i), hilite()));
+    rpop.rows.push({ el: row, run, ...more });
+  }
   function pickReview(c) {
     closePicker(true);
     if (c.id !== cur?.id) choose(c.id);
+  }
+
+  // ---------- the picker's other tab: a folder tree of the home folder, as atf-web's Files browses ----------
+  const parentOf = (d) => d.replace(/\/[^/]+\/?$/, '') || '/';
+  /** The folder tab: where it was left (else the plan shown's project's parent, else home). */
+  function folderTab() {
+    const plan = plans.find((p) => p.key === cur?.key) ?? plans[0] ?? null;
+    const start = store.get('pickFolder', null) ?? (plan?.project?.dir ? parentOf(plan.project.dir) : '~');
+    rpop.fs = { dir: null, home: null, open: new Set(), kids: new Map(), hidden: Boolean(store.get('pickHidden', false)), plan };
+    const crumb = el('div', { class: 'fr-rp-crumb' });
+    const tree = el('div', { class: 'fr-rp-tree', role: 'tree', tabindex: '0', 'aria-label': 'Folders' });
+    const dotBtn = el('button', { class: 'fr-rp-dot', type: 'button', 'aria-pressed': String(rpop.fs.hidden), title: 'show hidden folders (names starting with a dot)', onclick: () => ((rpop.fs.hidden = !rpop.fs.hidden), store.set('pickHidden', rpop.fs.hidden), dotBtn.setAttribute('aria-pressed', String(rpop.fs.hidden)), drawTree(), tree.focus()) }, '.hidden');
+    const foot = el('div', { class: 'fr-rp-ffoot' });
+    Object.assign(rpop.fs, { crumb, tree, foot });
+    rpop.body.replaceChildren(el('div', { class: 'fr-rp-head fr-rp-crumbrow' }, crumb, dotBtn), tree, foot);
+    browse(start).then(() => tree.focus());
+  }
+  /** Shows a folder (its subfolders as a tree): it must be in the home folder. */
+  async function browse(dir) {
+    const fs = rpop?.fs;
+    if (!fs) return;
+    let r;
+    try {
+      r = await atf.fetch(`folders?path=${encodeURIComponent(dir)}`);
+    } catch (e) {
+      if (fs.dir) return atf.toast(`${dir}: ${e.message}`, true);
+      try {
+        r = await atf.fetch('folders?path=~'); // (where it was left is gone: home)
+      } catch (e2) {
+        fs.tree.replaceChildren(el('div', { class: 'fr-rp-empty' }, e2.message));
+        return;
+      }
+    }
+    if (rpop?.fs !== fs) return;
+    Object.assign(fs, { dir: r.dir, home: r.home, here: r, open: new Set(), kids: new Map([[r.dir, r]]) });
+    store.set('pickFolder', r.dir);
+    drawCrumb();
+    drawTree();
+  }
+  /** The path: each part a way up (from ~); ✎ to type one (⏎ goes, esc back). */
+  function drawCrumb() {
+    const fs = rpop.fs;
+    const rel = fs.dir === fs.home ? [] : fs.dir.slice(fs.home.length + 1).split('/');
+    const typeIt = () => {
+      const f = el('input', { class: 'fr-rp-filter fr-rp-typed', value: fs.dir.replace(fs.home, '~'), spellcheck: 'false', 'data-vi': 'off', 'aria-label': 'A folder' });
+      f.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') (e.preventDefault(), browse(f.value));
+        else if (e.key === 'Escape') (e.preventDefault(), e.stopPropagation(), drawCrumb(), fs.tree.focus());
+      });
+      fs.crumb.replaceChildren(f);
+      f.focus();
+      f.select();
+    };
+    fs.crumb.replaceChildren(
+      rel.length ? el('a', { title: fs.home, onclick: () => browse(fs.home) }, '~') : el('b', {}, '~'),
+      ...rel.flatMap((x, i) => [el('span', { class: 'fr-rp-sep' }, '/'), i === rel.length - 1 ? el('b', {}, x) : el('a', { title: `${fs.home}/${rel.slice(0, i + 1).join('/')}`, onclick: () => browse(`${fs.home}/${rel.slice(0, i + 1).join('/')}`) }, x)]),
+      el('button', { class: 'fr-rp-edit', type: 'button', title: 'type a folder (⏎ goes, esc back)', onclick: typeIt }, '✎'),
+    );
+  }
+  /** The tree under the folder shown: folders unfold in place; one with a review is marked, and opens. */
+  function drawTree() {
+    const fs = rpop.fs;
+    const keep = rpop.rows[rpop.i]?.path ?? null;
+    rpop.rows = [];
+    const out = [];
+    if (fs.here?.review != null) out.push(folderRow(fs.dir, fs.dir.split('/').pop(), fs.here.review, 0, 0, true));
+    const walk = (dir, depth) => {
+      const ls = fs.kids.get(dir);
+      if (!ls) return;
+      for (const e of ls.entries) {
+        if (!fs.hidden && e.name.startsWith('.')) continue;
+        const p = `${dir}/${e.name}`;
+        out.push(folderRow(p, e.name, e.review, e.inside, depth));
+        if (fs.open.has(p)) walk(p, depth + 1);
+      }
+      if (ls.more) out.push(el('div', { class: 'fr-rp-none', style: `padding-left:${28 + depth * 16}px` }, 'more folders than shown: type the path (✎)'));
+    };
+    walk(fs.dir, 0);
+    if (!out.length) out.push(el('div', { class: 'fr-rp-empty' }, 'no folders here'));
+    fs.tree.replaceChildren(...out);
+    const at = rpop.rows.findIndex((r) => r.path === keep);
+    rpop.i = at >= 0 ? at : 0;
+    hilite(true);
+    drawFoot();
+  }
+  function folderRow(p, name, review, inside, depth, self = false) {
+    const fs = rpop.fs;
+    const isReview = review != null;
+    const open = fs.open.has(p);
+    const row = el(
+      'div',
+      { class: `fr-rp-frow${isReview ? ' fr-rp-isrev' : ''}`, role: 'treeitem', 'aria-expanded': isReview || self ? null : String(open), style: `padding-left:${8 + depth * 16}px`, title: p },
+      el('span', { class: 'fr-rp-tw', 'aria-hidden': 'true' }, isReview || self ? '' : open ? '▾' : '▸'),
+      el('span', { class: 'fr-rp-nm' }, self ? `${name}  (this folder)` : name),
+      isReview ? el('span', { class: 'fr-rp-kind fr-rp-k-review' }, 'review') : inside ? el('span', { class: 'fr-rp-inside' }, `${inside} review${inside === 1 ? '' : 's'} inside`) : null,
+      isReview ? el('span', { class: 'fr-rp-date' }, day(review)) : null,
+      isReview ? el('button', { class: 'btn fr-rp-open', type: 'button', onclick: (e) => (e.stopPropagation(), addFolder(p)) }, 'Open') : null,
+    );
+    const toggle = async (on = !fs.open.has(p)) => {
+      if (isReview || self) return;
+      if (on && !fs.kids.has(p))
+        try {
+          fs.kids.set(p, await atf.fetch(`folders?path=${encodeURIComponent(p)}`));
+        } catch (e) {
+          return atf.toast(e.message, true);
+        }
+      if (on) fs.open.add(p);
+      else for (const x of [...fs.open]) if (x === p || x.startsWith(`${p}/`)) fs.open.delete(x);
+      drawTree();
+    };
+    const run = isReview ? () => addFolder(p) : () => toggle();
+    addRow(row, run, {
+      path: p,
+      open: () => (isReview ? null : fs.open.has(p) ? browse(p) : toggle(true)),
+      close: () => (fs.open.has(p) ? toggle(false) : depth > 0 ? ((rpop.i = Math.max(0, rpop.rows.findIndex((r) => r.path === parentOf(p)))), hilite(true)) : fs.dir !== fs.home && browse(parentOf(fs.dir))),
+    });
+    row.addEventListener('dblclick', () => !isReview && !self && browse(p));
+    row.addEventListener('mousemove', drawFoot);
+    return row;
+  }
+  /** Below the tree: what Enter does with the row at the cursor, and which plan a review is added to. */
+  function drawFoot() {
+    const fs = rpop?.fs;
+    if (!fs) return;
+    const r = rpop.rows[rpop.i];
+    const plan = fs.plan;
+    const isReview = r?.el.classList.contains('fr-rp-isrev');
+    fs.foot.replaceChildren(
+      el('span', { class: 'fr-rp-hint' }, isReview ? '⏎ opens it · ← up' : '⏎ → unfold · → again: go in · ← fold, up · ✎ type a path'),
+      el('span', { class: 'fr-grow' }),
+      plan ? el('span', { class: 'fr-rp-hint' }, 'added to ', el('b', {}, plan.title)) : el('span', { class: 'fr-rp-hint' }, 'no open plan to add it to'),
+    );
+  }
+  /** A folder with a review, added to the plan's list (the plan shown's, else the first) and opened. */
+  async function addFolder(dir) {
+    const p = rpop?.fs?.plan ?? plans.find((x) => x.key === cur?.key) ?? plans[0] ?? null;
+    if (!p) return atf.toast('no open plan to add a review to', true);
+    try {
+      const r = await atf.fetch('review-add', { root: p.root, dir });
+      closePicker(true);
+      remember(p.key, r.review.dir);
+      await refreshPlans();
+      await choose(choiceId(p.key, r.review.dir));
+      atf.toast(`added to ${p.title}’s reviews`);
+    } catch (e) {
+      atf.toast(e.message, true);
+    }
   }
   /** A folder's last two parts (the whole: its tooltip). */
   const tail = (d) => {
@@ -275,53 +460,6 @@ export default function mount(host, atf) {
   }
   /** What a review is about: its task (and, in a team's plan, who holds it). */
   const aboutText = (r) => (r.task ? `${r.task.id} ${r.task.title}${r.task.holder ? ` · ${String(r.task.holder).split('@')[0]}` : ''}` : '');
-  // another folder: a row under the bar (the plan shown's project, or the first plan's)
-  const addInput = el('input', { class: 'fr-add-input', type: 'text', placeholder: '~/path/to/the/feature  (a folder with .feature-review/annotations.json)', spellcheck: 'false', 'aria-label': 'A folder with a review' });
-  const addFor = el('b', {});
-  const addMsg = el('span', { class: 'fr-add-msg meta' });
-  const addRow = el(
-    'div',
-    { class: 'fr-add-row', hidden: true },
-    el('span', { class: 'meta' }, 'Open another folder for '),
-    addFor,
-    addInput,
-    el('button', { class: 'btn', onclick: () => addFolder() }, 'Open'),
-    el('button', { class: 'btn', onclick: () => closeAdd() }, 'Cancel'),
-    addMsg,
-  );
-  addInput.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') (e.preventDefault(), addFolder());
-    else if (e.key === 'Escape') (e.preventDefault(), e.stopPropagation(), closeAdd());
-  });
-  const addPlan = () => plans.find((p) => p.key === cur?.key) ?? plans[0] ?? null;
-  function openAdd() {
-    const p = addPlan();
-    if (!p) return atf.toast('no open plan to add a review to', true);
-    addFor.textContent = p.title;
-    addMsg.textContent = '';
-    addRow.hidden = false;
-    addInput.focus();
-  }
-  function closeAdd() {
-    addRow.hidden = true;
-    addInput.value = '';
-  }
-  async function addFolder() {
-    const p = addPlan();
-    const dir = addInput.value.trim();
-    if (!p || !dir) return;
-    addMsg.textContent = 'looking…';
-    try {
-      const r = await atf.fetch('review-add', { root: p.root, dir });
-      closeAdd();
-      remember(p.key, r.review.dir);
-      await refreshPlans();
-      await choose(choiceId(p.key, r.review.dir));
-      atf.toast('added: listed with the plan’s reviews');
-    } catch (e) {
-      addMsg.textContent = e.message;
-    }
-  }
   /** A folder added by hand, taken off the list (c: its choice). */
   async function unadd(c) {
     if (c?.r?.how !== 'added') return;
@@ -408,7 +546,7 @@ export default function mount(host, atf) {
   const side = el('div', { class: 'fr-side' }, secIndex, el('div', { class: 'fr-filter-row' }, filterInput), explorer);
   // (the page's and the review's search, /: a row of its own under the bar)
   const findRow = el('div', { class: 'fr-find-row', hidden: true });
-  const root = el('div', { class: 'fr-root' }, bar, addRow, findRow, el('div', { class: 'fr-panes' }, side, detail), help);
+  const root = el('div', { class: 'fr-root' }, bar, findRow, el('div', { class: 'fr-panes' }, side, detail), help);
   host.append(root);
 
   atf.context(() => (cur ? { plan: cur.key } : {}));

@@ -92,17 +92,21 @@ The same review in atf-web, ATF's web UI, as a tab of its own (**Review**). It r
 writes the same files as `fr`, so the two agree and you can switch between them.
 
 - **By plan, and which of its reviews:** a plan can have several. The picker (beside ←
-  →; it shows *plan › review*) opens a tree: each open plan as a heading with its project
-  folder, its reviews under it, a filter on top (type, ↑ ↓, Enter; Esc closes). It lists,
-  under each plan: the review in its project folder (the feature's folder); each of its
+  →; it shows *plan › review*) opens a popup with two tabs (⌥← ⌥→). **Plans:** each open plan as
+  a heading with its project folder, its reviews under it, a filter on top (type, ↑ ↓,
+  Enter; Esc closes). It lists, under each plan: the review in its project folder (the feature's folder); each of its
   tasks' directories with one (ATF's task directories: `<project>/T3-cancellation`); a
   review one of its tasks recorded (`atf artifact <task> <dir>/.feature-review/annotations.json`),
   wherever it is; the project's other folders with one. Each row says what kind it is (plan,
   task, recorded, folder, added), where it is, its task (and, in a team's plan, who holds
-  it) and when it was prepared. A plan without a review says how to make one. **Open
-  another folder…** (at the bottom) adds a review the coordinator put elsewhere or did not
-  record, in your home folder: kept for the project, marked *added* (the coordinator does
-  not know it), and taken off the list again with its × (the folder stays). The picker follows the plan in focus (`F`), showing the review
+  it) and when it was prepared. A plan without a review says how to make one. **Another
+  folder** (the second tab) is a folder tree of your home folder, as atf-web's Files
+  browses: the path on top (each part a way up, ✎ to type one), folders unfolding in place
+  (→ unfolds, → again goes in, ← folds and goes up), a folder with a review marked
+  *review*, one with reviews inside it says how many. Enter (or *Open*) on a review adds
+  it to the plan shown and opens it: kept for the project, marked *added* (the coordinator
+  does not know it), and taken off the list again with its × (the folder stays). The tab
+  starts where you left it, else beside the plan's project. The picker follows the plan in focus (`F`), showing the review
   you last opened there. Each review is back where you left it after a reload of the
   page: the entry, the whole review or not, the scroll and the cursor (kept in this browser).
 - **An explorer and a detail:** on the left the review as a list: overview, design,

@@ -138,6 +138,16 @@ test("the server part: a plan's reviews: its tasks' directories, what its tasks 
     r['POST review-remove']({}, { root: known.root, dir: a.review.dir });
     assert.ok(!list().some((x) => x.how === 'added'));
     assert.ok(fs.existsSync(path.join(mine, '.feature-review', 'annotations.json'))); // (nothing deleted)
+    // the picker's Another folder: the folders of one in the home folder, which hold a review, which have some inside
+    const ls = r['GET folders']({ path: '~' });
+    assert.equal(ls.dir, fs.realpathSync(top));
+    const by = Object.fromEntries(ls.entries.map((e) => [e.name, e]));
+    assert.ok(by.mine.review > 0 && by.mine.inside === 0); // a review
+    assert.deepEqual([by.elsewhere.review, by.elsewhere.inside], [null, 1]); // one inside (fix-2)
+    assert.ok(!ls.entries.some((e) => e.name === '.feature-review') && ls.entries.every((e) => !fs.statSync(path.join(top, e.name)).isFile()));
+    assert.equal(r['GET folders']({ path: '~/mine' }).review > 0, true); // (the folder itself)
+    assert.throws(() => r['GET folders']({ path: '/etc' }), /home folder/);
+    assert.throws(() => r['GET folders']({ path: '~/nothing-here' }), /no folder/);
   } finally {
     process.env.HOME = home;
   }

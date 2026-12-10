@@ -277,6 +277,39 @@ export default function routes(atf, { feedbackFile: givenFile = null, added: add
       writeAdded(addedPath, all);
       return { ok: true, review: listOf(root).find((e) => realOf(e.dir) === p) };
     },
+    /**
+     * GET folders?path: the folders in a folder of your home folder (~ allowed; none: the
+     * home folder), for the picker's Another folder: {dir, home, entries: [{name, review: when
+     * it was prepared | null, inside: its folders with a review}], more}. Folders only; never
+     * outside the home folder (what can be added).
+     */
+    'GET folders': ({ path: p }) => {
+      const home = homeDir();
+      const dir = realOf(tilde(String(p || '~').trim()) || home);
+      if (!dir) throw bad(`no folder ${p}`);
+      if (!within(dir, home)) throw bad('a folder in your home folder');
+      let ents = [];
+      try {
+        ents = fs.readdirSync(dir, { withFileTypes: true });
+      } catch (e) {
+        throw bad(`${dir}: ${e.code === 'EACCES' ? 'not readable' : e.message}`);
+      }
+      const MAX_DIRS = 2000;
+      const isDir = (e) => e.isDirectory() || (e.isSymbolicLink() && realOf(path.join(dir, e.name)) && fs.statSync(path.join(dir, e.name), { throwIfNoEntry: false })?.isDirectory());
+      const dirs = ents.filter((e) => !['.git', 'node_modules', '.feature-review'].includes(e.name) && isDir(e)).slice(0, MAX_DIRS);
+      const at = (d) => (has(d) ? mtime(path.join(d, STATE_DIR, 'annotations.json')) : null);
+      // one level down: a hint of where reviews are (only in a folder of reasonable size)
+      const inside = (d) => {
+        if (dirs.length > 300) return 0;
+        try {
+          return fs.readdirSync(d).filter((n) => !n.startsWith('.') && n !== 'node_modules' && has(path.join(d, n))).length;
+        } catch {
+          return 0;
+        }
+      };
+      const entries = dirs.map((e) => ({ name: e.name, review: at(path.join(dir, e.name)), inside: inside(path.join(dir, e.name)) })).sort((a, b) => a.name.localeCompare(b.name));
+      return { dir, home, review: at(dir), entries, more: dirs.length >= MAX_DIRS };
+    },
     /** POST review-remove {root, dir}: a folder added by hand, taken off the list (nothing is deleted). */
     'POST review-remove': (q, { root, dir } = {}) => {
       atf.project(root);
