@@ -59,6 +59,11 @@
 .fr-rp-body > .fr-rp-head { border-bottom: 1px solid var(--line); }
 /* Another folder: the path (each part a way up, ✎ to type one) and a folder tree, as atf-web's Files */
 .fr-rp-crumbrow { display: flex; align-items: center; gap: 8px; }
+.fr-rp-fhead { display: grid; gap: 6px; }
+/* the find's hits: the matched letters marked; a folder above a hit, quieter */
+.fr-rp-hl { background: none; color: var(--accent); font-weight: 700; text-decoration: underline; text-underline-offset: 2px; }
+.fr-rp-frow.fr-rp-above .fr-rp-nm { color: var(--fg-dim); }
+.fr-rp-frow.fr-rp-above .fr-rp-ic { opacity: .6; }
 .fr-rp-crumb { flex: 1; min-width: 0; display: flex; align-items: center; gap: 3px; flex-wrap: wrap; font-family: var(--mono); font-size: 12px; }
 .fr-rp-crumb a { color: var(--accent); cursor: pointer; text-decoration: none; }
 .fr-rp-crumb a:hover { text-decoration: underline; }

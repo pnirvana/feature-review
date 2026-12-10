@@ -103,7 +103,10 @@ writes the same files as `fr`, so the two agree and you can switch between them.
   folder** (the second tab) is a folder tree of your home folder, as atf-web's Files
   browses: the path on top (each part a way up, ✎ to type one), folders unfolding in place
   (→ unfolds, → again goes in, ← folds and goes up), a folder with a review marked
-  *review*, one with reviews inside it says how many. Enter (or *Open*) on a review adds
+  *review*, one with reviews inside it says how many. Typing finds a folder below
+  the one shown, as Files finds: its name's letters in order (`a/b`: across the path), the
+  hits as a tree with the matched letters marked, reviews first; what is inside a review
+  is not listed; Esc clears it. Enter (or *Open*) on a review adds
   it to the plan shown and opens it: kept for the project, marked *added* (the coordinator
   does not know it), and taken off the list again with its × (the folder stays). The tab
   starts where you left it, else beside the plan's project. The picker follows the plan in focus (`F`), showing the review

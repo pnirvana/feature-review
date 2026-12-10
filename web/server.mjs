@@ -10,6 +10,7 @@ import { STATE_DIR, parsePatch } from '../src/workspace.mjs';
 import { hunkSinceRound, repoSinceRound } from '../src/rounds.mjs';
 import { resolutionsOf, setVerdict } from '../src/resolutions.mjs';
 import crypto from 'node:crypto';
+import { execFileSync } from 'node:child_process';
 import { readState, update, setMarks, addComment, editComment, deleteComment, addQuestion, deleteQuestion, deleteExplanation, explanationId, dismissItem, dismissAnalysis, toCheck, itemText, ITEMS, restoreFinding, DISMISS_HOW, acceptProposal, rejectProposal } from '../src/state.mjs';
 import { readAnnotations } from '../src/annotations.mjs';
 import { isMe, replyTo, editReply, deleteReply, setStatus, takeOver } from '../src/threads.mjs';
@@ -25,6 +26,18 @@ const realOf = (p) => {
     return null;
   }
 };
+/** fd, if installed (fdfind on Debian / Ubuntu): its name, or null (as atf-web's Files finds it). */
+let fdName;
+function fdTool() {
+  if (fdName !== undefined) return fdName;
+  fdName = null;
+  for (const n of ['fd', 'fdfind'])
+    try {
+      execFileSync(n, ['--version'], { stdio: 'ignore' });
+      return (fdName = n);
+    } catch {}
+  return fdName;
+}
 const homeDir = () => realOf(process.env.HOME || os.homedir()) ?? os.homedir();
 const tilde = (p) => (p === '~' ? homeDir() : p.startsWith('~/') ? path.join(homeDir(), p.slice(2)) : p);
 const within = (dir, base) => dir === base || dir.startsWith(base + path.sep);
@@ -193,6 +206,7 @@ export default function routes(atf, { feedbackFile: givenFile = null, added: add
     }
     return changes.get(dir);
   };
+  const allFolders = new Map(); // 'dir hidden' → {at, out}: GET folders-all's, a while
   const peekSets = new Map(); // id → [target]: the places a peek lists (the page asks for each by its number)
   const feedbackFile = () => givenFile ?? feedbackPath(process.env, settings()['feedback.file'] || ''); // (each time: it can change in the settings dialog)
   /** The folders added by hand to a project. */
@@ -309,6 +323,67 @@ export default function routes(atf, { feedbackFile: givenFile = null, added: add
       };
       const entries = dirs.map((e) => ({ name: e.name, review: at(path.join(dir, e.name)), inside: inside(path.join(dir, e.name)) })).sort((a, b) => a.name.localeCompare(b.name));
       return { dir, home, review: at(dir), entries, more: dirs.length >= MAX_DIRS };
+    },
+    /**
+     * GET folders-all?path&hidden: every folder below one of the home folder, for the
+     * picker's find (as atf-web's Files finds): {dir, folders: [path relative to dir; none
+     * inside a review],
+     * reviews: [those that hold a review], more}. fd where installed (fast; minds
+     * .gitignore), else a walk; never .git, node_modules; hidden ones with hidden=1. Kept 10 s.
+     */
+    'GET folders-all': ({ path: p, hidden }) => {
+      const home = homeDir();
+      const dir = realOf(tilde(String(p || '~').trim()) || home);
+      if (!dir) throw bad(`no folder ${p}`);
+      if (!within(dir, home)) throw bad('a folder in your home folder');
+      const withHidden = hidden === '1';
+      const key = `${dir}\0${withHidden}`;
+      const hit = allFolders.get(key);
+      if (hit && Date.now() - hit.at < 10_000) return hit.out;
+      const MAX_ALL = 20000;
+      let folders = null;
+      const fd = fdTool();
+      if (fd)
+        try {
+          folders = execFileSync(fd, ['--type', 'd', ...(withHidden ? ['--hidden'] : []), '--exclude', '.git', '--exclude', 'node_modules', '--max-results', String(MAX_ALL), '--print0', '.'], { cwd: dir, stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 64 << 20, timeout: 15_000 })
+            .toString()
+            .split('\0')
+            .filter(Boolean)
+            .map((x) => x.replace(/^\.\//, '').replace(/\/$/, ''));
+        } catch {
+          folders = null;
+        }
+      if (!folders) {
+        folders = [];
+        const t0 = Date.now();
+        const walk = (rel, depth) => {
+          if (folders.length >= MAX_ALL || depth > 12 || Date.now() - t0 > 10_000) return;
+          let ents = [];
+          try {
+            ents = fs.readdirSync(path.join(dir, rel), { withFileTypes: true });
+          } catch {
+            return;
+          }
+          for (const e of ents) {
+            if (!e.isDirectory() || e.name === '.git' || e.name === 'node_modules' || (!withHidden && e.name.startsWith('.'))) continue;
+            const r = rel ? `${rel}/${e.name}` : e.name;
+            folders.push(r);
+            walk(r, depth + 1);
+          }
+        };
+        walk('', 0);
+      }
+      // (.feature-review itself: not a place to go, but it says its parent is a review)
+      const reviews = folders.filter((f) => f.split('/').pop() !== STATE_DIR && has(path.join(dir, f)));
+      // not what is inside a review (its worktrees, their sources): reviews are what is looked for here
+      const revSet = new Set(reviews);
+      const inReview = (f) => {
+        for (let i = f.indexOf('/'); i > 0; i = f.indexOf('/', i + 1)) if (revSet.has(f.slice(0, i))) return true;
+        return false;
+      };
+      const out = { dir, home, folders: folders.filter((f) => !f.split('/').includes(STATE_DIR) && !inReview(f)), reviews, more: folders.length >= MAX_ALL };
+      allFolders.set(key, { at: Date.now(), out });
+      return out;
     },
     /** POST review-remove {root, dir}: a folder added by hand, taken off the list (nothing is deleted). */
     'POST review-remove': (q, { root, dir } = {}) => {

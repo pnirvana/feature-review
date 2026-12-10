@@ -210,9 +210,15 @@ export default function mount(host, atf) {
   const outsidePicker = (e) => rpop && !rpop.box.contains(e.target) && !pickerBox.contains(e.target) && closePicker();
   function pickerKey(e) {
     if (!rpop) return;
+    const find = rpop.fs?.find;
+    // the folder tab's find: esc clears it first
+    if (e.key === 'Escape' && e.target === find && find.value) return (e.preventDefault(), e.stopPropagation(), (find.value = ''), (rpop.fs.q = ''), drawTree(), rpop.fs.tree.focus());
     if (e.key === 'Escape') return (e.preventDefault(), e.stopPropagation(), closePicker(true));
     if (e.altKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) return (e.preventDefault(), showTab(e.key === 'ArrowLeft' ? 'plans' : 'folder'));
     if (e.target.closest?.('.fr-rp-typed')) return; // (typing a path: its own keys)
+    if (e.target === find && ['ArrowLeft', 'ArrowRight', 'Backspace', 'Home', 'End'].includes(e.key)) return; // (its own text)
+    // typing in the tree: into the find, as atf-web's Files does
+    if (find && e.target === rpop.fs.tree && e.key.length === 1 && e.key !== ' ' && !e.ctrlKey && !e.metaKey && !e.altKey) return (e.preventDefault(), find.focus(), (find.value += e.key), find.dispatchEvent(new Event('input')));
     const n = rpop.rows.length;
     const move = (d) => (e.preventDefault(), n && ((rpop.i = (rpop.i + d + n) % n), hilite(true)));
     if (e.key === 'ArrowDown') move(1);
@@ -310,8 +316,11 @@ export default function mount(host, atf) {
     const tree = el('div', { class: 'fr-rp-tree', role: 'tree', tabindex: '0', 'aria-label': 'Folders' });
     const dotBtn = el('button', { class: 'fr-rp-dot', type: 'button', 'aria-pressed': String(rpop.fs.hidden), title: 'show hidden folders (names starting with a dot)', onclick: () => ((rpop.fs.hidden = !rpop.fs.hidden), store.set('pickHidden', rpop.fs.hidden), dotBtn.setAttribute('aria-pressed', String(rpop.fs.hidden)), drawTree(), tree.focus()) }, '.hidden');
     const foot = el('div', { class: 'fr-rp-ffoot' });
-    Object.assign(rpop.fs, { crumb, tree, foot });
-    rpop.body.replaceChildren(el('div', { class: 'fr-rp-head fr-rp-crumbrow' }, crumb, dotBtn), tree, foot);
+    // find a folder below the one shown (its name, letters in order; "a/b": across the path), as Files finds
+    const find = el('input', { class: 'fr-rp-filter fr-rp-find', type: 'search', placeholder: 'find a folder below…  (↓↑ ⏎ · a/b: across the path)', 'data-vi': 'off', spellcheck: 'false', 'aria-label': 'Find a folder' });
+    find.addEventListener('input', () => ((rpop.fs.q = find.value), drawTree()));
+    Object.assign(rpop.fs, { crumb, tree, foot, find, q: '' });
+    rpop.body.replaceChildren(el('div', { class: 'fr-rp-head fr-rp-fhead' }, el('div', { class: 'fr-rp-crumbrow' }, crumb, dotBtn), find), tree, foot);
     browse(start).then(() => tree.focus());
   }
   /** Shows a folder (its subfolders as a tree): it must be in the home folder. */
@@ -331,7 +340,8 @@ export default function mount(host, atf) {
       }
     }
     if (rpop?.fs !== fs) return;
-    Object.assign(fs, { dir: r.dir, home: r.home, here: r, open: new Set(), kids: new Map([[r.dir, r]]) });
+    Object.assign(fs, { dir: r.dir, home: r.home, here: r, open: new Set(), kids: new Map([[r.dir, r]]), q: '' });
+    fs.find.value = '';
     store.set('pickFolder', r.dir);
     drawCrumb();
     drawTree();
@@ -359,6 +369,7 @@ export default function mount(host, atf) {
   /** The tree under the folder shown: folders unfold in place; one with a review is marked, and opens. */
   function drawTree() {
     const fs = rpop.fs;
+    if (fs.q.trim()) return drawFound();
     const keep = rpop.rows[rpop.i]?.path ?? null;
     rpop.rows = [];
     const out = [];
@@ -419,6 +430,103 @@ export default function mount(host, atf) {
     row.addEventListener('mousemove', drawFoot);
     return row;
   }
+  /**
+   * The find: every folder below the one shown (GET folders-all, once per folder), the best
+   * matches as a tree of their own (their folders above them, unfolded), the matched letters
+   * marked; a review marked as in the tree.
+   */
+  async function drawFound() {
+    const fs = rpop.fs;
+    const q = fs.q.trim().replace(/\/+$/, '');
+    const key = `${fs.dir}\0${fs.hidden}`;
+    if (fs.allKey !== key) {
+      fs.tree.replaceChildren(el('div', { class: 'fr-rp-empty' }, 'finding…'));
+      rpop.rows = [];
+      let all;
+      try {
+        all = await atf.fetch(`folders-all?path=${encodeURIComponent(fs.dir)}${fs.hidden ? '&hidden=1' : ''}`);
+      } catch (e) {
+        fs.tree.replaceChildren(el('div', { class: 'fr-rp-empty' }, e.message));
+        return;
+      }
+      if (rpop?.fs !== fs) return;
+      Object.assign(fs, { all, allKey: key, revs: new Set(all.reviews) });
+      if (fs.q.trim().replace(/\/+$/, '') !== q) return drawTree();
+    }
+    if (fs.q.trim().replace(/\/+$/, '') !== q) return;
+    const nodes = new Map(); // relative path → {path, name, hit, hl: matched letters of its name}
+    // (a review first on a near tie: they are what is looked for here)
+    const rank = (x) => x.m.score + (fs.revs.has(x.p) ? 3 : 0);
+    const found = fs.all.folders.map((p) => ({ p, m: fuzzy(p, q) })).filter((x) => x.m).sort((a, b) => rank(b) - rank(a)).slice(0, 300);
+    for (const { p, m } of found) {
+      const parts = p.split('/');
+      let off = 0;
+      parts.forEach((name, i) => {
+        const at = parts.slice(0, i + 1).join('/');
+        if (!nodes.has(at)) nodes.set(at, { path: at, name, hl: new Set() });
+        if (i === parts.length - 1) nodes.get(at).hit = true;
+        for (const j of m.pos) if (j >= off && j < off + name.length) nodes.get(at).hl.add(j - off);
+        off += name.length + 1;
+      });
+    }
+    rpop.rows = [];
+    const out = [];
+    const walk = (dir, depth) => {
+      for (const n of [...nodes.values()].filter((x) => (x.path.includes('/') ? x.path.slice(0, x.path.lastIndexOf('/')) : '') === dir).sort((a, b) => a.name.localeCompare(b.name))) {
+        out.push(foundRow(n, depth));
+        walk(n.path, depth + 1);
+      }
+    };
+    walk('', 0);
+    if (!out.length) out.push(el('div', { class: 'fr-rp-empty' }, `no folder below matches${fs.all.more ? ' (more folders than were searched: go nearer, or type the path)' : ''}`));
+    else if (fs.all.more) out.push(el('div', { class: 'fr-rp-none' }, 'more folders than were searched: go nearer (a folder above), or type the path (✎)'));
+    fs.tree.replaceChildren(...out);
+    // the cursor on the best match (the tree is in name order)
+    const best = found[0] ? `${fs.dir}/${found[0].p}` : null;
+    rpop.i = Math.max(0, rpop.rows.findIndex((r) => r.path === best));
+    hilite(true);
+    drawFoot();
+  }
+  /** A folder the find found (or one above it): a review opens, a folder is gone into. */
+  function foundRow(n, depth) {
+    const fs = rpop.fs;
+    const abs = `${fs.dir}/${n.path}`;
+    const isReview = fs.revs.has(n.path);
+    const name = [...n.name].map((ch, i) => (n.hl.has(i) ? el('mark', { class: 'fr-rp-hl' }, ch) : ch));
+    const row = el(
+      'div',
+      { class: `fr-rp-frow${isReview ? ' fr-rp-isrev' : ''}${n.hit ? '' : ' fr-rp-above'}`, role: 'treeitem', style: `padding-left:${8 + depth * 16}px`, title: abs },
+      el('span', { class: 'fr-rp-tw', 'aria-hidden': 'true' }),
+      el('span', { class: `fr-rp-ic${isReview ? ' fr-rp-ic-rev' : ''}`, 'aria-hidden': 'true' }, isReview ? '\ue5ff' : '\ue5fe'),
+      el('span', { class: 'fr-rp-nm' }, name),
+      isReview ? el('span', { class: 'fr-rp-kind fr-rp-k-review' }, 'review') : null,
+      isReview ? el('button', { class: 'btn fr-rp-open', type: 'button', onclick: (e) => (e.stopPropagation(), addFolder(abs)) }, 'Open') : null,
+    );
+    addRow(row, isReview ? () => addFolder(abs) : () => browse(abs), { path: abs, hit: n.hit });
+    row.addEventListener('mousemove', drawFoot);
+    return row;
+  }
+  /**
+   * A fuzzy match of q in a path (as atf-web's Files): its letters in order, in the last
+   * folder's name (a q with "/": across the path) → {score, pos}, or null.
+   */
+  function fuzzy(p, q) {
+    const l = p.toLowerCase();
+    const chars = [...q.toLowerCase()].filter((c) => c !== ' ');
+    if (!chars.length) return null;
+    const name = l.lastIndexOf('/') + 1;
+    let i = q.includes('/') ? 0 : name;
+    const pos = [];
+    for (const ch of chars) {
+      const j = l.indexOf(ch, i);
+      if (j < 0) return null;
+      pos.push(j);
+      i = j + 1;
+    }
+    let sc = 0;
+    pos.forEach((j, k) => (sc += (k && j === pos[k - 1] + 1 ? 3 : 1) + (j >= name ? 2 : 0) + (j === 0 || '/._-'.includes(l[j - 1]) ? 2 : 0)));
+    return { score: sc - l.length / 200, pos };
+  }
   /** Below the tree: what Enter does with the row at the cursor, and which plan a review is added to. */
   function drawFoot() {
     const fs = rpop?.fs;
@@ -427,7 +535,7 @@ export default function mount(host, atf) {
     const plan = fs.plan;
     const isReview = r?.el.classList.contains('fr-rp-isrev');
     fs.foot.replaceChildren(
-      el('span', { class: 'fr-rp-hint' }, isReview ? '⏎ opens it · ← up' : '⏎ → unfold · → again: go in · ← fold, up · ✎ type a path'),
+      el('span', { class: 'fr-rp-hint' }, fs.q.trim() ? (isReview ? '⏎ opens it · esc: the tree again' : '⏎ goes into it · esc: the tree again') : isReview ? '⏎ opens it · ← up · type: find' : '⏎ → unfold · → again: go in · ← fold, up · type: find'),
       el('span', { class: 'fr-grow' }),
       plan ? el('span', { class: 'fr-rp-hint' }, 'added to ', el('b', {}, plan.title)) : el('span', { class: 'fr-rp-hint' }, 'no open plan to add it to'),
     );

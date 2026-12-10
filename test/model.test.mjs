@@ -148,6 +148,15 @@ test("the server part: a plan's reviews: its tasks' directories, what its tasks 
     assert.equal(r['GET folders']({ path: '~/mine' }).review > 0, true); // (the folder itself)
     assert.throws(() => r['GET folders']({ path: '/etc' }), /home folder/);
     assert.throws(() => r['GET folders']({ path: '~/nothing-here' }), /no folder/);
+    // the find: every folder below (fd where installed, else a walk), those with a review named
+    const all = r['GET folders-all']({ path: '~' });
+    assert.ok(all.folders.includes('elsewhere/fix-2') && all.folders.includes('mine'));
+    assert.ok(all.reviews.includes('elsewhere/fix-2') && all.reviews.includes('mine') && !all.reviews.includes('elsewhere'));
+    assert.ok(!all.folders.some((f) => f.split('/').includes('.feature-review')));
+    fs.mkdirSync(path.join(mine, 'gateway', 'src'), { recursive: true }); // (inside a review: not listed)
+    assert.ok(!r['GET folders-all']({ path: '~/elsewhere' }).folders.some((f) => f.includes('gateway')));
+    assert.ok(!routes(atf, { added: addedFile })['GET folders-all']({ path: '~' }).folders.some((f) => f.startsWith('mine/')));
+    assert.throws(() => r['GET folders-all']({ path: '/etc' }), /home folder/);
   } finally {
     process.env.HOME = home;
   }
