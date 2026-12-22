@@ -25,8 +25,9 @@ rollout, one tab each, every citation a jump to its code. Step 2 is complete.
   `asserts`, `responsibility`, `opinion`, `effect`, …) is rendered as Markdown: inline
   code, emphasis, lists, quotes, tables. Code is not pasted: a fenced block longer than
   3 lines makes `fr check` warn, since pasted code can differ from the real code
-  unnoticed; cite it instead. A figure the agent draws is fenced as ` ```diagram `:
-  shown as written (plain text, any notation), never a warning.
+  unnoticed; cite it instead. A figure the agent draws is fenced as ` ```mermaid `: drawn
+  in the browser view, its source in the terminal, never a warning (` ```diagram `, text
+  shown as written, from earlier reviews, is not one either).
 - **Facts, signals and opinions are labelled apart** (discovery §7): a field is either
   something the tool can check, a signal with its evidence, or an `opinion`.
 - **The agent checks its own file**: `fr check` resolves every citation and reports what
@@ -112,8 +113,8 @@ Markdown, shown under the intent at the top of the review (before any code) and 
 top of the overview's design tab. What the reviewer must understand to read the change
 quickly, in the form that fits: an interaction, a structure with its associations and
 responsibilities, a data flow, a state machine, a decision table, a timeline, a
-before/after table, or prose. Figures are drawn as text in ` ```diagram ` fences, changes
-marked (`+` new, `−` removed, `~` changed), at most about 150 columns wide. Every element
+before/after table, or prose. Figures are Mermaid, in ` ```mermaid ` fences, changes marked
+(`+` new, `−` removed, `~` changed), about a dozen nodes at most. Every element
 of a figure names code that exists; cite the code in the text, or in the sections below.
 The same goes for a group's `why` and a design entry's `responsibility`: a figure there
 explains that group or type.

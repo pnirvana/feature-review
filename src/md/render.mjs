@@ -226,13 +226,17 @@ function tableRows(block, width) {
 }
 
 const PLAIN_LANGS = new Set(['', 'text', 'txt', 'plain', 'ascii', 'diagram', 'art', 'output', 'console-output']);
+// a diagram's source: a terminal cannot draw it (the browser view does, as atf-web draws Mermaid)
+const DIAGRAM_LANGS = new Set(['mermaid']);
 
 function codeRows(block, width, mode) {
   const lang = block.lang || '';
   const lines = block.body.map((l) => untab(l));
-  const hl = PLAIN_LANGS.has(lang.toLowerCase()) ? lines.map((l) => [[l, '']]) : highlight(lines, lang, mode);
+  const plain = PLAIN_LANGS.has(lang.toLowerCase()) || DIAGRAM_LANGS.has(lang.toLowerCase());
+  const hl = plain ? lines.map((l) => [[l, '']]) : highlight(lines, lang, mode);
   const rows = [];
-  if (lang && !PLAIN_LANGS.has(lang.toLowerCase())) rows.push({ segs: [['  ' + lang, 'dim italic']], src: 1 });
+  if (DIAGRAM_LANGS.has(lang.toLowerCase())) rows.push({ segs: [['  diagram (' + lang + '): its source here, drawn in the browser view', 'dim italic']], src: 1 });
+  else if (lang && !plain) rows.push({ segs: [['  ' + lang, 'dim italic']], src: 1 });
   hl.forEach((segs, k) => {
     hardWrap(segs, width - 2).forEach((r, y) => rows.push({ segs: [[y ? '┆ ' : '│ ', 'gray'], ...r], src: k + 2 }));
   });

@@ -29,31 +29,61 @@ changed). Prose between figures says what to notice.
 
 ## How to draw
 
-- Draw as text in a fenced block marked `diagram`, with Unicode box drawing
-  (`─ │ ┌ ┐ └ ┘ ├ ┤ ► ◄ ▼ ▲`). fr shows it exactly as written. Tables are Markdown
-  tables.
-- At most about 150 columns wide and 40 lines high. Larger means two figures, or less in
-  one.
-- **Show the change, not only the code**: mark new elements `+`, removed ones `−`,
-  changed ones `~`, in a margin column or beside the label, and say so in a legend line.
-  A removed step stays in the picture, marked: what is gone matters.
-- Mark what you could not trace (`?`, a dotted `┄` edge) instead of drawing it as fact.
-- Every box, arrow and label names code that exists: a type, a method, a field, a config
+Draw in Mermaid: a fenced block marked `mermaid`. fr's browser view draws it in the
+theme's colours, as atf-web does everywhere; the terminal viewer shows its source. Tables
+stay Markdown tables.
+
+````markdown
+```mermaid
+flowchart LR
+  ctrl["~ RefundController.refund"] -- "client.refund(key)" --> svc["~ RefundService.refund"]
+  svc -- "+ seen.contains(key)?" --> seen[("? seen")]
+  svc -- "book" --> ledger["ledger"]
+  check["− amount #lt;= 0 → reject"]:::removed -.- ctrl
+  classDef removed stroke-dasharray: 4 3
+```
+````
+
+- **Pick the diagram that answers the question** (the table above): `sequenceDiagram`
+  for an interaction, `flowchart LR` (or `TD`) for a data flow, ownership or a decision,
+  `classDiagram` for a structure with associations and multiplicity, `stateDiagram-v2`
+  for states and transitions. A timeline or a decision table is often clearer as a
+  Markdown table.
+- **Small**: about a dozen nodes or participants at most, labels of a few words. Larger
+  means two figures, or less in one.
+- **Show the change, not only the code**: start a label with `+` for new, `−` for
+  removed, `~` for changed, and say so in a sentence under the figure. A removed step
+  stays in the picture, marked (and `:::removed` dashed, with the `classDef` line from
+  the example). In a `sequenceDiagram` or `stateDiagram-v2`, mark a message's or a
+  transition's text the same way, and use `Note over` for what is gone. In a
+  `classDiagram`, `+` and `-` before a member mean public and private: mark a class with
+  `<<new>>`, `<<changed>>` or `<<removed>>` on its first line inside the braces.
+- Mark what you could not trace with `?` in the label and a dotted edge (`-.->`) instead
+  of drawing it as fact.
+- **No colours or styles of your own** beyond that `classDef`: the viewer applies the
+  theme, and a colour you choose is unreadable in one of light or dark.
+- **Syntax that always parses**:
+  - in a `flowchart`, put every node and edge label in double quotes
+    (`a["RefundService.refund()"]`, `-- "book" -->`); in the other diagrams write names,
+    messages and labels without quotes (they would show);
+  - write `<`, `>` and `"` inside a label as `#lt;`, `#gt;` and `#quot;`, a line break as
+    `<br/>`;
+  - never name a node `end` (or `graph`, `class`, `style`); one statement per line.
+
+  A figure that does not parse is shown as its source with an error: check each line
+  against these rules before writing it.
+- Every node, arrow and label names code that exists: a type, a method, a field, a config
   key, a service. Cite it in the prose under the figure, or rely on the citations in the
   same group's parts and the design entries. Never invent an element to make a picture
   tidy.
-- Before you write the figure into the file, look at it once in a monospace view
-  (`fr --print --plain …` after writing): columns that do not line up mislead. Check
-  each row with a label between two boxes: that is where they drift. Check each
-  row that carries a label between two boxes; that is where they drift.
+- **Say the point in words too**, in the sentences around the figure: in the terminal it
+  is only its source.
 
 ## Where it goes
 
 - `overview`: the change as a whole. On a multi-service change, almost always a figure of
   how the services and the touched types work together, and what is new in that.
 - A group's `why`: the figure for that slice, after the two or three sentences of why.
-  On a change of more than a handful of hunks, the risky groups usually each need one:
-  the overview shows the whole, not the path inside one slice.
   On a change of more than a handful of hunks, the risky groups usually each need one:
   the overview shows the whole, not the path inside one slice.
 - A `design` entry's `responsibility`: the type's own structure, when its associations or

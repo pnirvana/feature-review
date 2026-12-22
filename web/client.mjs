@@ -7,6 +7,7 @@ import { withoutWhitespace, nearChanges, hiddenText } from './whitespace.mjs';
 import { linesOf, lineText, lineElement, norm, methodLine } from './lines.mjs';
 import { markdownField } from './mdedit.mjs';
 import { lastText } from './lasttext.mjs';
+import { withFigureSettings } from './figures.mjs';
 
 const NAME = 'feature-review';
 const css = () => {
@@ -1938,7 +1939,7 @@ export default function mount(host, atf) {
 
   /** Markdown, sanitized by the cockpit; links to parts of the review and hunk ids work. */
   function md(text, cls = '') {
-    const node = atf.render.markdown(String(text ?? ''));
+    const node = atf.render.markdown(withFigureSettings(text));
     if (cls) node.classList.add(cls);
     const repos = repoNames();
     const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
@@ -2367,7 +2368,7 @@ export default function mount(host, atf) {
   function editor(text, onSave, label = 'Save', { more = [], placeholder = 'Your comment.', edit = null, instead = null } = {}) {
     // one field for new text at a time: another opened takes the text along (an edit stays open)
     if (openField && !(openField.edit && openField.box.isConnected)) openField.close();
-    const field = markdownField({ el, render: (t) => atf.render.markdown(t), text: last.get(edit) ?? text ?? '', placeholder });
+    const field = markdownField({ el, render: (t) => atf.render.markdown(withFigureSettings(t)), text: last.get(edit) ?? text ?? '', placeholder });
     const ta = { get value() { return field.value(); }, focus: () => field.focus() };
     const me = { edit, keep: () => last.keep(ta.value, edit, text ?? '') };
     /** Takes the field from the page, and only that (a redraw of a large review takes a second). */

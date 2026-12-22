@@ -132,3 +132,10 @@ What the workspace needs from ATF:
   server part starts the ask agent in atf-web's session daemon and types the questions
   in (`atf.sessions`: start, input, get, list, remove; ATF docs/workspaces.md). Built on
   ATF's branch `workspace-sessions`. Without it the page says so and asks nothing.
+- **A wider wrap for Mermaid's flowchart labels** (2026-12-22): the agent draws its
+  figures in Mermaid, which atf-web draws wherever Markdown is shown
+  (`atf.render.markdown`). With Mermaid's default (`flowchart.wrappingWidth` 200) in
+  atf-web's monospace font, a label breaks inside a Java name ("RefundControlle / r").
+  Until ATF's `mermaidConfig` sets a wider one, fr adds
+  `%%{init: {"flowchart": {"wrappingWidth": 400}}}%%` to each figure that sets nothing of
+  its own (`web/figures.mjs`), so "source" shows that line too.

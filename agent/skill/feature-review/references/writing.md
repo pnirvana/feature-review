@@ -56,7 +56,7 @@ each, marked "also in".
 - **Checked, nothing found** (no contract touched, no callers, no consumers found in
   these repositories): say it in your final message, which the coordinator passes on.
   An empty section means only that nothing was found.
-- **Figures**: drawn as text in ` ```diagram ` fences, in `overview`, a group's `why` or a
+- **Figures**: drawn in ` ```mermaid ` fences, in `overview`, a group's `why` or a
   design entry (`understanding.md`). In a finding's note, a short numbered path is
   usually clearer than a figure.
 - **What you could not trace**: a `not-traced` finding at the dependent line, or a ghost

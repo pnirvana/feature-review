@@ -461,6 +461,13 @@ test('an overview with a drawn figure; a finding also at other lines; a contract
   // a fence of code still warns
   const pasted = { ...ann, overview: '```java\na();\nb();\nc();\nd();\n```' };
   assert.ok((await checkAnnotations(pasted, ws)).warnings.some((w) => /pasted code/.test(w.msg)));
+  // a Mermaid figure is not pasted code either; the terminal shows its source, labelled
+  const mermaid = { ...ann, overview: 'The key:\n\n```mermaid\nflowchart LR\n  a["gateway"] -- "key" --> b["refund-service"]\n  b -- "book" --> c["ledger"]\n  b -- "+ seen.add(key)" --> d[("? seen")]\n```' };
+  const mChecked = { ann: mermaid, ...(await checkAnnotations(mermaid, ws)) };
+  assert.ok(!mChecked.warnings.some((w) => /pasted code/.test(w.msg)), JSON.stringify(mChecked.warnings));
+  const mt = text(buildRows(ws, { marks: {}, comments: [] }, { width: 110, tint: false, lens: 'groups', ann: mChecked }));
+  assert.match(mt, /diagram \(mermaid\): its source here, drawn in the browser view/);
+  assert.match(mt, /b -- "\+ seen\.add\(key\)" --> d\[\("\? seen"\)\]/);
   for (const lens of ['groups', 'services']) {
     const rows = buildRows(ws, { marks: {}, comments: [] }, { width: 110, tint: false, lens, ann: checked });
     const t = text(rows);

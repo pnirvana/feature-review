@@ -16,6 +16,8 @@ export const annotationsPath = (root) => path.join(root, STATE_DIR, 'annotations
 export const MAX_REF_LINES = 60;
 /** Longer code blocks in prose are pasted code: a citation shows the real code instead. */
 export const MAX_PASTED_LINES = 3;
+/** Fenced blocks that are figures the agent drew, not pasted code. */
+const FIGURE_LANGS = new Set(['mermaid', 'diagram']);
 
 export const ENUMS = {
   risk: ['high', 'medium', 'low'],
@@ -218,8 +220,8 @@ export async function checkAnnotations(ann, ws) {
   const prose = (x, at) => {
     if (typeof x === 'string') {
       if (!x.includes('```') && !x.includes('~~~')) return;
-      // a ```diagram fence is a figure drawn by the agent, not pasted code
-      for (const b of parseDoc(x).filter((y) => y.kind === 'code' && y.lang !== 'diagram' && y.body.length > MAX_PASTED_LINES))
+      // a ```mermaid (or older ```diagram) fence is a figure drawn by the agent, not pasted code
+      for (const b of parseDoc(x).filter((y) => y.kind === 'code' && !FIGURE_LANGS.has(y.lang) && y.body.length > MAX_PASTED_LINES))
         warn(at, `${b.body.length} lines of pasted code: cite the code instead (a ref), so it comes from git`);
     } else if (Array.isArray(x)) x.forEach((y, i) => prose(y, `${at}[${i}]`));
     else if (x && typeof x === 'object' && !isRef(x)) for (const [k, v] of Object.entries(x)) if (k !== 'written') prose(v, at ? `${at}.${k}` : k);

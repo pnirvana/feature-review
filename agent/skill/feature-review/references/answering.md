@@ -42,7 +42,7 @@ path as the question needs.
 ## The answer, in your pane
 
 - Direct and short: the answer first, then the evidence. Cite as `repo/file:line`.
-- A picture when the question is about how things work together: a figure as text, under
+- A picture when the question is about how things work together: a Mermaid figure, under
   the rules in `understanding.md` (beside this file).
 - What you could not establish: say so ("not traced: the client of the other service is
   in no checkout"). Never guess to fill a gap.
@@ -59,7 +59,7 @@ the answer in your pane and add it to the file, every time:
 
 - `asked`: the id from the prompt;
 - `question`: the reviewer's question, word for word;
-- `answer`: Markdown, the same answer as in your pane, figures in ` ```diagram ` fences;
+- `answer`: Markdown, the same answer as in your pane, figures in ` ```mermaid ` fences;
 - `ref`: when the question is about a place, the lines the answer is about (the `Where:`
   line, or a range when it explains a block). It is shown under those lines in the diff.
   No `ref` for a question about the whole change.
@@ -94,7 +94,7 @@ EOF
   answer is about.
 - **What:** written as the reviewer's comment to the authors, not as your answer to the
   reviewer: what is wrong or asked for, why, and the evidence (citations, a figure in a
-  ` ```diagram ` fence). Markdown: headings, lists, code spans, fences. Only what the
+  ` ```mermaid ` fence). Markdown: headings, lists, code spans, fences. Only what the
   reviewer asked for; leave out what they did not take.
 - fr prints the comment's id and place; say in your pane where you put it. fr marks it
   as written by you; the reviewer can edit or delete it. One comment per place: several
