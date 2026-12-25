@@ -9,8 +9,10 @@ code. Writes: `findings` (at the changed lines), and the `requested` and `risk` 
 2. Walk up to what triggers it: a controller endpoint, a message listener, a scheduled
    job, a startup hook. Search for callers across all worktrees and the other
    checkouts; name the entry point in the finding. Callers found by text search: say so.
-3. State each change as **"given X: before Y, now Z"**. One finding per observable
-   change, not per file, at the line that makes the difference.
+3. Describe each change as the situation it happens in, what happened before, and what
+   happens now, in plain sentences (`writing.md`): "If the broker is down when an order
+   is created, … Before this change, … Now, …". One finding per observable change, not
+   per file, at the line that makes the difference.
 4. Compare with the intent. An unrequested behaviour change is the most important thing
    you can find: say "not requested" in the finding's note, and give its group
    `requested: "no"` (see "one hunk, two concerns" in `writing.md`).
@@ -32,7 +34,8 @@ code. Writes: `findings` (at the changed lines), and the `requested` and `risk` 
    with a concrete failure: these inputs or this state, this wrong result. No style: the
    build's checks and the CI's analysis judge that.
 7. Find the test that demonstrates each change, and name it in the finding (by its
-   name; its lines are cited in `tests`). None: say "no test" and raise the risk.
+   name; its lines are cited in `tests`). None: say that no test covers it, and raise
+   the risk (`../SKILL.md`, "Risk levels").
 8. Prove what you can by running it, in a copy (`../SKILL.md`, hard rule 1), never in
    the worktrees: a test that shows the bug, the change's own tests, a compile that
    confirms a break. The merge requests' pipelines count too: a failing job, a test the

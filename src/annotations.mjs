@@ -13,6 +13,8 @@ import { analysisGaps } from './analysis.mjs';
 import { guidelineGaps } from './guidelines.mjs';
 
 export const annotationsPath = (root) => path.join(root, STATE_DIR, 'annotations.json');
+/** The independent hunt's findings (agent/skill/feature-review/references/hunt.md), merged by the prep agent. */
+export const huntPath = (root) => path.join(root, STATE_DIR, 'hunt.json');
 export const MAX_REF_LINES = 60;
 /** Longer code blocks in prose are pasted code: a citation shows the real code instead. */
 export const MAX_PASTED_LINES = 3;
@@ -53,6 +55,34 @@ export function readAnnotations(root) {
   } catch (e) {
     return { error: `${p}: not valid JSON: ${e.message}` };
   }
+}
+
+/** {hunt} | {hunt: null} (no file) | {error}: the hunt file, read as JSON. */
+export function readHunt(root) {
+  const p = huntPath(root);
+  try {
+    return { hunt: JSON.parse(fs.readFileSync(p, 'utf8')) };
+  } catch (e) {
+    if (e.code === 'ENOENT') return { hunt: null };
+    return { error: `${p}: ${e instanceof SyntaxError ? `not valid JSON: ${e.message}` : e.message}` };
+  }
+}
+
+/**
+ * The hunt file checked: its findings as the annotation file's are (citations, fields,
+ * links), and marked as the hunt's (ids hunt-…, found_by hunt: …). → {errors, warnings, findings}
+ */
+export async function checkHunt(hunt, ws) {
+  if (!hunt || typeof hunt !== 'object' || !Array.isArray(hunt.findings)) return { errors: [{ at: 'findings', msg: 'missing: {"version": 1, "findings": [ … ]}' }], warnings: [], findings: 0 };
+  const res = await checkAnnotations({ version: 1, findings: hunt.findings }, ws);
+  const mine = (e) => e.at === 'findings' || e.at.startsWith('findings[') || e.at.startsWith('findings.');
+  const errors = res.errors.filter(mine);
+  const warnings = res.warnings.filter(mine);
+  hunt.findings.forEach((f, i) => {
+    if (typeof f?.id === 'string' && !f.id.startsWith('hunt-')) warnings.push({ at: `findings[${i}].id`, msg: `"${f.id}": start it with hunt-, so the prep agent tells the hunt's findings apart` });
+    if (!String(f?.found_by ?? '').startsWith('hunt:')) warnings.push({ at: `findings[${i}].found_by`, msg: 'start it with "hunt:" and say how you found it' });
+  });
+  return { errors, warnings, findings: hunt.findings.length };
 }
 
 // ---------- hunk ids ----------

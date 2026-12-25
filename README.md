@@ -57,8 +57,9 @@ before stay:
 | `codex` | `~/.agents/skills`, which other agents may read too | none: ATF cannot start it as one |
 
 The definitions are `feature-review-prep`, which prepares a review (`--agent
-feature-review-prep` when a task is started), and `feature-review-ask`, which answers
-your questions (`A`). With Codex, start the preparing task without `--agent` and say in
+feature-review-prep` when a task is started), `feature-review-hunt`, which hunts for
+defects beside it, independently, and `feature-review-ask`, which answers your questions
+(`A`). With Codex, start the preparing task without `--agent` and say in
 it: "use the `feature-review` skill to prepare the review of `<dir>`".
 
 **Which agent answers `A`:** Pi, unless you choose another: in atf-web, *Settings › Yours
@@ -258,6 +259,15 @@ the intent (the issue text) and any other checkouts to search for consumers. The
 reads the change and writes `<dir>/.feature-review/annotations.json`. It changes no
 code. It runs `fr check` until the file is clean, stamps it, and finishes the task with
 how to open the review and what needs a real read.
+
+Beside it, the coordinator starts a second agent, `feature-review-hunt`, which sees only
+the change and looks for what breaks (`references/hunt.md`). It writes its findings to
+`<dir>/.feature-review/hunt.json` (`fr check --hunt` checks them), without seeing the
+prep agent's work. The prep agent merges them before its verification: the ones it had
+too, rated at the higher of the two levels with the disagreement said in the note; the
+ones it missed, added; the wrong ones left out, with the reason in its final message.
+Two independent passes find more than one, and a serious finding one of them rated
+down comes back up.
 
 `agent/skill/feature-review/SKILL.md` holds its procedure and rules. Its references
 hold the method, one file per concern as in review-agents: behaviour, design, language

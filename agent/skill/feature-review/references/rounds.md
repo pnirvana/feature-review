@@ -62,6 +62,25 @@ as the agent definition `feature-review-prep` (`--agent`; Pi, Copilot, opencode 
 Code have it: `atf agents`). An agent without definitions (Codex): no `--agent`, and the
 task says to use the `feature-review` skill.
 
+**Start an independent hunt beside it, every time.** A second agent, which sees only the
+change and looks for what breaks (`hunt.md`), finds what one pass misses and catches
+findings the prep agent rated too low. Both run at once:
+
+```sh
+atf add "Hunt for defects: <feature>" --agent feature-review-hunt \
+  --desc "Feature directory: <dir>. Intent: <intent>. Other checkouts: <paths>."
+atf add "Prepare the review: <feature>" --agent feature-review-prep \
+  --desc "Feature directory: <dir>. Intent: <intent>. Other checkouts: <paths>. The rules: fr guidelines <dir>. Independent hunt: <hunt task id>; merge its findings (SKILL.md step 8)."
+atf spawn <hunt task>
+atf spawn <prep task>
+```
+
+The prep agent merges the hunt's findings before it verifies, and waits for the hunt
+(`atf block … --on <hunt task>`) if it gets there first: start it again when the hunt is
+done. Never give the hunt the prep agent's file or notes, nor the reverse before the
+merge: their independence is the point. Without a definition (Codex), the hunt's task
+says to use the `feature-review` skill's `references/hunt.md`.
+
 ## The threads in fr
 
 Every thread of the merge requests belongs in the review, not only the reviewer's: what a

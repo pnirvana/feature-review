@@ -9,7 +9,7 @@ import { parsePatch, hunkKey, discover, loadWorkspace, units, MANIFEST } from '.
 import { readState, update, setMarks, addComment, locate } from '../src/state.mjs';
 import { overviewRows } from '../src/overview.mjs';
 import { buildRows, readingOrder, UNGROUPED } from '../src/rows.mjs';
-import { checkAnnotations, unitIds, stamp, staleness, resolver } from '../src/annotations.mjs';
+import { checkAnnotations, unitIds, stamp, staleness, resolver, checkHunt } from '../src/annotations.mjs';
 import { plain } from '../src/md/term.mjs';
 
 let top;
@@ -447,6 +447,23 @@ test('explanations: a question and an answer each; a citation when about a line,
   for (const x of ['explanations[0].answer', 'explanations[1].question', 'explanations[1].ref', 'explanations[2].question']) assert.ok(at.includes(x), `${x}: ${at}`);
   ann.explanations = 'no';
   assert.ok((await checkAnnotations(ann, ws)).errors.some((e) => e.at === 'explanations' && /list/.test(e.msg)));
+});
+
+test('the hunt file: its findings checked as the annotation file\'s, marked as the hunt\'s', async () => {
+  const ws = await loadWorkspace(dir);
+  const f = { ...sampleAnnotations().findings[0], id: 'hunt-no-check', found_by: 'hunt: read the controller', confidence: 'likely' };
+  const good = await checkHunt({ version: 1, findings: [f] }, ws);
+  assert.deepEqual(good.errors, []);
+  assert.deepEqual(good.warnings, []);
+  assert.equal(good.findings, 1);
+  // a citation that does not resolve, an id and found_by not marked as the hunt's
+  const bad = await checkHunt({ version: 1, findings: [{ ...f, id: 'no-check', found_by: 'grep', ref: { repo: 'gateway', file: 'Nope.java', lines: '1' } }] }, ws);
+  assert.ok(bad.errors.some((e) => e.at === 'findings[0].ref'), JSON.stringify(bad.errors));
+  assert.ok(bad.warnings.some((w) => w.at === 'findings[0].id'));
+  assert.ok(bad.warnings.some((w) => w.at === 'findings[0].found_by'));
+  // no groups, intent or overview needed; not a list of findings: an error
+  assert.ok(!good.warnings.some((w) => /group|intent|hunk/.test(w.at)));
+  assert.equal((await checkHunt({ findings: 'x' }, ws)).errors[0].at, 'findings');
 });
 
 test('a finding\'s confidence: checked, and shown beside its kind unless likely', async () => {

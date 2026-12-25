@@ -10,7 +10,8 @@ description: Prepare a feature's change for human review with fr (feature review
 a review: before starting the prep agent (the feature's rules) and after it (the first
 pass, the merge requests)? `references/rounds.md`. A
 re-review, after a round ended and the authors applied changes? `references/rereview.md`
-first: it changes the procedure below.)
+first: it changes the procedure below. Started as the independent hunt
+(`feature-review-hunt`)? Read `references/hunt.md`: that is your task.)
 
 You prepare a change for a human reviewer. You did not write the change, and you do not
 approve, fix or edit it. The reviewer reads the diff in `fr`, the feature-review viewer,
@@ -36,6 +37,7 @@ The references in this skill folder, read each before the step that needs it:
 | `references/language.md` | names, and tests as requirements |
 | `references/contracts.md` | unchanged callers, contracts, consumers, rollout |
 | `references/verification.md` | the last pass: try to refute what you wrote |
+| `references/hunt.md` | the independent hunt for defects, started beside you; merged in step 8 |
 | `references/answering.md` | later, beside fr: answering the reviewer's questions |
 | `references/rereview.md` | a re-review: the round after, how each earlier issue was resolved |
 | `references/rounds.md` | the coordinator: the feature's rules, the first pass, the merge requests' threads |
@@ -135,7 +137,7 @@ a line); never imply you ran something you did not.
 directory, the intent (the issue, or the plan's goal) and any other checkouts to search
 for consumers and precedent. Claim it (`atf start <task>`), declare the steps
 (`atf steps <task> "map" "behaviour" "design" "language and tests" "contracts and
-callers" "understanding" "groups" "verify"`) and tick each off as you go. Without ATF, whoever asked
+callers" "understanding" "groups" "merge the hunt" "verify"`) and tick each off as you go. Without ATF, whoever asked
 gives you the same three things. On a small change (a few hunks), steps 2 to 5 can be
 one reading; declare the steps you will really do.
 
@@ -146,7 +148,7 @@ cannot be judged: `atf block <task> -m "need the intent: …"` (or ask), and sto
    read the whole change once with fr's signals in place:
    `fr --print --plain --lens services --layout unified --width 160 <dir>`. The base of
    each worktree is in its heading (`base origin/main 19c2622`). Note each worktree's
-   `git rev-parse HEAD` and `git status --porcelain` (compared again in step 7).
+   `git rev-parse HEAD` and `git status --porcelain` (compared again in step 9).
    Start the static analysis now, in a copy, while you read →
    `references/analysis.md`; its issues show in fr under their lines, evidence for step 2.
    Read the guidelines (`fr guidelines <dir>`, hard rule 10) before step 2: every later
@@ -167,13 +169,31 @@ cannot be judged: `atf block <task> -m "need the intent: …"` (or ask), and sto
 
    Write the file as soon as you have something (`intent` and the first findings), and
    run `fr check <dir>` after each step: fix citations as you go, not at the end.
-8. **Verify** → `references/verification.md`: refute, lower, remove, add what is
+8. **Merge the hunt.** When your task names a hunt task (the coordinator started an
+   independent hunt beside you: `references/hunt.md`), its findings are in
+   `<dir>/.feature-review/hunt.json`. Don't open that file before this step: your own
+   reading stays independent too. Its task not done yet (`atf show <hunt task>`): write
+   a checkpoint, then `atf block <task> -m "waiting for the hunt" --on <hunt task>`; the
+   coordinator starts you again when it is done, and you continue from your file. Then,
+   for each of its findings:
+   - **one of yours** (the same problem, at or near the same lines): keep yours. Where
+     the hunt rated it higher, take the higher level, unless the code shows the hunt is
+     wrong. Either way, when the two of you disagreed, say so in the note in a sentence:
+     "An independent pass rated this `high`, because …". Add "also found by the
+     independent hunt" to `found_by`.
+   - **new to you**: add it as it is, with its `id` and `found_by`. It goes through
+     verification like yours.
+   - **wrong**, as the code shows: leave it out, and list it in your final message with
+     the reason.
+
+   No hunt task: go on, and say in your final message that no hunt ran.
+9. **Verify** → `references/verification.md`: refute, lower, remove, add what is
    missing. Then `fr check <dir>` until it reports no errors and every warning is fixed
    or one you can explain. Compare HEAD and `git status` with step 1: changed means an
    implementing agent is still at work, so `atf block <task> -m "the change is still
    moving: <repo> changed while I annotated"` instead of finishing. Otherwise
    `fr check --stamp <dir>`: it records which state of the code your annotations fit.
-9. **Finish.** `atf artifact <task> <dir>/.feature-review/annotations.json`, then
+10. **Finish.** `atf artifact <task> <dir>/.feature-review/annotations.json`, then
    `atf done <task> -m "…"`, self-contained:
    - how to open it: `fr <dir>`;
    - the highest risk and why, in two sentences;
@@ -182,6 +202,8 @@ cannot be judged: `atf block <task> -m "need the intent: …"` (or ask), and sto
    - what you could not trace;
    - the static analysis: which analysers ran on which services, which could not and why;
    - the guidelines you held it to (`fr guidelines`), and how many findings rest on one;
+   - the hunt: how many of its findings you had too, how many you added, raised or left
+     out (and why), or that no hunt ran;
    - the verification: kept, lowered, removed, added.
 
 Code that does not compile (a missing import, a class not matching its file) is a finding

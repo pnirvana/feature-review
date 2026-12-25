@@ -6,7 +6,7 @@ import { parseArgs } from 'node:util';
 import { loadWorkspace } from '../src/workspace.mjs';
 import { readState, withReviewerState, setThreads, setReview, update, addComment, editComment, deleteComment, commentPlace, questionPlace, locate, dismissFinding, dismissItem, markDismissed, ITEMS, restoreFinding, dismissalOf, DISMISS_HOW, proposeDismissal, acceptProposal, rejectProposal, findingHash } from '../src/state.mjs';
 import { buildRows, highlightFiles } from '../src/rows.mjs';
-import { annotationsPath, readAnnotations, checkAnnotations, unitIds, hunkRange, stamp } from '../src/annotations.mjs';
+import { annotationsPath, readAnnotations, checkAnnotations, unitIds, hunkRange, stamp, huntPath, readHunt, checkHunt } from '../src/annotations.mjs';
 import { fit, plain } from '../src/md/term.mjs';
 import { loadConfig, initConfig, SETTINGS } from '../src/config.mjs';
 import { configureTheme } from '../src/ui/theme.mjs';
@@ -18,7 +18,7 @@ const USAGE = `usage: fr [dir] [options]          the viewer (or --print)
        fr hunks [dir] [--json]      the hunks with their ids, for citing them
        fr guidelines [dir] [--json] the rules the review holds the change to (organisation,
                                     the coding agents', repository, feature)
-       fr check [dir] [--stamp]     check the annotation file
+       fr check [dir] [--stamp]     check the annotation file (--hunt: the hunt's file instead)
        fr config [init]             the settings in effect; init writes the settings file
        fr feedback [--since 2w] [--json]  what the feedback key (!) recorded, by kind
        fr comment [dir] --at <repo>/<file>[:<line>] | --question <q-id>  [--text T]
@@ -123,6 +123,7 @@ try {
       highlight: { type: 'string' },
       json: { type: 'boolean' },
       stamp: { type: 'boolean' },
+      hunt: { type: 'boolean' },
       since: { type: 'string' },
       at: { type: 'string' },
       question: { type: 'string' },
@@ -229,6 +230,7 @@ async function guidelinesCmd() {
 
 async function check() {
   const ws = await loadWorkspace(dir);
+  if (o.hunt) return checkHuntFile(ws);
   const { ann, error } = readAnnotations(ws.root);
   if (error || !ann) {
     const msg = error ?? `no annotation file: ${annotationsPath(ws.root)}`;
@@ -264,6 +266,20 @@ async function check() {
       `${ok ? 'ok' : `${res.errors.length} error(s)`}: ${res.groups.length} group(s), ${citations} citation(s), ${grouped}/${res.ids.length} hunks grouped` +
         (stamped ? '; stamped with the current state of the code' : ok && !o.stamp ? '' : !ok && o.stamp ? '; not stamped (fix the errors first)' : ''),
     );
+  }
+  process.exit(ok ? 0 : 1);
+}
+
+/** fr check --hunt: the independent hunt's findings (.feature-review/hunt.json). */
+async function checkHuntFile(ws) {
+  const { hunt, error } = readHunt(ws.root);
+  const res = error || !hunt ? { errors: [{ at: '', msg: error ?? `no hunt file: ${huntPath(ws.root)}` }], warnings: [], findings: 0 } : await checkHunt(hunt, ws);
+  const ok = res.errors.length === 0;
+  if (o.json) console.log(JSON.stringify({ ok, ...res }, null, 2));
+  else {
+    for (const e of res.errors) console.log(`error   ${e.at}: ${e.msg}`);
+    for (const w of res.warnings) console.log(`warning ${w.at}: ${w.msg}`);
+    console.log(`${ok ? 'ok' : `${res.errors.length} error(s)`}: ${res.findings} finding(s) in the hunt file`);
   }
   process.exit(ok ? 0 : 1);
 }
