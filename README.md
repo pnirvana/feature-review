@@ -264,8 +264,8 @@ Beside it, the coordinator starts a second agent, `feature-review-hunt`, which s
 the change and looks for what breaks (`references/hunt.md`). It writes its findings to
 `<dir>/.feature-review/hunt.json` (`fr check --hunt` checks them), without seeing the
 prep agent's work. The prep agent merges them before its verification: the ones it had
-too, rated at the higher of the two levels with the disagreement said in the note; the
-ones it missed, added; the wrong ones left out, with the reason in its final message.
+too, rated at the higher of the two levels with the disagreement said in the note, and
+shown as *found twice*; the ones it missed, added, shown as *found by the hunt*; the wrong ones left out, with the reason in its final message.
 Two independent passes find more than one, and a serious finding one of them rated
 down comes back up.
 

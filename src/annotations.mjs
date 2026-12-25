@@ -22,10 +22,13 @@ export const MAX_PASTED_LINES = 3;
 const FIGURE_LANGS = new Set(['mermaid', 'diagram']);
 /** How sure the agent is of a finding, when not the usual (likely): shown beside its kind. */
 export const confidenceTag = (f) => (f?.confidence === 'confirmed' || f?.confidence === 'unsure' ? f.confidence : '');
+/** What a finding's label says besides its kind: how sure, and which pass found it (the hunt's merge). */
+export const findingTags = (f) => [confidenceTag(f), { added: 'found by the hunt', both: 'found twice' }[f?.hunt] ?? ''].filter(Boolean);
 
 export const ENUMS = {
   risk: ['high', 'medium', 'low'],
   confidence: ['confirmed', 'likely', 'unsure'],
+  hunt: ['added', 'both'],
   requested: ['yes', 'no', 'unclear'],
   role: ['interface', 'implementation', 'test', 'config', 'migration', 'infra', 'docs'],
   side: ['new', 'old'],
@@ -332,6 +335,7 @@ export async function checkAnnotations(ann, ws) {
     if (!str(f.note)) err(`${at}.note`, 'missing');
     oneOf(f.severity, ENUMS.risk, `${at}.severity`);
     oneOf(f.confidence, ENUMS.confidence, `${at}.confidence`);
+    oneOf(f.hunt, ENUMS.hunt, `${at}.hunt`);
     const r = refs.get(f.ref);
     if (r?.ok && (r.external || !r.units.length)) warn(`${at}.ref`, 'cites no changed line: a finding is shown under the changed line it is about (unchanged code that should have changed: a ghost)');
     // other lines the same problem shows at (a cause in one service, its effect in another)

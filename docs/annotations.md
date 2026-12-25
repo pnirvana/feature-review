@@ -165,7 +165,9 @@ Shown under the last cited line, in the diff, with the cited lines marked in the
 `confirmed` (seen happening: a test, a compile, a run) | `likely` (the default: the code
 shows it) | `unsure` (it depends on what could not be seen); shown beside the kind unless
 `likely`. The two are apart: a serious finding that could not be confirmed is `high` and
-`unsure`.
+`unsure`. `hunt`: optional, set by the prep agent when it merges the independent hunt's
+findings (`references/hunt.md`): `both` (both passes found it, each on its own) | `added`
+(only the hunt found it); shown beside the kind as "found twice" or "found by the hunt".
 `id`: optional, letters, digits, `-` `_` `.`, unique among the findings: for links to
 this finding from other text (`#finding:<id>`). Give one always, and keep it when the file
 is revised: the reviewer's dismissals match a finding by it (below). `also`: optional, more citations of changed lines where the same problem shows (a cause in

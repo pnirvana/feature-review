@@ -6,7 +6,7 @@
 // Sources: fr's signals that know their line (src/signals.mjs, src/asserts.mjs); the
 // agent's unchanged callers (anchored at the change they depend on), test flags and
 // findings that cite changed lines. What cites no changed line stays a note, as before.
-import { hunkRange, confidenceTag } from './annotations.mjs';
+import { hunkRange, findingTags } from './annotations.mjs';
 import { signalLayer } from './signals.mjs';
 
 const where = (r) => `${r.repo}/${r.file.split('/').pop()}:${r.side === 'old' ? '-' : ''}${r.from === r.to ? r.from : `${r.from}-${r.to}`}`;
@@ -88,7 +88,7 @@ export function collectCallouts(ws, ann) {
     if (f?.$dismissed) return void inlined.add(f);
     if (!inChange(r)) return;
     inlined.add(f);
-    const c = { key: `finding:${i}`, src: f, source: 'agent', about: `agent:finding${f?.kind ? `:${f.kind}` : ''}`, level: f.severity === 'low' || f.$like ? 'info' : 'warn', label: human(f.kind || 'finding') + (confidenceTag(f) ? ` · ${human(confidenceTag(f))}` : ''), md: true, ...(f.$like ? { like: f.$like } : {}), ...(f.$proposed ? { proposed: f.$proposed } : {}) };
+    const c = { key: `finding:${i}`, src: f, source: 'agent', about: `agent:finding${f?.kind ? `:${f.kind}` : ''}`, level: f.severity === 'low' || f.$like ? 'info' : 'warn', label: [human(f.kind || 'finding'), ...findingTags(f).map(human)].join(' · '), md: true, ...(f.$like ? { like: f.$like } : {}), ...(f.$proposed ? { proposed: f.$proposed } : {}) };
     add(unitFor(r), { ...c, text: f.note ?? '', ...(f.found_by ? { found_by: String(f.found_by) } : {}), ...span(r) });
     // the other lines the same problem shows at: marked, with a pointer to the finding
     (Array.isArray(f.also) ? f.also : []).map(res).forEach((a, j) => {

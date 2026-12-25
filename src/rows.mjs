@@ -18,7 +18,7 @@ import { fileTexts } from './workspace.mjs';
 import { locate, pendingQuestions, DISMISS_HOW } from './state.mjs';
 import { isMe, ownerOf, statusOf, nameOf, needsMe, syncStateOf, syncing } from './threads.mjs';
 import { collectCallouts } from './inline.mjs';
-import { confidenceTag } from './annotations.mjs';
+import { findingTags } from './annotations.mjs';
 import { resolutionsOf, awaitingVerdict, STATE_SHOWN } from './resolutions.mjs';
 import { signalLayer } from './signals.mjs';
 import './ui/theme.mjs'; // the theme's named styles, the fallback until the viewer asks the terminal
@@ -1199,7 +1199,7 @@ export function sectionRows(ws, checked, sec, { width = 100 } = {}) {
   if (sec.kind === 'finding') {
     const f = sec.item;
     const res = checked?.refs?.get(f.ref) ?? null;
-    const c = { key: `finding:${sec.i}`, src: f, source: 'agent', about: `agent:finding${f?.kind ? `:${f.kind}` : ''}`, level: f.severity === 'low' ? 'info' : 'warn', label: human(f.kind || 'finding') + (confidenceTag(f) ? ` · ${human(confidenceTag(f))}` : ''), md: true, text: f.note ?? '', ref: res, refRaw: f.ref };
+    const c = { key: `finding:${sec.i}`, src: f, source: 'agent', about: `agent:finding${f?.kind ? `:${f.kind}` : ''}`, level: f.severity === 'low' ? 'info' : 'warn', label: [human(f.kind || 'finding'), ...findingTags(f).map(human)].join(' · '), md: true, text: f.note ?? '', ref: res, refRaw: f.ref };
     return calloutRows(ctx, c, {}, 0).filter((r) => !r.gap);
   }
   if (sec.kind === 'group') {

@@ -33,6 +33,9 @@ const SEVERITY = { high: 0, medium: 1, low: 2 };
 const RISK = { high: 'fr-b-high', medium: 'fr-b-medium', low: 'fr-b-low', broken: 'fr-b-high', unclear: 'fr-b-medium', ok: 'fr-b-low', no: 'fr-b-high', yes: 'fr-b-low' };
 const human = (k) => String(k ?? '').replace(/[-_]/g, ' ');
 /** How sure the agent is of a finding, when not the usual (likely): src/annotations.mjs confidenceTag. */
+/** Which of the two passes found a finding (the prep agent's merge of the independent hunt, SKILL.md step 8). */
+const HUNT = { added: 'found by the hunt', both: 'found twice' };
+const HUNT_TIP = { added: 'only the independent hunt found it; the prep agent checked it and added it', both: 'the prep agent and the independent hunt both found it, each on its own' };
 const confidenceTag = (f) => (f?.confidence === 'confirmed' || f?.confidence === 'unsure' ? f.confidence : '');
 const badge = (text, cls = '') => el('span', { class: `fr-badge ${cls}` }, String(text).toUpperCase().replace(/[-_]/g, ' '));
 const plainMd = (s) =>
@@ -1008,7 +1011,7 @@ export default function mount(host, atf) {
     const fine = [];
     list(a, 'findings').forEach((f, i) => {
       if (f?.$dismissed) return; // under Dismissed
-      flagged.push({ kind: 'finding', i, id: `finding:${i}`, label: firstLine(f?.note) || human(f?.kind), attn: f?.$like || f?.severity === 'low' ? 'low' : f?.severity === 'high' ? 'high' : 'medium', rating: f?.severity && badge(f.severity, RISK[f.severity]), badges: [kindTag('finding', f?.kind), confidenceTag(f) && badge(confidenceTag(f), f.confidence === 'unsure' ? 'fr-b-medium' : 'fr-b-info'), f?.$like && badge('like one dismissed', 'fr-b-info'), f?.$proposed && badge('dismissal proposed', 'fr-b-info')], ...(f?.$like ? { tip: likeText(f.$like) } : f?.$proposed ? { tip: `${f.$proposed.by} proposes to dismiss it: ${DISMISS[f.$proposed.how] ?? f.$proposed.how}, ${f.$proposed.reason} (R accepts it)` } : {}), ...progress(resOf(f?.ref)?.units ?? []) });
+      flagged.push({ kind: 'finding', i, id: `finding:${i}`, label: firstLine(f?.note) || human(f?.kind), attn: f?.$like || f?.severity === 'low' ? 'low' : f?.severity === 'high' ? 'high' : 'medium', rating: f?.severity && badge(f.severity, RISK[f.severity]), badges: [kindTag('finding', f?.kind), confidenceTag(f) && badge(confidenceTag(f), f.confidence === 'unsure' ? 'fr-b-medium' : 'fr-b-info'), HUNT[f?.hunt] && badge(HUNT[f.hunt], 'fr-b-info'), f?.$like && badge('like one dismissed', 'fr-b-info'), f?.$proposed && badge('dismissal proposed', 'fr-b-info')], ...(f?.$like ? { tip: likeText(f.$like) } : f?.$proposed ? { tip: `${f.$proposed.by} proposes to dismiss it: ${DISMISS[f.$proposed.how] ?? f.$proposed.how}, ${f.$proposed.reason} (R accepts it)` } : {}), ...progress(resOf(f?.ref)?.units ?? []) });
     });
     list(a, 'contracts').forEach((c, i) => {
       if (c?.$dismissed) return;
@@ -3103,9 +3106,10 @@ export default function mount(host, atf) {
       'div',
       { class: 'fr-doc' },
       h2(badge(f.kind || 'finding', f.severity === 'low' ? 'fr-b-info' : f.severity === 'high' ? 'fr-b-high' : 'fr-b-medium'), ' ', whereEl(res, f.ref, 'fr-where', true)),
-      el('div', { class: 'fr-meta' }, f.severity ? el('span', {}, `severity ${f.severity}${confidenceTag(f) ? ` · ${confidenceTag(f)}` : ''}`) : null, whereEl(res, f.ref, 'fr-where meta'), f.id ? el('span', { class: 'meta' }, `#finding:${f.id}`) : null, el('span', { class: 'fr-grow' }), f.$dismissed ? null : dismissButton('finding', i, 'Dismiss…')),
+      el('div', { class: 'fr-meta' }, f.severity ? el('span', {}, `severity ${f.severity}${confidenceTag(f) ? ` · ${confidenceTag(f)}` : ''}`) : null, HUNT[f.hunt] ? el('span', { title: HUNT_TIP[f.hunt] }, HUNT[f.hunt]) : null, whereEl(res, f.ref, 'fr-where meta'), f.id ? el('span', { class: 'meta' }, `#finding:${f.id}`) : null, el('span', { class: 'fr-grow' }), f.$dismissed ? null : dismissButton('finding', i, 'Dismiss…')),
       dismissBanner(f),
       md(f.note),
+      f.found_by ? el('div', { class: 'meta' }, `found by ${f.found_by}`) : null,
       resolutionBox(resolutionOfFinding(i)),
       refBlock(res, f.ref),
       list(f, 'also').length ? [el('h3', {}, 'Also at'), list(f, 'also').map((r) => refBlock(resOf(r), r))] : null,

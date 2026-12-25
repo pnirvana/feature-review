@@ -466,7 +466,7 @@ test('the hunt file: its findings checked as the annotation file\'s, marked as t
   assert.equal((await checkHunt({ findings: 'x' }, ws)).errors[0].at, 'findings');
 });
 
-test('a finding\'s confidence: checked, and shown beside its kind unless likely', async () => {
+test('a finding\'s confidence and which pass found it: checked, and shown beside its kind', async () => {
   const ws = await loadWorkspace(dir);
   const ann = sampleAnnotations();
   ann.findings[0].confidence = 'unsure';
@@ -478,6 +478,12 @@ test('a finding\'s confidence: checked, and shown beside its kind unless likely'
   assert.doesNotMatch(text(buildRows(ws, { marks: {}, comments: [] }, { width: 110, tint: false, lens: 'groups', ann: { ann, ...(await checkAnnotations(ann, ws)) } })), /DELETED CHECK · /);
   ann.findings[0].confidence = 'sure';
   assert.ok((await checkAnnotations(ann, ws)).errors.some((e) => e.at === 'findings[0].confidence'));
+  // which pass found it (the hunt's merge): beside the kind too, and checked
+  ann.findings[0].confidence = 'unsure';
+  ann.findings[0].hunt = 'added';
+  assert.match(text(buildRows(ws, { marks: {}, comments: [] }, { width: 110, tint: false, lens: 'groups', ann: { ann, ...(await checkAnnotations(ann, ws)) } })), /DELETED CHECK · UNSURE · FOUND BY THE HUNT/);
+  ann.findings[0].hunt = 'maybe';
+  assert.ok((await checkAnnotations(ann, ws)).errors.some((e) => e.at === 'findings[0].hunt'));
 });
 
 test('an overview with a drawn figure; a finding also at other lines; a contract of unknown kind', async () => {

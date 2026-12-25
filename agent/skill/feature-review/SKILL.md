@@ -179,10 +179,11 @@ cannot be judged: `atf block <task> -m "need the intent: …"` (or ask), and sto
    - **one of yours** (the same problem, at or near the same lines): keep yours. Where
      the hunt rated it higher, take the higher level, unless the code shows the hunt is
      wrong. Either way, when the two of you disagreed, say so in the note in a sentence:
-     "An independent pass rated this `high`, because …". Add "also found by the
-     independent hunt" to `found_by`.
-   - **new to you**: add it as it is, with its `id` and `found_by`. It goes through
-     verification like yours.
+     "An independent pass rated this `high`, because …". Set `"hunt": "both"`: fr
+     shows it as found twice.
+   - **new to you**: add it as it is, with its `id` and `found_by`, and set
+     `"hunt": "added"`: fr shows it as found by the hunt. It goes through verification
+     like yours.
    - **wrong**, as the code shows: leave it out, and list it in your final message with
      the reason.
 
