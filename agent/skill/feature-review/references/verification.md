@@ -16,6 +16,9 @@ For every finding, test flag, ghost, contract and figure:
    is what is marked new, removed or changed really so, and does it follow the syntax
    rules in `understanding.md` (a figure that does not parse is shown as its source)?
 3. For "no test", "not reused" and "no caller" claims, search for the counter-example.
+   For each test entry: open the test again and check that `behaviour` says what its
+   setup, action and assertions verify, not what its name says; and that every test
+   whose name promises more than that has its `name-vs-assertion` flag.
 4. Then act on what you saw:
    - it holds: keep it;
    - it is false, or the cited lines do not show it: remove it;

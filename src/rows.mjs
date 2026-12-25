@@ -475,10 +475,15 @@ function noteRows(ctx, { kind, x, res }, base) {
     if (res?.ok && res.code) body.push(spacer(base), ...citedRows({ ...ctx, width: w }, res, base));
   } else {
     body.push({ kind: 'note', ...base, segs: [[' TEST INTENT ', 'role'], ['  ', ''], [String(x?.name ?? refText(res, x?.ref)), 'bold']] });
-    if (x?.behaviour) body.push(...mdRows(x.behaviour, w, base));
-    if (x?.asserts) {
-      body.push({ kind: 'note', ...base, segs: [['asserts', 'dim bold']] });
-      body.push(...mdRows(x.asserts, w, base, { extra: 'dim' }));
+    if (x?.behaviour) {
+      body.push({ kind: 'note', ...base, segs: [['verifies', 'dim bold']] });
+      body.push(...mdRows(x.behaviour, w, base));
+    }
+    // what it leaves open (gaps); the assertions in words, in reviews from before (asserts)
+    for (const [k, label] of [['gaps', 'not verified'], ['asserts', 'asserts']]) {
+      if (!x?.[k]) continue;
+      body.push({ kind: 'note', ...base, segs: [[label, 'dim bold']] });
+      body.push(...mdRows(x[k], w, base, { extra: 'dim' }));
     }
     for (const f of Array.isArray(x?.flags) ? x.flags : []) {
       if (ctx.inlined?.has(f)) continue; // shown in the diff, under its line

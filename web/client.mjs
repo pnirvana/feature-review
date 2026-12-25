@@ -2297,7 +2297,8 @@ export default function mount(host, atf) {
       'div',
       { class: 'fr-note' },
       el('div', { class: 'fr-callout-head' }, badge('test intent'), ' ', el('b', {}, t.name ?? where(n.res, t.ref)), el('span', { class: 'fr-grow' }), openLink(`test:${n.i}`), askLink((a) => askOnNote(a, `test:${n.i}`)), fbButton(() => ({ about: 'agent:test' }))),
-      t.behaviour ? md(t.behaviour) : null,
+      t.behaviour ? el('div', { class: 'fr-asserts' }, el('span', { class: 'meta' }, 'verifies '), md(t.behaviour)) : null,
+      t.gaps ? el('div', { class: 'fr-asserts' }, el('span', { class: 'meta' }, 'not verified '), md(t.gaps)) : null,
       t.asserts ? el('div', { class: 'fr-asserts' }, el('span', { class: 'meta' }, 'asserts '), md(t.asserts)) : null,
     );
   }
@@ -2891,7 +2892,7 @@ export default function mount(host, atf) {
     const line = methodLine(u.h.lines, t.name, side);
     return line != null ? { side, line } : null;
   };
-  /** The test intents of a hunk, one box over its diff: what each test should show, what it asserts, its flags. */
+  /** The test intents of a hunk, one box over its diff: what each test verifies, what it leaves open, its flags. */
   function testIntentsView(unit) {
     const ns = testsOf(unit);
     if (!ns.length) return null;
@@ -2899,7 +2900,7 @@ export default function mount(host, atf) {
     return el(
       'div',
       { class: 'fr-tests fr-l-agent' },
-      el('div', { class: 'fr-tests-head' }, badge(ns.length === 1 ? 'test intent' : `test intents · ${ns.length}`), el('span', { class: 'meta' }, ' what the tests here should show, before their code')),
+      el('div', { class: 'fr-tests-head' }, badge(ns.length === 1 ? 'test intent' : `test intents · ${ns.length}`), el('span', { class: 'meta' }, ' what the tests here verify, and leave open, before their code')),
       ns.map((n) => {
         const t = list(a, 'tests')[n.i] ?? {};
         const m = methodOf(n, unit);
@@ -2918,7 +2919,8 @@ export default function mount(host, atf) {
             askLink((x) => askOnNote(x, `test:${n.i}`)),
             fbButton(() => ({ about: 'agent:test' })),
           ),
-          t.behaviour ? el('div', { class: 'fr-test-should' }, el('span', { class: 'fr-test-k meta' }, 'should'), md(t.behaviour)) : null,
+          t.behaviour ? el('div', { class: 'fr-test-should' }, el('span', { class: 'fr-test-k meta' }, 'verifies'), md(t.behaviour)) : null,
+          t.gaps ? el('div', { class: 'fr-test-asserts' }, el('span', { class: 'fr-test-k meta' }, 'not verified'), md(t.gaps)) : null,
           t.asserts ? el('div', { class: 'fr-test-asserts' }, el('span', { class: 'fr-test-k meta' }, 'asserts'), md(t.asserts)) : null,
           flags.length ? el('div', { class: 'fr-test-flags' }, flags.map((f) => el('div', { class: 'fr-test-flag' }, badge(String(f.kind ?? 'flag').replace(/[-_]/g, ' '), 'fr-b-medium'), f.note ? md(f.note) : null))) : null,
         );
@@ -2931,7 +2933,7 @@ export default function mount(host, atf) {
     const box = testIntentsView(unit);
     return box ? el('div', { class: 'fr-unit' }, box, hunk) : hunk;
   }
-  /** The hint over a test's method in the diff: which test it is, what it should show, what it asserts. */
+  /** The hint over a test's method in the diff: which test it is, what it verifies, what it leaves open. */
   function testHint(n) {
     const t = list(A(), 'tests')[n.i] ?? {};
     return el(
@@ -2941,7 +2943,8 @@ export default function mount(host, atf) {
         jumpTo(e.currentTarget.closest('.fr-unit')?.querySelector(`.fr-test[data-test="${n.i}"]`));
       } },
       el('div', { class: 'fr-test-hint-head' }, el('span', { class: 'fr-test-hint-k' }, 'test'), el('span', { class: 'fr-test-hint-name' }, t.name ?? '')),
-      t.behaviour ? el('div', { class: 'fr-test-hint-row' }, el('span', { class: 'fr-test-k' }, 'should'), el('span', {}, String(t.behaviour).replace(/\s+/g, ' '))) : null,
+      t.behaviour ? el('div', { class: 'fr-test-hint-row' }, el('span', { class: 'fr-test-k' }, 'verifies'), el('span', {}, String(t.behaviour).replace(/\s+/g, ' '))) : null,
+      t.gaps ? el('div', { class: 'fr-test-hint-row' }, el('span', { class: 'fr-test-k' }, 'not verified'), el('span', {}, String(t.gaps).replace(/\s+/g, ' '))) : null,
       t.asserts ? el('div', { class: 'fr-test-hint-row' }, el('span', { class: 'fr-test-k' }, 'asserts'), el('span', {}, String(t.asserts).replace(/\s+/g, ' '))) : null,
     );
   }
@@ -3288,7 +3291,8 @@ export default function mount(host, atf) {
       h2(badge('test'), ' ', t.name ?? where(resOf(t.ref), t.ref)),
       dismissRow('test', i),
       t.group ? el('div', { class: 'meta' }, 'change ', el('a', { class: 'fr-link', href: '#', onclick: (e) => (e.preventDefault(), go('group', t.group)) }, t.group)) : null,
-      t.behaviour ? field('behaviour', md(t.behaviour)) : null,
+      t.behaviour ? field('verifies', md(t.behaviour)) : null,
+      t.gaps ? field('not verified', md(t.gaps)) : null,
       t.asserts ? field('asserts', md(t.asserts)) : null,
       list(t, 'flags').map((f) => el('div', { class: 'fr-note' }, el('div', { class: 'fr-callout-head' }, badge(f?.kind, 'fr-b-medium')), f?.note ? md(f.note) : null, list(f, 'refs').map((r) => refBlock(resOf(r), r)))),
       el('h3', {}, 'The test'),

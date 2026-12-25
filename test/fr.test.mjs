@@ -449,6 +449,42 @@ test('explanations: a question and an answer each; a citation when about a line,
   assert.ok((await checkAnnotations(ann, ws)).errors.some((e) => e.at === 'explanations' && /list/.test(e.msg)));
 });
 
+test('a test\'s intent: what it verifies and leaves open, in the domain\'s words, not its name or its code', async () => {
+  const ws = await loadWorkspace(dir);
+  const ann = sampleAnnotations();
+  const t = ann.tests[0];
+  t.behaviour = 'A refund sent twice with the same key is booked once.';
+  t.gaps = 'Not how many times it is booked: twice, or not at all, passes too.';
+  delete t.asserts;
+  let checked = { ann, ...(await checkAnnotations(ann, ws)) };
+  assert.ok(!checked.warnings.some((w) => /^tests\[0\]/.test(w.at)), JSON.stringify(checked.warnings));
+  const shown = text(buildRows(ws, { marks: {}, comments: [] }, { width: 110, tint: false, lens: 'groups', ann: checked, overview: true }));
+  // (in the overview's list of tests, or over the test's method)
+  const rows = text(buildRows(ws, { marks: {}, comments: [] }, { width: 110, tint: false, lens: 'groups', ann: checked }));
+  assert.match(shown + rows, /not verified/);
+  // the name again, or the assertions' code: warned
+  t.behaviour = 'Books a refund once per key.';
+  t.gaps = 'Asserts that ledger.book is called; result isNotNull.';
+  checked = await checkAnnotations(ann, ws);
+  assert.ok(checked.warnings.some((w) => w.at === 'tests[0].behaviour' && /repeats the test's name/.test(w.msg)));
+  assert.ok(checked.warnings.some((w) => w.at === 'tests[0].gaps' && /assertions' code/.test(w.msg)));
+  // the assertion's looseness read aloud: it belongs in gaps
+  t.behaviour = 'Applying a coupon records some use of some coupon.';
+  t.gaps = 'Not which coupon is marked: some other one, or whichever, passes too.';
+  checked = await checkAnnotations(ann, ws);
+  assert.ok(checked.warnings.some((w) => w.at === 'tests[0].behaviour' && /how loosely/.test(w.msg)));
+  assert.ok(!checked.warnings.some((w) => w.at === 'tests[0].gaps'));
+  for (const b of ['A customer who has not used it yet gets a total back.', 'It fails somehow.', 'The ledger is called.']) {
+    t.behaviour = b;
+    assert.ok((await checkAnnotations(ann, ws)).warnings.some((w) => /how loosely/.test(w.msg)), b);
+  }
+  t.behaviour = 'Applying a coupon marks it as used by that customer, so some customers pay less.';
+  assert.ok(!(await checkAnnotations(ann, ws)).warnings.some((w) => /how loosely/.test(w.msg)));
+  // a name that states no requirement: its own flag
+  t.flags = [{ kind: 'unclear-name', note: 'Say what it verifies: books a refund once per key.' }];
+  assert.ok(!(await checkAnnotations(ann, ws)).errors.some((e) => /flags/.test(e.at)));
+});
+
 test('the hunt file: its findings checked as the annotation file\'s, marked as the hunt\'s', async () => {
   const ws = await loadWorkspace(dir);
   const f = { ...sampleAnnotations().findings[0], id: 'hunt-no-check', found_by: 'hunt: read the controller', confidence: 'likely' };

@@ -228,11 +228,17 @@ Terms come from the code (§13: the code is the single source of truth).
 ### tests: tests as a specification (§9)
 
 ```json
-{"ref": {…}, "name": "plans picking before the window opens", "behaviour": "An order is picked early enough to arrive within its delivery window.",
- "group": "delivery-window", "asserts": "Only that a picking plan exists, not when picking starts.",
+{"ref": {…}, "name": "plans picking before the window opens", "behaviour": "An order with a delivery window gets a picking plan.",
+ "group": "delivery-window", "gaps": "When picking starts is not checked, so a plan that starts after the window opens passes too.",
  "flags": [{"kind": "name-vs-assertion", "note": "The name says picking is planned before the window opens, but the test only checks that a plan exists."},
            {"kind": "loosened", "refs": [{"repo": "warehouse", "file": "…Spec.groovy", "lines": "11", "side": "old"}]}]}
 ```
+
+`behaviour`: what the test verifies, as one acceptance criterion in the domain's words,
+worked out from its setup, action and assertions, not from its name (shown as
+"verifies"). `gaps`: what it does not verify that its name or the requirement needs
+(shown as "not verified"); left out when nothing important is missing. `asserts`, from
+earlier reviews (the assertions, in words), is still shown.
 
 A flag that cites changed lines (`refs`) is shown in the diff under them; the others stay
 with the test's intent, which is shown above the test's code. Cite the test method's lines
@@ -240,7 +246,7 @@ in `ref` (not its hunk): the viewer then also marks that method with the test's 
 (cited by its hunk, the viewer looks for the method by the test's `name`, which finds it
 only when the name is the one in the code).
 
-Flag kinds: `name-vs-assertion`, `loosened`, `expected-changed-with-code`, `removed`,
+Flag kinds: `name-vs-assertion`, `unclear-name`, `loosened`, `expected-changed-with-code`, `removed`,
 `disabled`, `timeout-raised`, `mocks-unit-under-test`, `catch-all`, `snapshot-regenerated`.
 
 ### ghosts: what should have changed and did not (§5)

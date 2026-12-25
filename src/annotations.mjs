@@ -25,6 +25,21 @@ export const confidenceTag = (f) => (f?.confidence === 'confirmed' || f?.confide
 /** What a finding's label says besides its kind: how sure, and which pass found it (the hunt's merge). */
 export const findingTags = (f) => [confidenceTag(f), { added: 'found by the hunt', both: 'found twice' }[f?.hunt] ?? ''].filter(Boolean);
 
+// A test's behaviour that only repeats its name, or talks in assertions' code (references/language.md, Tests)
+const STOP = new Set(['should', 'test', 'a', 'an', 'the', 'is', 'are', 'it', 'when', 'then', 'given', 'and', 'of', 'to', 'with', 'that', 'be', 'if', 'for', 'in', 'on']);
+const words = (s) => String(s ?? '').replace(/([a-z0-9])([A-Z])/g, '$1 $2').toLowerCase().split(/[^a-z0-9]+/).filter((w) => w && !STOP.has(w));
+/** Whether a behaviour says no more than the test's name: (nearly) the same words. */
+export function repeatsName(behaviour, name) {
+  const n = new Set(words(name));
+  const b = new Set(words(behaviour));
+  if (n.size < 2 || !b.size) return false;
+  const shared = [...b].filter((w) => n.has(w)).length;
+  return shared / n.size >= 0.8 && b.size - shared <= 2;
+}
+const CODE_TALK = /\b(assert\w*|isNotNull|notNull|not null|is null|verify\(|equals\(|any\(\)|mock\w*|stub\w*)/i;
+// an assertion's weakness read aloud: it belongs in `gaps`, not in what the test verifies
+const HEDGED = /\b(some \w+(?: \w+)? of some|somehow|whichever|for any reason|gets? (?:a |an |the |some )?\w+ back|(?:is|was|gets) called)\b/i;
+
 export const ENUMS = {
   risk: ['high', 'medium', 'low'],
   confidence: ['confirmed', 'likely', 'unsure'],
@@ -37,7 +52,7 @@ export const ENUMS = {
   signal: ['single-implementation', 'pass-through', 'single-variant', 'single-type-parameter', 'anemic-domain', 'rule-in-two-places', 'primitive-concept', 'domain-depends-on-infrastructure', 'new-pattern', 'other'],
   nameKind: ['type', 'method', 'field', 'test', 'config-key', 'event', 'endpoint'],
   nameFlag: ['ok', 'technical', 'differs-from-codebase', 'inconsistent-across-services'],
-  testFlag: ['name-vs-assertion', 'loosened', 'expected-changed-with-code', 'removed', 'disabled', 'timeout-raised', 'mocks-unit-under-test', 'catch-all', 'snapshot-regenerated'],
+  testFlag: ['name-vs-assertion', 'unclear-name', 'loosened', 'expected-changed-with-code', 'removed', 'disabled', 'timeout-raised', 'mocks-unit-under-test', 'catch-all', 'snapshot-regenerated'],
   status: ['ok', 'broken', 'unclear'],
   contractKind: ['event', 'http', 'grpc', 'schema', 'db', 'config', 'helm-values', 'unknown'],
   compatible: ['yes', 'no', 'unclear'],
@@ -318,7 +333,10 @@ export async function checkAnnotations(ann, ws) {
   });
   each('tests', (t, at) => {
     needRef(t.ref, `${at}.ref`);
-    if (!str(t.behaviour)) warn(`${at}.behaviour`, 'missing: the behaviour the test specifies, as a sentence');
+    if (!str(t.behaviour)) warn(`${at}.behaviour`, 'missing: what the test verifies, as one acceptance criterion in the domain\'s words');
+    else if (repeatsName(t.behaviour, t.name)) warn(`${at}.behaviour`, 'repeats the test\'s name: say what its setup, action and assertions verify, in the domain\'s words (references/language.md, Tests)');
+    for (const k of ['behaviour', 'gaps']) if (str(t[k]) && CODE_TALK.test(t[k])) warn(`${at}.${k}`, 'reads like the assertions\' code: say what they mean for the domain (references/language.md, Tests)');
+    if (str(t.behaviour) && !CODE_TALK.test(t.behaviour) && HEDGED.test(t.behaviour)) warn(`${at}.behaviour`, 'says how loosely the test checks ("some", "whichever", "gets … back"): state the business fact here, and what is not checked in gaps (references/language.md, Tests)');
     if (t.group !== undefined && !seen.has(t.group)) err(`${at}.group`, `no group "${t.group}"`);
     (t.flags ?? []).forEach((f, j) => oneOf(f?.kind, ENUMS.testFlag, `${at}.flags[${j}].kind`, true));
   });
