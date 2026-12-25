@@ -13,7 +13,7 @@ test('entries are appended and read back; a bad line is skipped, not fatal', () 
   recordFeedback(file, { verdict: 'helped', about: 'fr:not-covered', feature: '/x/f1', text: 'NOT COVERED' });
   fs.appendFileSync(file, 'not json\n');
   recordFeedback(file, { verdict: 'wrong', note: 'it is a DTO', about: 'fr:no-test', feature: '/x/f2', repo: 'billing', file: 'A.java', line: { side: 'new', n: 3 } });
-  assert.throws(() => recordFeedback(file, { verdict: 'meh' }), /use helped, missing, wrong/);
+  assert.throws(() => recordFeedback(file, { verdict: 'meh' }), /use helped, missing, wrong, unclear/);
   const { entries, bad } = readFeedback(file);
   assert.equal(entries.length, 2);
   assert.equal(bad, 1);
@@ -23,12 +23,17 @@ test('entries are appended and read back; a bad line is skipped, not fatal', () 
   assert.match(report, /fr:no-test +· +· +1/);
   assert.match(report, /WRONG \(1\)[\s\S]*f2  billing\/A\.java:\+3\n {6}it is a DTO/);
   assert.match(report, /1 unreadable line skipped/);
+  // a note that had to be read twice: unclear, its own column and list
+  const unclear = feedbackReport([...entries, { v: 1, at: '2026-12-22T10:00:00Z', verdict: 'unclear', about: 'agent:finding:concurrency', feature: '/x/f3', note: 'what does non-atomically mean here?', text: 'Requested behaviour, done non-atomically.' }]);
+  assert.match(unclear, /about +helped +missing +wrong +unclear/);
+  assert.match(unclear, /agent:finding:concurrency +· +· +· +1/);
+  assert.match(unclear, /UNCLEAR \(1\)[\s\S]*what does non-atomically mean here\?\n +│ Requested behaviour, done non-atomically\./);
   fs.rmSync(d, { recursive: true, force: true });
 });
 
 test('summarize counts by kind, most first', () => {
-  const s = summarize([{ verdict: 'helped', about: 'a' }, { verdict: 'wrong', about: 'b' }, { verdict: 'missing', about: 'b' }]);
-  assert.deepEqual(s.map((x) => [x.about, x.helped, x.missing, x.wrong]), [['b', 0, 1, 1], ['a', 1, 0, 0]]);
+  const s = summarize([{ verdict: 'helped', about: 'a' }, { verdict: 'wrong', about: 'b' }, { verdict: 'missing', about: 'b' }, { verdict: 'unclear', about: 'a' }]);
+  assert.deepEqual(s.map((x) => [x.about, x.helped, x.missing, x.wrong, x.unclear]), [['a', 1, 0, 0, 1], ['b', 0, 1, 1, 0]]);
 });
 
 test('since, the log path, the kind of a row', () => {

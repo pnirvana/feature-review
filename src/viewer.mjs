@@ -68,7 +68,7 @@ const HELP = [
   'A               ask the agent beside fr about the line under the cursor (in the overview: the whole change);',
   '                it answers in its pane and in the review: under the line, marked EXPLAINED (ASKED until then)',
   'space           on a note (a finding, an answer): fold it to one line, or open it; the header counts them',
-  '!               feedback on what is under the cursor: h helped  m missing here  w wrong, then a note (fr feedback reads it back)',
+  '!               feedback on what is under the cursor: h helped  m missing here  w wrong  u unclear, then a note (fr feedback reads it back)',
   's               side by side ↔ inline',
   'W               hide the changes of whitespace and line endings (CRLF, LF), here and in the peek; again: show them',
   'f               show or hide kinds of markers, notes and marks: 1 agent  2 fr  3 coverage  4 comments  5 questions  6 threads  7 analysis  0 all',
@@ -365,7 +365,7 @@ export async function runViewer({ hlBudget = 40_000, feedbackFile = feedbackPath
     if (ui.fb) {
       const t = ui.fb.target;
       return [
-        [[' feedback on ', 'bold yellow'], [t.about, 'bold'], ['   h helped   m missing here   w wrong', ''], ['   esc cancel', 'dim']],
+        [[' feedback on ', 'bold yellow'], [t.about, 'bold'], ['   h helped   m missing here   w wrong   u unclear', ''], ['   esc cancel', 'dim']],
         [[' ', ''], [t.text ? `│ ${t.text.replace(/\s+/g, ' ').trim()}` : '', 'gray']],
       ];
     }
@@ -1402,14 +1402,14 @@ export async function runViewer({ hlBudget = 40_000, feedbackFile = feedbackPath
     ui.fb = { target };
     draw();
   }
-  const VERDICT_KEYS = { h: 'helped', 1: 'helped', m: 'missing', 2: 'missing', w: 'wrong', 3: 'wrong' };
+  const VERDICT_KEYS = { h: 'helped', 1: 'helped', m: 'missing', 2: 'missing', w: 'wrong', 3: 'wrong', u: 'unclear', 4: 'unclear' };
   function feedbackKey(k) {
     const verdict = VERDICT_KEYS[k];
     if (k === '\x1b' || k === 'q' || k === '!') return void ((ui.fb = null), draw());
     if (!verdict) return;
     const { target } = ui.fb;
     ui.fb = null;
-    const hint = { helped: 'what it saved you (optional)', missing: 'what should have been said here (optional)', wrong: 'what is wrong about it (optional)' }[verdict];
+    const hint = { helped: 'what it saved you (optional)', missing: 'what should have been said here (optional)', wrong: 'what is wrong about it (optional)', unclear: 'what you had to read twice or ask about (optional)' }[verdict];
     ask({
       label: `${verdict} · ${target.about}: ${hint}: `,
       multiline: false,

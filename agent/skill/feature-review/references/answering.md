@@ -42,6 +42,8 @@ path as the question needs.
 ## The answer, in your pane
 
 - Direct and short: the answer first, then the evidence. Cite as `repo/file:line`.
+  Plainly, as `writing.md` asks for the review's notes: full sentences, one idea each, no
+  words from your investigation the reviewer would have to decode.
 - A picture when the question is about how things work together: a Mermaid figure, under
   the rules in `understanding.md` (beside this file).
 - What you could not establish: say so ("not traced: the client of the other service is

@@ -491,7 +491,7 @@ test('! records feedback on what is under the cursor: the verdict, a note, what 
   const { term } = await viewer({ rows: 40, cols: 130 });
   await term.type('/', ...'CALLER TO CHECK', '\r', '\x1b');
   await term.type('!');
-  assert.match(term.screen().join('\n'), /feedback on agent:ghost:unclear .*h helped .*m missing here .*w wrong/);
+  assert.match(term.screen().join('\n'), /feedback on agent:ghost:unclear .*h helped .*m missing here .*w wrong .*u unclear/);
   await term.type('w', ...'the caller is fine', '\r');
   assert.match(term.screen().join('\n'), /feedback recorded: wrong · agent:ghost:unclear/);
   // esc on the note: nothing recorded

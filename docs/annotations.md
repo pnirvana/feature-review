@@ -125,13 +125,13 @@ explains that group or type.
 {
   "id": "delivery-window",
   "title": "Orders carry a delivery window from checkout to the warehouse",
-  "why": "Customers choose when the parcel arrives (intent, point 1).",
+  "why": "Customers can now choose when their parcel arrives, as point 1 of the intent asks.",
   "requested": "yes",
   "risk": "high",
   "risk_signals": ["public contract", "time zones"],
   "mechanical": null,
   "parts": [
-    {"ref": {"repo": "shop", "file": "…/CheckoutRequest.java", "lines": "1-3"}, "role": "interface", "note": "the request gains the window"},
+    {"ref": {"repo": "shop", "file": "…/CheckoutRequest.java", "lines": "1-3"}, "role": "interface", "note": "The request now carries the delivery window."},
     {"ref": {"hunk": "shop:H2"}, "role": "implementation"},
     {"ref": {"repo": "warehouse", "file": "…/PickingPlanner.java", "lines": "4-8"}, "role": "implementation"},
     {"ref": {"repo": "warehouse", "file": "…/PickingPlannerSpec.groovy", "lines": "6-14"}, "role": "test"}
@@ -156,11 +156,16 @@ explains that group or type.
 
 ```json
 {"id": "no-zone-check", "ref": {"repo": "shop", "file": "…/CheckoutController.java", "lines": "7-9", "side": "old"},
- "kind": "deleted-check", "severity": "high",
- "note": "The check that the address is in a delivery zone is gone; nothing else rejects an order the warehouse cannot ship."}
+ "kind": "deleted-check", "severity": "high", "confidence": "likely",
+ "note": "**The shop now accepts orders the warehouse cannot ship.**\n\nThe check that the address is in a delivery zone was removed, and nothing else rejects such an order. This was not requested, and no test covers it."}
 ```
 
 Shown under the last cited line, in the diff, with the cited lines marked in the gutter.
+`severity`: `high` | `medium` | `low`, how bad it is if true. `confidence`: optional,
+`confirmed` (seen happening: a test, a compile, a run) | `likely` (the default: the code
+shows it) | `unsure` (it depends on what could not be seen); shown beside the kind unless
+`likely`. The two are apart: a serious finding that could not be confirmed is `high` and
+`unsure`.
 `id`: optional, letters, digits, `-` `_` `.`, unique among the findings: for links to
 this finding from other text (`#finding:<id>`). Give one always, and keep it when the file
 is revised: the reviewer's dismissals match a finding by it (below). `also`: optional, more citations of changed lines where the same problem shows (a cause in
@@ -221,9 +226,9 @@ Terms come from the code (§13: the code is the single source of truth).
 ### tests: tests as a specification (§9)
 
 ```json
-{"ref": {…}, "name": "plans picking before the window opens", "behaviour": "An order is picked early enough to reach its window.",
- "group": "delivery-window", "asserts": "That a plan exists, not when it starts.",
- "flags": [{"kind": "name-vs-assertion", "note": "named 'before the window' but checks only that a plan exists"},
+{"ref": {…}, "name": "plans picking before the window opens", "behaviour": "An order is picked early enough to arrive within its delivery window.",
+ "group": "delivery-window", "asserts": "Only that a picking plan exists, not when picking starts.",
+ "flags": [{"kind": "name-vs-assertion", "note": "The name says picking is planned before the window opens, but the test only checks that a plan exists."},
            {"kind": "loosened", "refs": [{"repo": "warehouse", "file": "…Spec.groovy", "lines": "11", "side": "old"}]}]}
 ```
 
@@ -241,7 +246,7 @@ Flag kinds: `name-vs-assertion`, `loosened`, `expected-changed-with-code`, `remo
 ```json
 {"ref": {"path": "/…/invoicing", "file": "…/ShipmentListener.java", "lines": "30-41"},
  "because": [{"repo": "warehouse", "file": "…/PickingPlanner.java", "lines": "4"}],
- "why": "Calls plan(order): the signature now needs a window.",
+ "why": "This listener calls `plan(order)`, which now also needs a delivery window. The listener was not changed.",
  "status": "broken", "found_by": "grep 'plan(' in all repositories"}
 ```
 
@@ -254,8 +259,8 @@ ghost whose `because` cites no changed line is shown under "Other notes".
 ```json
 {"name": "OrderPlaced event", "kind": "event",
  "producer": {"ref": {…}},
- "consumers": [{"ref": {…}, "changed": true, "status": "ok"}, {"ref": {…}, "changed": false, "status": "unclear", "note": "reads the address only"}],
- "fields": [{"name": "deliveryWindow", "producer": "object, required", "consumer": "absent", "note": "old consumers ignore it"}],
+ "consumers": [{"ref": {…}, "changed": true, "status": "ok"}, {"ref": {…}, "changed": false, "status": "unclear", "note": "It reads only the address. We could not tell whether it rejects fields it does not know."}],
+ "fields": [{"name": "deliveryWindow", "producer": "object, required", "consumer": "absent", "note": "Older consumers ignore the field."}],
  "compatible": "yes"}
 ```
 
@@ -268,9 +273,9 @@ by side).
 
 ```json
 {"order": ["warehouse", "shop"],
- "why": "The shop sends the window; the warehouse must accept it first.",
- "partial": [{"deployed": ["shop"], "not": ["warehouse"], "effect": "orders are rejected: unknown field", "risk": "high"}],
- "config": [{"ref": {…}, "note": "cutoff 14:00 → 16:00, read in the server's time zone"}]}
+ "why": "Deploy the warehouse first. It must accept the delivery window before the shop starts sending it.",
+ "partial": [{"deployed": ["shop"], "not": ["warehouse"], "effect": "The old warehouse rejects every order, because it does not know the new field.", "risk": "high"}],
+ "config": [{"ref": {…}, "note": "The cutoff moves from 14:00 to 16:00. It is read in the server's time zone, not the customer's."}]}
 ```
 
 ### explanations: the reviewer's questions, answered
@@ -283,7 +288,7 @@ the answer (Markdown, figures welcome) and, when it is about a place, a citation
 {"asked": "q-3f9a1c",
  "question": "Why is the window checked here and not in the warehouse?",
  "ref": {"repo": "shop", "file": "src/main/java/shop/order/DeliveryWindow.java", "lines": "18-24"},
- "answer": "The warehouse accepts any window: …"}
+ "answer": "Because the warehouse accepts any window. …"}
 ```
 
 `asked` is the id fr gave the question when it sent it: fr keeps the questions it sent

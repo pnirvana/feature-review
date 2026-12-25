@@ -32,6 +32,8 @@ const store = {
 const SEVERITY = { high: 0, medium: 1, low: 2 };
 const RISK = { high: 'fr-b-high', medium: 'fr-b-medium', low: 'fr-b-low', broken: 'fr-b-high', unclear: 'fr-b-medium', ok: 'fr-b-low', no: 'fr-b-high', yes: 'fr-b-low' };
 const human = (k) => String(k ?? '').replace(/[-_]/g, ' ');
+/** How sure the agent is of a finding, when not the usual (likely): src/annotations.mjs confidenceTag. */
+const confidenceTag = (f) => (f?.confidence === 'confirmed' || f?.confidence === 'unsure' ? f.confidence : '');
 const badge = (text, cls = '') => el('span', { class: `fr-badge ${cls}` }, String(text).toUpperCase().replace(/[-_]/g, ' '));
 const plainMd = (s) =>
   String(s ?? '')
@@ -1006,7 +1008,7 @@ export default function mount(host, atf) {
     const fine = [];
     list(a, 'findings').forEach((f, i) => {
       if (f?.$dismissed) return; // under Dismissed
-      flagged.push({ kind: 'finding', i, id: `finding:${i}`, label: firstLine(f?.note) || human(f?.kind), attn: f?.$like || f?.severity === 'low' ? 'low' : f?.severity === 'high' ? 'high' : 'medium', rating: f?.severity && badge(f.severity, RISK[f.severity]), badges: [kindTag('finding', f?.kind), f?.$like && badge('like one dismissed', 'fr-b-info'), f?.$proposed && badge('dismissal proposed', 'fr-b-info')], ...(f?.$like ? { tip: likeText(f.$like) } : f?.$proposed ? { tip: `${f.$proposed.by} proposes to dismiss it: ${DISMISS[f.$proposed.how] ?? f.$proposed.how}, ${f.$proposed.reason} (R accepts it)` } : {}), ...progress(resOf(f?.ref)?.units ?? []) });
+      flagged.push({ kind: 'finding', i, id: `finding:${i}`, label: firstLine(f?.note) || human(f?.kind), attn: f?.$like || f?.severity === 'low' ? 'low' : f?.severity === 'high' ? 'high' : 'medium', rating: f?.severity && badge(f.severity, RISK[f.severity]), badges: [kindTag('finding', f?.kind), confidenceTag(f) && badge(confidenceTag(f), f.confidence === 'unsure' ? 'fr-b-medium' : 'fr-b-info'), f?.$like && badge('like one dismissed', 'fr-b-info'), f?.$proposed && badge('dismissal proposed', 'fr-b-info')], ...(f?.$like ? { tip: likeText(f.$like) } : f?.$proposed ? { tip: `${f.$proposed.by} proposes to dismiss it: ${DISMISS[f.$proposed.how] ?? f.$proposed.how}, ${f.$proposed.reason} (R accepts it)` } : {}), ...progress(resOf(f?.ref)?.units ?? []) });
     });
     list(a, 'contracts').forEach((c, i) => {
       if (c?.$dismissed) return;
@@ -2592,7 +2594,7 @@ export default function mount(host, atf) {
   const isFollowUp = (q) => /^(asked:|explain:\d+)/.test(q?.callout ?? '');
   const qaUnder = (key) => questionsWhere((q) => q.callout === key).map(qaView);
 
-  // the feedback key: helped, missing, wrong, on what is there (fr feedback reads it)
+  // the feedback key: helped, missing, wrong, unclear, on what is there (fr feedback reads it)
   const pop = el('div', { class: 'fr-pop', hidden: true });
   root.append(pop);
   const closePop = () => (pop.hidden = true);
@@ -2625,7 +2627,7 @@ export default function mount(host, atf) {
     return Object.assign(t, { text: () => t.value.replace(/\s*\n\s*/g, ' ').trim() });
   }
   function fbButton(targetOf) {
-    return el('button', { class: 'fr-fb', title: 'feedback on this: helped, missing here, wrong (!)', onclick: (e) => (e.stopPropagation(), openFeedback(e.currentTarget, targetOf())) }, '!');
+    return el('button', { class: 'fr-fb', title: 'feedback on this: helped, missing here, wrong, unclear (!)', onclick: (e) => (e.stopPropagation(), openFeedback(e.currentTarget, targetOf())) }, '!');
   }
   function feedbackTarget(node, extra = {}) {
     const box = node.closest('.fr-callout, .fr-note') ?? node.closest('.fr-hunk') ?? node.closest('.fr-doc');
@@ -2653,7 +2655,7 @@ export default function mount(host, atf) {
   }
   function openFeedback(btn, extra) {
     const target = feedbackTarget(btn, extra);
-    const hints = { helped: 'what it saved you (optional)', missing: 'what should have been said here (optional)', wrong: 'what is wrong about it (optional)' };
+    const hints = { helped: 'what it saved you (optional)', missing: 'what should have been said here (optional)', wrong: 'what is wrong about it (optional)', unclear: 'what you had to read twice or ask about (optional)' };
     const from = btn.getBoundingClientRect();
     const note = whyField({ onsend: () => send(), ongrow: () => placePop(from) });
     let verdict = null;
@@ -2673,14 +2675,14 @@ export default function mount(host, atf) {
     const noteRow = el('div', { class: 'fr-pop-note', hidden: true }, note, el('button', { class: 'btn', onclick: send }, 'Send'));
     pop.replaceChildren(
       el('div', { class: 'fr-pop-head meta' }, `feedback on ${target.about}`),
-      el('div', { class: 'fr-pop-verdicts' }, ['helped', 'missing', 'wrong'].map((v) => el('button', { class: 'btn fr-verdict', dataset: { v }, onclick: () => choose(v) }, el('kbd', {}, v[0]), ` ${v}`))),
+      el('div', { class: 'fr-pop-verdicts' }, ['helped', 'missing', 'wrong', 'unclear'].map((v) => el('button', { class: 'btn fr-verdict', dataset: { v }, onclick: () => choose(v) }, el('kbd', {}, v[0]), ` ${v}`))),
       noteRow,
     );
     const key = (e) => {
       e.stopPropagation();
       if (e.key === 'Escape') return e.preventDefault(), closePop(), detail.focus();
       if (e.target === note) return;
-      const v = { h: 'helped', m: 'missing', w: 'wrong' }[e.key];
+      const v = { h: 'helped', m: 'missing', w: 'wrong', u: 'unclear' }[e.key];
       if (v) e.preventDefault(), choose(v);
     };
     pop.onkeydown = key;
@@ -3101,7 +3103,7 @@ export default function mount(host, atf) {
       'div',
       { class: 'fr-doc' },
       h2(badge(f.kind || 'finding', f.severity === 'low' ? 'fr-b-info' : f.severity === 'high' ? 'fr-b-high' : 'fr-b-medium'), ' ', whereEl(res, f.ref, 'fr-where', true)),
-      el('div', { class: 'fr-meta' }, f.severity ? el('span', {}, `severity ${f.severity}`) : null, whereEl(res, f.ref, 'fr-where meta'), f.id ? el('span', { class: 'meta' }, `#finding:${f.id}`) : null, el('span', { class: 'fr-grow' }), f.$dismissed ? null : dismissButton('finding', i, 'Dismiss…')),
+      el('div', { class: 'fr-meta' }, f.severity ? el('span', {}, `severity ${f.severity}${confidenceTag(f) ? ` · ${confidenceTag(f)}` : ''}`) : null, whereEl(res, f.ref, 'fr-where meta'), f.id ? el('span', { class: 'meta' }, `#finding:${f.id}`) : null, el('span', { class: 'fr-grow' }), f.$dismissed ? null : dismissButton('finding', i, 'Dismiss…')),
       dismissBanner(f),
       md(f.note),
       resolutionBox(resolutionOfFinding(i)),
@@ -3947,7 +3949,7 @@ export default function mount(host, atf) {
     ['V', 'everything shown reviewed (again: not)'],
     ['u', 'the next hunk not reviewed, in reading order (as fr’s ]u; n is atf-web’s Needs you)'],
     ['ctrl-o ctrl-i', 'back, forward: where you were before a jump (an entry picked, a link, ⏎ in the peek, u); also ← → and the mouse’s buttons'],
-    ['!', 'feedback on the hunk: helped, missing, wrong'],
+    ['!', 'feedback on the hunk: helped, missing, wrong, unclear'],
     ['D', 'since the last round ended (fr round): only the hunks changed open, the rest folded (Since round n in the bar); D again: everything'],
     ['d', 'on a hunk: compare it with the last round instead of the base, only what changed since (base · round n in its head); again: the round before, … then the base'],
     ['R · x k', 'on a finding whose dismissal the coordinator proposed: accept it (dismissed) · keep it (it is not proposed again); also Dismiss it / Keep it on it'],

@@ -49,8 +49,9 @@ flowchart LR
   `classDiagram` for a structure with associations and multiplicity, `stateDiagram-v2`
   for states and transitions. A timeline or a decision table is often clearer as a
   Markdown table.
-- **Small**: about a dozen nodes or participants at most, labels of a few words. Larger
-  means two figures, or less in one.
+- **Small**: about a dozen nodes or participants at most, labels of a few words: a node
+  names the type and method (`RefundService.refund()`), not its parameters. Larger means
+  two figures, or less in one.
 - **Show the change, not only the code**: start a label with `+` for new, `−` for
   removed, `~` for changed, and say so in a sentence under the figure. A removed step
   stays in the picture, marked (and `:::removed` dashed, with the `classDef` line from
@@ -82,7 +83,9 @@ flowchart LR
 ## Where it goes
 
 - `overview`: the change as a whole. On a multi-service change, almost always a figure of
-  how the services and the touched types work together, and what is new in that.
+  how the services and the touched types work together, and what is new in that. End it
+  with **what deserves the reviewer's attention, most important first**: a short
+  numbered list, one plain sentence each, each linking to its finding or group.
 - A group's `why`: the figure for that slice, after the two or three sentences of why.
   On a change of more than a handful of hunks, the risky groups usually each need one:
   the overview shows the whole, not the path inside one slice.

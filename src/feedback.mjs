@@ -1,6 +1,7 @@
 // The feedback key (discovery §11): while reviewing, the reader records at the cursor that
-// what is there helped, that something is missing there, or that it is wrong, with an
-// optional note. Read back after a few weeks (`fr feedback`), it says which annotations
+// what is there helped, that something is missing there, that it is wrong, or that it is
+// unclear (it had to be read twice, or asked about, to be understood), with an optional
+// note. Read back after a few weeks (`fr feedback`), it says which annotations
 // and signals earn their place, which are noise, and what no one flags yet.
 //
 // One log for every feature reviewed on this machine, not one per feature: the point is
@@ -12,7 +13,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-export const VERDICTS = ['helped', 'missing', 'wrong'];
+export const VERDICTS = ['helped', 'missing', 'wrong', 'unclear'];
 
 export const feedbackPath = (env = process.env, file = '') => file || path.join(env.XDG_STATE_HOME || path.join(os.homedir(), '.local', 'state'), 'feature-review', 'feedback.jsonl');
 
@@ -60,13 +61,13 @@ export function parseSince(s, now = Date.now()) {
 
 /**
  * The entries counted by what they were about (the kind of annotation or signal), most
- * entries first. → [{about, helped, missing, wrong, n, entries}]
+ * entries first. → [{about, helped, missing, wrong, unclear, n, entries}]
  */
 export function summarize(entries) {
   const by = new Map();
   for (const e of entries) {
     const k = e.about || '?';
-    const s = by.get(k) ?? { about: k, helped: 0, missing: 0, wrong: 0, n: 0, entries: [] };
+    const s = by.get(k) ?? { about: k, helped: 0, missing: 0, wrong: 0, unclear: 0, n: 0, entries: [] };
     s[e.verdict]++;
     s.n++;
     s.entries.push(e);
@@ -85,17 +86,17 @@ export function aboutRow(r) {
 
 /** The report `fr feedback` prints. */
 export function feedbackReport(entries, { bad = 0, file = '' } = {}) {
-  if (!entries.length) return `no feedback yet${file ? ` (${file})` : ''}: in the viewer, ! at the cursor records helped, missing or wrong`;
+  if (!entries.length) return `no feedback yet${file ? ` (${file})` : ''}: in the viewer, ! at the cursor records helped, missing, wrong or unclear`;
   const out = [];
   const list = summarize(entries);
   const w = Math.max(5, ...list.map((s) => s.about.length));
   const features = new Set(entries.map((e) => e.feature)).size;
   const first = entries.map((e) => e.at).sort()[0]?.slice(0, 10);
   out.push(`${entries.length} entr${entries.length === 1 ? 'y' : 'ies'} on ${features} feature${features === 1 ? '' : 's'} since ${first}${bad ? `  (${bad} unreadable line${bad === 1 ? '' : 's'} skipped)` : ''}`, '');
-  out.push(`${'about'.padEnd(w)}  helped  missing  wrong`);
-  for (const s of list) out.push(`${s.about.padEnd(w)}  ${String(s.helped || '·').padStart(6)}  ${String(s.missing || '·').padStart(7)}  ${String(s.wrong || '·').padStart(5)}`);
+  out.push(`${'about'.padEnd(w)}  helped  missing  wrong  unclear`);
+  for (const s of list) out.push(`${s.about.padEnd(w)}  ${String(s.helped || '·').padStart(6)}  ${String(s.missing || '·').padStart(7)}  ${String(s.wrong || '·').padStart(5)}  ${String(s.unclear || '·').padStart(7)}`);
   // what to act on: the wrong and the missing, with what was on screen and the note
-  for (const verdict of ['wrong', 'missing', 'helped']) {
+  for (const verdict of ['wrong', 'missing', 'unclear', 'helped']) {
     const es = entries.filter((e) => e.verdict === verdict);
     if (!es.length) continue;
     out.push('', `${verdict.toUpperCase()} (${es.length})`);

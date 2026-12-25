@@ -146,7 +146,7 @@ writes the same files as `fr`, so the two agree and you can switch between them.
   last adds a line before or after it to write on. *Markdown*
   (`⌘/`) switches to its source and back; the field remembers which you used. Comments
   written there are kept as Markdown, and `fr` shows them rendered too. **Feedback:** the `!` on a note, a hunk or a
-  group (or `!` on the cursor's hunk): helped, missing or wrong, into the log `fr
+  group (or `!` on the cursor's hunk): helped, missing, wrong or unclear, into the log `fr
   feedback` reads. **Dismissing a finding**, or anything else under *To check*: the ✕ on
   its note, *Dismiss…* on its page, or `x` at the cursor or in the list: won't fix or not relevant, then why (see "Dismissing a finding");
   the list's *Dismissed* section has them, with *Show again*. **Threads:** the merge
@@ -511,7 +511,7 @@ explain what fr has verified.
 | `o` | open the line in `$EDITOR` |
 | `p` | peek at the code a note points at, in a pane below; see "Peeking at what a note cites" |
 | `A` | ask the agent beside fr about the line under the cursor (in the overview: the entry under it; in the Questions tab: the whole change); see "Asking while you review" |
-| `!` | feedback on what is under the cursor: `h` helped · `m` missing here · `w` wrong, then an optional note |
+| `!` | feedback on what is under the cursor: `h` helped · `m` missing here · `w` wrong · `u` unclear, then an optional note |
 | `W` | hide the changes of whitespace and line endings; again: show them; see "Whitespace and line endings" |
 | `s` · `r` · `/` · `?` · `q` | side by side ↔ inline · reload · search as you type (⏎ keeps the match, esc goes back) · help · quit |
 
@@ -730,15 +730,17 @@ fr dismiss <dir> --accept <id>  |  --reject <id> [--reason '…']   # your word,
 ### Feedback: does fr earn its place?
 
 `!` records, at the cursor, that what is there **helped**, that something is **missing**
-there (a line nothing flagged but should have), or that it is **wrong** (noise, a false
-alarm, a bad explanation), with an optional note. Each entry keeps what it was about (a
+there (a line nothing flagged but should have), that it is **wrong** (noise, a false
+alarm, a bad explanation), or that it is **unclear** (right, perhaps, but it had to be
+read twice or asked about), with an optional note. Each entry keeps what it was about (a
 kind such as `fr:not-covered`, `agent:ghost:unclear`, `agent:finding:deleted-check`,
 `code`), where, and the text as it was shown, so it reads after the worktrees are gone.
 
 One log for every feature, on this machine only (`feedback.file`). `fr feedback
-[--since 2w] [--json]` reads it back: counts by kind, then the wrong, missing and
+[--since 2w] [--json]` reads it back: counts by kind, then the wrong, missing, unclear and
 helped entries with their notes. A kind marked wrong more than it helps is a candidate
-to drop or tune; the missing ones say what to detect or ask the agent for next.
+to drop or tune; the missing ones say what to detect or ask the agent for next; the unclear ones, how the
+agent's writing (`references/writing.md`) should change.
 
 ## The agent's annotations
 

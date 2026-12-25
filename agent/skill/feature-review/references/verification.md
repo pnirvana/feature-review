@@ -10,10 +10,11 @@ For every finding, test flag, ghost, contract and figure:
 2. Ask: does the code really do what the note says? Is the before/after right at the
    base and the new side? Is the cited precedent comparable? Is a "mechanical" group
    really behaviour-preserving (renames complete, the file name still matching the public
-   class)? Is the severity defensible, neither inflated nor played down?
+   class)? Is the severity defensible, neither inflated nor played down? Is the
+   confidence right?
    For a figure: does every element exist, is every arrow a real call or association,
-   is what is marked new, removed or changed really so, and do the columns line up
-   (`fr --print --plain`)?
+   is what is marked new, removed or changed really so, and does it follow the syntax
+   rules in `understanding.md` (a figure that does not parse is shown as its source)?
 3. For "no test", "not reused" and "no caller" claims, search for the counter-example.
 4. Then act on what you saw:
    - it holds: keep it;
@@ -21,15 +22,21 @@ For every finding, test flag, ghost, contract and figure:
    - it is overstated: lower it, and correct the note;
    - it cannot be decided from the code: keep it only if the reviewer needs to know,
      reworded as what is unknown (`not-traced`, or `unclear`).
-5. Look for what is missing: read the diff once more, hunk by hunk, for a risky change no
+5. Read each note once more as the reviewer would, who has not seen your investigation
+   (`writing.md`, "Write so it is understood on the first read"). Rewrite any sentence
+   they would have to read twice: a title that names a code pattern instead of what can
+   go wrong, a chain of colons and semicolons, a fragment, a word from your process.
+6. Look for what is missing: read the diff once more, hunk by hunk, for a risky change no
    finding mentions. Add it, then verify it like the others.
-6. Check the levels against each other: groups ordered by risk, and most groups and
-   findings `medium` or `low`. If nearly everything is `high`, the reviewer cannot tell
-   where to start: keep `high` for what can lose money or data, break a caller or a
-   contract, or open a security hole.
+7. Check the levels against each other, and each against the four questions in SKILL.md
+   ("Risk levels"): who is affected, how bad, how likely, would anyone notice. Raise a
+   finding you rated down because you could not see something: that lowers its
+   confidence, not its severity. Lower one that is `high` only because it was not
+   requested or has no test. Then check each `confidence`: `confirmed` only for what you
+   ran and saw, `unsure` wherever the note says "if".
 
 Your final message reports the verification: how many items you kept, lowered and
-removed, and what you added in step 5.
+removed, and what you added in step 6.
 
 Running as two agents (a verifier that sees only the file and the code) is stronger:
 the writer's reasoning cannot carry over. A single agent gets part of the way by doing

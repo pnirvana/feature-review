@@ -449,6 +449,20 @@ test('explanations: a question and an answer each; a citation when about a line,
   assert.ok((await checkAnnotations(ann, ws)).errors.some((e) => e.at === 'explanations' && /list/.test(e.msg)));
 });
 
+test('a finding\'s confidence: checked, and shown beside its kind unless likely', async () => {
+  const ws = await loadWorkspace(dir);
+  const ann = sampleAnnotations();
+  ann.findings[0].confidence = 'unsure';
+  const checked = { ann, ...(await checkAnnotations(ann, ws)) };
+  assert.deepEqual(checked.errors, []);
+  const t = text(buildRows(ws, { marks: {}, comments: [] }, { width: 110, tint: false, lens: 'groups', ann: checked }));
+  assert.match(t, /DELETED CHECK · UNSURE/);
+  ann.findings[0].confidence = 'likely';
+  assert.doesNotMatch(text(buildRows(ws, { marks: {}, comments: [] }, { width: 110, tint: false, lens: 'groups', ann: { ann, ...(await checkAnnotations(ann, ws)) } })), /DELETED CHECK · /);
+  ann.findings[0].confidence = 'sure';
+  assert.ok((await checkAnnotations(ann, ws)).errors.some((e) => e.at === 'findings[0].confidence'));
+});
+
 test('an overview with a drawn figure; a finding also at other lines; a contract of unknown kind', async () => {
   const ws = await loadWorkspace(dir);
   const ann = sampleAnnotations();

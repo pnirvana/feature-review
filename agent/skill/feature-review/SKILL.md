@@ -16,7 +16,8 @@ You prepare a change for a human reviewer. You did not write the change, and you
 approve, fix or edit it. The reviewer reads the diff in `fr`, the feature-review viewer,
 with your annotations attached: they decide what to read first from your groups and risk
 levels, and what to look at hard from your findings. A wrong finding costs their trust, a
-missing one costs a bug. Prefer "not traced" over a guess.
+missing one costs a bug, and a note they have to read twice costs their time. Say what
+you could not find out rather than guess.
 
 The feature is a **directory with one git worktree per service** (a single-service
 change: one worktree). `fr` compares each worktree with its base (origin's default
@@ -28,7 +29,7 @@ The references in this skill folder, read each before the step that needs it:
 | file | what |
 |---|---|
 | `references/annotations.md` | the format: every section, field and allowed value |
-| `references/writing.md` | where each kind of result goes in the file |
+| `references/writing.md` | how to write so it is understood on the first read, and where each kind of result goes |
 | `references/understanding.md` | how the change works, as figures or prose, before any code |
 | `references/behaviour.md` | what the system now does differently |
 | `references/design.md` | types, dependencies, precedent, design decisions |
@@ -189,21 +190,72 @@ cannot read the change at all (fr finds no base, a worktree is missing).
 
 ## Risk levels
 
-- `high`: can lose or corrupt data or money, breaks a caller or a contract, opens a
-  security hole, or breaks the build.
-- `medium`: a change of behaviour or design a reviewer should accept consciously:
-  transactions, error handling, concurrency, configuration, an unrequested change.
-- `low`: requested, tested, and following precedent; or worth knowing but harmless.
+A finding has two ratings: how bad it is if it is true (`severity`), and how sure you are
+that it is true (`confidence`). Keep them apart. A serious problem you could not confirm
+is `high` and `unsure`, not `medium`: it is the one the reviewer most needs to see, and
+rated down it gets lost among the harmless ones. Teammates' reviews found exactly such
+findings after a review had rated them `medium`.
 
-A finding's level is what that line can do. A group's level is what the group does,
-not the highest of its findings: a group that adds a field is `medium` even when a
-finding inside it (a build break, say) is `high`; the finding keeps its own level, and a
-folded group shows that it holds one.
+**Severity is the worst realistic consequence.** Picture the realistic case where this
+goes wrong in production, and answer four questions:
 
-Start from what the change can do, then raise **once** if it is not requested, has no
-test, or departs from precedent (several of these: still once), and name which in
-`risk_signals` or the note. A raise lifts `low` to `medium`, never `medium` to `high`:
-`high` is reached only by what the change can do (the list above), never by a raise. An
-unrequested timeout or replica count is `medium`, not level with a double booking. Most groups and findings in a normal
-change are `medium` or `low`; if nearly everything is `high`, the reviewer cannot tell
-where to start. fr adds its own signals and never lowers yours.
+- **Who is affected?** Customers, money, stored data, another team's service; or only
+  the people who maintain this code.
+- **How bad is it?** Money or data lost, paid twice or corrupted; an outage; a security
+  hole; a broken caller, contract or build. Or a slowdown, a confusing log, harder
+  maintenance.
+- **How likely is it?** Retries, concurrent requests, restarts, deploys, several
+  replicas, a partial rollout, a missing or null value from an old client: these happen
+  in production every day. They are realistic, not edge cases. A case that needs several
+  unlikely things at once is not.
+- **Would anyone notice?** Silently wrong and permanent (a payment taken twice, a message
+  lost) is worse than loud and fixed by a redeploy.
+
+The levels:
+
+- `high`: realistically loses, duplicates or corrupts money or data, breaks a caller, a
+  contract or the build, opens a security hole, or causes an outage.
+- `medium`: a change of behaviour or design the reviewer should accept consciously
+  (transactions, error handling, concurrency, configuration, an unrequested change), whose
+  worst realistic consequence is noticed and recoverable.
+- `low`: harmless, or worth knowing.
+
+**When you are unsure between two levels, take the higher one**, and say in the note
+what would lower it: "If the cache is shared between instances, this is `low`."
+
+**Not seeing the code that decides lowers your confidence, never the severity.** A
+`not-traced` finding is rated by what happens if the worst reading is true.
+
+Not requested, no test, or departing from precedent raise `low` to `medium`. Name which
+in `risk_signals` or the note. They never make a harmless change `high`: only the
+consequence does.
+
+**Confidence**, on a finding (`confidence`):
+
+- `confirmed`: you saw it happen: a test, a compile, a run in your copy, a pipeline job.
+  Say in the note what you ran and what you saw.
+- `likely` (the default; leave it out): the code you read shows it, and nothing you could
+  not see stands in the way.
+- `unsure`: it depends on code, configuration or behaviour you could not see. Say what,
+  and what the reviewer should ask to settle it.
+
+Calibration, from a change meant to reserve stock when an order is placed:
+
+| finding | severity | confidence |
+|---|---|---|
+| Two orders for the last item can both reserve it: the stock is read, checked and decremented in three separate statements. | `high` | `likely` |
+| The reservation cache is declared nowhere we could search. If each instance keeps its own, a second instance sells stock the first one reserved. | `high` | `unsure` |
+| An order line without a SKU: if the lookup accepts a null key, such lines reserve nothing and the order ships incomplete. | `high` | `unsure` |
+| A renamed file still declares the old class name: the build fails. | `high` | `confirmed` (compiled) |
+| Reservations now expire after 30 minutes instead of 15, not requested. | `medium` | `likely` |
+| An unused helper class is deleted. | `low` | `likely` |
+
+A group's level is what the group does, not the highest of its findings: a group that
+adds a field is `medium` even when a finding inside it (a build break, say) is `high`; the
+finding keeps its own level, and a folded group shows that it holds one.
+
+The levels order the reviewer's reading. Rate each finding by its own consequence, not
+to spread the levels: a change that can oversell stock in three ways has three `high`
+findings. Keep `high` for what the four questions put there; a long list of `high`
+findings that are only unrequested or untested means the questions were not answered.
+fr adds its own signals and never lowers yours.
