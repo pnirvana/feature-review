@@ -481,7 +481,7 @@ test('a test\'s intent: what it verifies and leaves open, in the domain\'s words
   t.behaviour = 'Applying a coupon marks it as used by that customer, so some customers pay less.';
   assert.ok(!(await checkAnnotations(ann, ws)).warnings.some((w) => /how loosely/.test(w.msg)));
   // a name that states no requirement: its own flag
-  t.flags = [{ kind: 'unclear-name', note: 'Say what it verifies: books a refund once per key.' }];
+  t.flags = [{ kind: 'unclear-name', note: 'Say what it verifies: books a refund once per key.' }, { kind: 'hidden-requirement', note: 'Also requires that the refund is logged; the name does not say so.' }];
   assert.ok(!(await checkAnnotations(ann, ws)).errors.some((e) => /flags/.test(e.at)));
 });
 

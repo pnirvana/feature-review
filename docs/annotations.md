@@ -246,7 +246,7 @@ in `ref` (not its hunk): the viewer then also marks that method with the test's 
 (cited by its hunk, the viewer looks for the method by the test's `name`, which finds it
 only when the name is the one in the code).
 
-Flag kinds: `name-vs-assertion`, `unclear-name`, `loosened`, `expected-changed-with-code`, `removed`,
+Flag kinds: `name-vs-assertion`, `hidden-requirement`, `unclear-name`, `loosened`, `expected-changed-with-code`, `removed`,
 `disabled`, `timeout-raised`, `mocks-unit-under-test`, `catch-all`, `snapshot-regenerated`.
 
 ### ghosts: what should have changed and did not (§5)

@@ -18,7 +18,9 @@ For every finding, test flag, ghost, contract and figure:
 3. For "no test", "not reused" and "no caller" claims, search for the counter-example.
    For each test entry: open the test again and check that `behaviour` says what its
    setup, action and assertions verify, not what its name says; and that every test
-   whose name promises more than that has its `name-vs-assertion` flag.
+   whose name promises more than that has its `name-vs-assertion` flag. Then the other
+   way: list its assertions, side effects checked on a mock included, and check that
+   each one the name does not cover has its `hidden-requirement` flag.
 4. Then act on what you saw:
    - it holds: keep it;
    - it is false, or the cited lines do not show it: remove it;

@@ -52,7 +52,7 @@ export const ENUMS = {
   signal: ['single-implementation', 'pass-through', 'single-variant', 'single-type-parameter', 'anemic-domain', 'rule-in-two-places', 'primitive-concept', 'domain-depends-on-infrastructure', 'new-pattern', 'other'],
   nameKind: ['type', 'method', 'field', 'test', 'config-key', 'event', 'endpoint'],
   nameFlag: ['ok', 'technical', 'differs-from-codebase', 'inconsistent-across-services'],
-  testFlag: ['name-vs-assertion', 'unclear-name', 'loosened', 'expected-changed-with-code', 'removed', 'disabled', 'timeout-raised', 'mocks-unit-under-test', 'catch-all', 'snapshot-regenerated'],
+  testFlag: ['name-vs-assertion', 'hidden-requirement', 'unclear-name', 'loosened', 'expected-changed-with-code', 'removed', 'disabled', 'timeout-raised', 'mocks-unit-under-test', 'catch-all', 'snapshot-regenerated'],
   status: ['ok', 'broken', 'unclear'],
   contractKind: ['event', 'http', 'grpc', 'schema', 'db', 'config', 'helm-values', 'unknown'],
   compatible: ['yes', 'no', 'unclear'],
